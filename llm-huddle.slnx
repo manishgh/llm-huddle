@@ -1,0 +1,11 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/LlmHuddle.Core/LlmHuddle.Core.csproj" />
+    <Project Path="src/LlmHuddle.Infrastructure/LlmHuddle.Infrastructure.csproj" />
+    <Project Path="src/LlmHuddle.Cli/LlmHuddle.Cli.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/LlmHuddle.SessionFixture/LlmHuddle.SessionFixture.csproj" />
+    <Project Path="tests/LlmHuddle.Tests/LlmHuddle.Tests.csproj" />
+  </Folder>
+</Solution>

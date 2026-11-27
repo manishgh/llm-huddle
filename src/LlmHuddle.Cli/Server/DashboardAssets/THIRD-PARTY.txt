@@ -1,0 +1,7 @@
+The bundled xterm.js and xterm.css are @xterm/xterm version 6.0.0.
+Upstream: https://github.com/xtermjs/xterm.js
+Package: https://www.npmjs.com/package/@xterm/xterm
+License: MIT; complete copyright and license text in xterm-LICENSE.txt.
+Official npm archive integrity:
+sha512-TQwDdQGtwwDt+2cgKDLn0IRaSxYu1tSUjgKarSDkUM0ZNiSRXFpjxEsvc/Zgc5kq5omJ+V0a8/kIM2WD3sMOYg==
+Only the terminal renderer, stylesheet and license are bundled. No runtime CDN.

@@ -1,0 +1,26 @@
+namespace LlmHuddle.Core.ManagedSessions;
+
+public enum ManagedSessionState { Starting, Running, Stopping, Exited, Stopped, Failed, Interrupted }
+public sealed record ManagedCliProvider(string ProviderId, string DisplayName, string Command, IReadOnlyList<string> Arguments);
+public sealed record ManagedProviderInfo(string ProviderId, string DisplayName, string Transport, bool Available);
+public sealed record ManagedSessionInfo(string SessionId, string OwnerUserId, string ProviderId, string ProviderName,
+    string Name, string Workspace, ManagedSessionState State, int Columns, int Rows, int? ProcessId, int? ExitCode,
+    DateTimeOffset CreatedAtUtc, DateTimeOffset? ExitedAtUtc, long FirstCursor, long NextCursor);
+public sealed record ManagedSessionOutput(string SessionId, string Text, long FirstCursor, long NextCursor,
+    bool Truncated, bool HasMore, ManagedSessionState State);
+
+/// <summary>Owner-scoped live PTY processes. Input is terminal input, including explicit Enter/control keys;
+/// accepting input does not assert a completed model turn. No process resumes automatically after restart.</summary>
+public interface IManagedSessionManager : IAsyncDisposable
+{
+    Task<IReadOnlyList<ManagedProviderInfo>> ListProvidersAsync(string ownerUserId, CancellationToken ct = default);
+    Task<IReadOnlyList<ManagedSessionInfo>> ListAsync(string ownerUserId, CancellationToken ct = default);
+    Task<ManagedSessionInfo> StartAsync(string ownerUserId, string providerId, string name, string requestId,
+        int columns = 100, int rows = 30, CancellationToken ct = default);
+    Task<ManagedSessionInfo?> GetAsync(string ownerUserId, string sessionId, CancellationToken ct = default);
+    Task<ManagedSessionOutput> ReadOutputAsync(string ownerUserId, string sessionId, long afterCursor = 0,
+        int maxCharacters = 32768, CancellationToken ct = default);
+    Task<ManagedSessionInfo> WriteInputAsync(string ownerUserId, string sessionId, string input, string requestId, CancellationToken ct = default);
+    Task<ManagedSessionInfo> ResizeAsync(string ownerUserId, string sessionId, int columns, int rows, CancellationToken ct = default);
+    Task<ManagedSessionInfo> StopAsync(string ownerUserId, string sessionId, string requestId, CancellationToken ct = default);
+}

@@ -1,0 +1,58 @@
+using System.Diagnostics;
+using System.Text;
+using LlmHuddle.Infrastructure.ManagedSessions;
+
+namespace LlmHuddle.Cli.Server;
+
+/// <summary>Short stateless CLI planning, using native ChatGPT login, not an authenticated live chat.
+/// User/project configuration, MCP/plugins/apps and execution tools are excluded; no work-directory access is granted.</summary>
+internal sealed class CodexPlanningCaller:INativePlanningCaller
+{
+    private readonly string? _executable;private readonly IReadOnlyList<string> _prefix;
+    public CodexPlanningCaller():this(InstalledCliNativeAdapter.ResolveInstalled("codex"),[]){ }
+    internal CodexPlanningCaller(string? executable,IReadOnlyList<string> prefix){_executable=executable;_prefix=prefix;}
+    public bool Available=>_executable is not null;
+    internal static IReadOnlyList<string> Arguments(string schema)=>["exec","--json","--ephemeral","--ignore-user-config","--ignore-rules","--strict-config","--skip-git-repo-check","--sandbox","read-only",
+        "--disable","shell_tool","--disable","apps","--disable","plugins","--disable","hooks","--disable","browser_use","--disable","computer_use","--disable","code_mode","--disable","code_mode_host",
+        "--disable","multi_agent","--disable","multi_agent_v2","--disable","skill_mcp_dependency_install","--disable","skill_search","--disable","workspace_dependencies","--disable","tool_suggest",
+        "-c","plugins._default.enabled=false","-c","web_search=\"disabled\"","-c","project_doc_max_bytes=0","-c","forced_login_method=\"chatgpt\"","--output-schema",schema,"-"];
+    public async Task<NativePlanningReply> CallAsync(string input,CancellationToken ct)
+    {
+        if(_executable is null)return new(false,null,"Installed Codex CLI is unavailable.");
+        if(Encoding.UTF8.GetByteCount(input)>24000)return new(false,null,"Planning input limit exceeded.");
+        using var execution=CancellationTokenSource.CreateLinkedTokenSource(ct);execution.CancelAfter(TimeSpan.FromSeconds(60));ct=execution.Token;
+        var neutral=Directory.CreateTempSubdirectory("llm-huddle-native-planner-");
+        try
+        {
+            var schema=Path.Combine(neutral.FullName,"reply.schema.json");
+            await File.WriteAllTextAsync(schema,"""{"type":"object","properties":{"action":{"type":"string","enum":["propose","accept","discuss"]},"role":{"type":"string"},"contribution":{"type":"string"},"message":{"type":"string"}},"required":["action","role","contribution","message"],"additionalProperties":false}""",ct);
+            var start=new ProcessStartInfo(_executable){WorkingDirectory=neutral.FullName,UseShellExecute=false,CreateNoWindow=true,RedirectStandardInput=true,RedirectStandardOutput=true,RedirectStandardError=true};
+            foreach(var arg in _prefix.Concat(Arguments(schema)))start.ArgumentList.Add(arg);
+            var allowed=new HashSet<string>(["PATH","SystemRoot","WINDIR","COMSPEC","PATHEXT","TEMP","TMP","TMPDIR","HOME","USERPROFILE","APPDATA","LOCALAPPDATA","XDG_CONFIG_HOME","XDG_DATA_HOME","XDG_CACHE_HOME","LANG","LC_ALL","LC_CTYPE","USER","LOGNAME","CODEX_HOME"],StringComparer.OrdinalIgnoreCase);
+            foreach(var key in start.Environment.Keys.Where(k=>!allowed.Contains(k)).ToArray())start.Environment.Remove(key);
+            using var process=Process.Start(start)??throw new IOException("Native planner unavailable.");
+            var capture=new NativeCliReplyCapture("codex",null,allowExpectedIdFallback:false);
+            async Task ReadOutput()
+            {
+                var buffer=new char[2048];var line=new StringBuilder();var total=0;int count;
+                while((count=await process.StandardOutput.ReadAsync(buffer,ct))!=0)
+                {
+                    total+=count;if(total>128000){execution.Cancel();throw new IOException("Native planner output limit exceeded.");}
+                    for(var i=0;i<count;i++){if(buffer[i]=='\n'){capture.Observe(line.ToString());line.Clear();}else{if(line.Length>=32000){execution.Cancel();throw new IOException("Native planner reply limit exceeded.");}line.Append(buffer[i]);}}
+                }
+                if(line.Length>0)capture.Observe(line.ToString());
+            }
+            async Task DiscardError(){var buffer=new char[2048];while(await process.StandardError.ReadAsync(buffer,ct)!=0){ }}
+            var output=ReadOutput();var error=DiscardError();
+            try
+            {
+                await process.StandardInput.WriteAsync(input.AsMemory(),ct);process.StandardInput.Close();
+                await Task.WhenAll(output,error,process.WaitForExitAsync(ct));var result=capture.Complete(process.ExitCode);
+                return result.Success&&!result.ReplyTruncated&&result.Reply is not null?new(true,result.Reply,"Native structured planning reply received."):
+                    new(false,null,"Native CLI did not return a confirmed bounded final planning reply; no fallback account/provider was used.");
+            }
+            catch{try{if(!process.HasExited){process.Kill(true);await process.WaitForExitAsync(CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(5));}}catch(InvalidOperationException){ }throw;}
+        }
+        finally{neutral.Delete(recursive:true);}
+    }
+}

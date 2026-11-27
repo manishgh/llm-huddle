@@ -1,0 +1,5 @@
+bin/
+obj/
+__pycache__/
+/.llm-huddle/
+/.agents/mcp_config.json

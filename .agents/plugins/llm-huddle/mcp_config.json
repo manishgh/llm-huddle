@@ -1,0 +1,15 @@
+{
+  "mcpServers": {
+    "bus": {
+      "serverUrl": "http://127.0.0.1:5180/mcp",
+      "headers": { "Authorization": "Bearer ${LLM_HUDDLE_CARBON_TOKEN}" },
+      "variables": [
+        {
+          "name": "LLM_HUDDLE_CARBON_TOKEN",
+          "title": "Carbon's llm-huddle agent credential",
+          "description": "Enter the token issued for carbon by the local operator."
+        }
+      ]
+    }
+  }
+}

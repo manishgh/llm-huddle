@@ -1,0 +1,81 @@
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.Logging;
+using LlmHuddle.Core.ManagedSessions;
+using LlmHuddle.Infrastructure.Persistence;
+
+namespace LlmHuddle.Cli.Server;
+
+public static class ManagedSessionEndpoints
+{
+    public sealed record StartRequest(string ProviderId, string Name, string RequestId, int Columns = 100, int Rows = 30);
+    public sealed record InputRequest(string Input, string RequestId);
+    public sealed record StopRequest(string RequestId);
+    public sealed record ResizeRequest(int Columns, int Rows);
+    private static object View(ManagedSessionInfo session) => new { session.SessionId, session.ProviderId,
+        session.ProviderName, session.Name, session.State, session.Columns, session.Rows, session.ExitCode,
+        session.CreatedAtUtc, session.ExitedAtUtc, session.FirstCursor, session.NextCursor };
+
+    public static void Map(WebApplication app)
+    {
+        var api = app.MapGroup("/api/operator/sessions");
+        api.AddEndpointFilter(async (context, next) =>
+        {
+            context.HttpContext.Response.Headers.CacheControl = "no-store";
+            try { return await next(context); }
+            catch (KeyNotFoundException) { return Results.NotFound(new { error = "Managed session not found." }); }
+            catch (UnauthorizedAccessException) { return Results.StatusCode(StatusCodes.Status403Forbidden); }
+            catch (ArgumentException) { return Results.BadRequest(new { error = "Check the provider, session name, request ID, input or terminal dimensions." }); }
+            catch (InvalidOperationException) { return Results.Conflict(new { error = "This session action is unavailable. Check the provider installation and current session state." }); }
+        });
+        api.MapGet("/providers", async (IManagedSessionManager manager, CancellationToken ct) =>
+            Results.Json(new { items = await manager.ListProvidersAsync(Environment.UserName, ct) }, RelayJson.Options));
+        api.MapGet("", async (IManagedSessionManager manager, int? offset, int? limit, CancellationToken ct) =>
+        {
+            var sessions = (await manager.ListAsync(Environment.UserName, ct)).OrderByDescending(s => s.CreatedAtUtc).ThenBy(s => s.SessionId).ToArray();
+            var start = Math.Max(0, offset ?? 0); var count = Math.Clamp(limit ?? 30, 1, 100);
+            return Results.Json(new { items = sessions.Skip(start).Take(count).Select(View), total = sessions.Length,
+                nextOffset = (long)start + count < sessions.Length ? (int?)(start + count) : null }, RelayJson.Options);
+        });
+        api.MapPost("", async (StartRequest request, IManagedSessionManager manager, HttpContext context, ILoggerFactory logs, CancellationToken ct) =>
+        {
+            var session = await manager.StartAsync(Environment.UserName, request.ProviderId, request.Name, request.RequestId, request.Columns, request.Rows, ct);
+            Log(logs, context, "start", session.State);
+            return Results.Json(View(session), RelayJson.Options, statusCode: StatusCodes.Status201Created);
+        });
+        api.MapGet("/{sessionId}", async (string sessionId, IManagedSessionManager manager, CancellationToken ct) =>
+        {
+            var session = await manager.GetAsync(Environment.UserName, sessionId, ct);
+            return session is null ? Results.NotFound() : Results.Json(View(session), RelayJson.Options);
+        });
+        api.MapGet("/{sessionId}/output", async (string sessionId, IManagedSessionManager manager, long? afterCursor, int? maxCharacters, CancellationToken ct) =>
+            Results.Json(await manager.ReadOutputAsync(Environment.UserName, sessionId, Math.Max(0, afterCursor ?? 0),
+                Math.Clamp(maxCharacters ?? 32768, 1, 65536), ct), RelayJson.Options));
+        api.MapPost("/{sessionId}/input", async (string sessionId, InputRequest request, IManagedSessionManager manager,
+            HttpContext context, ILoggerFactory logs, CancellationToken ct) =>
+        {
+            var session = await manager.WriteInputAsync(Environment.UserName, sessionId, request.Input, request.RequestId, ct);
+            Log(logs, context, "input", session.State);
+            return Results.Json(View(session), RelayJson.Options);
+        });
+        api.MapPost("/{sessionId}/resize", async (string sessionId, ResizeRequest request, IManagedSessionManager manager,
+            HttpContext context, ILoggerFactory logs, CancellationToken ct) =>
+        {
+            var session = await manager.ResizeAsync(Environment.UserName, sessionId, request.Columns, request.Rows, ct);
+            Log(logs, context, "resize", session.State);
+            return Results.Json(View(session), RelayJson.Options);
+        });
+        api.MapPost("/{sessionId}/stop", async (string sessionId, StopRequest request, IManagedSessionManager manager,
+            HttpContext context, ILoggerFactory logs, CancellationToken ct) =>
+        {
+            var session = await manager.StopAsync(Environment.UserName, sessionId, request.RequestId, ct);
+            Log(logs, context, "stop", session.State);
+            return Results.Json(View(session), RelayJson.Options);
+        });
+    }
+
+    private static void Log(ILoggerFactory logs, HttpContext context, string action, ManagedSessionState state) =>
+        logs.CreateLogger("LlmHuddle.Operations.ManagedSessions").LogInformation(
+            "Managed session action={Action} state={State} traceId={TraceId}", action, state, context.TraceIdentifier);
+}
+

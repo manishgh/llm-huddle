@@ -1,0 +1,65 @@
+using System.Text;if(args.FirstOrDefault()=="--native-planning-fixture"){    using var input=System.Text.Json.JsonDocument.Parse(Console.In.ReadToEnd());var root=input.RootElement;    var agent=root.GetProperty("participantAgentId").GetString()!;    var own=root.GetProperty("huddle").GetProperty("participants").EnumerateArray().Single(p=>p.GetProperty("AgentId").GetString()==agent);    Directory.CreateDirectory(args[1]);    File.WriteAllText(Path.Combine(args[1],Guid.NewGuid().ToString("N")+".json"),System.Text.Json.JsonSerializer.Serialize(new{agent,pid=Environment.ProcessId,cwd=Directory.GetCurrentDirectory(),arguments=args.Skip(2).ToArray(),token=Environment.GetEnvironmentVariable("LLM_HUDDLE_AGENT_TOKEN") is not null,apiKey=Environment.GetEnvironmentVariable("OPENAI_API_KEY") is not null}));    var reply=System.Text.Json.JsonSerializer.Serialize(new{action=own.GetProperty("Role").ValueKind==System.Text.Json.JsonValueKind.Null?"propose":"accept",role=agent+" independent role",contribution="Independently consider the bounded goal",message=""});    Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(new{type="thread.started",thread_id=Guid.NewGuid().ToString("D")}));    Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(new{type="item.completed",item=new{type="agent_message",phase="final_answer",text=reply}}));    Console.WriteLine("{\"type\":\"turn.completed\"}");return;}if(args.FirstOrDefault()=="--antigravity-planning-fixture"){    File.AppendAllText(args[1],System.Text.Json.JsonSerializer.Serialize(new {arguments=args.Skip(2).ToArray(),cwd=Directory.GetCurrentDirectory(),        tokenPresent=Environment.GetEnvironmentVariable("LLM_HUDDLE_AGENT_TOKEN") is not null})+"\n");    if(args.Skip(2).FirstOrDefault()=="new-conversation")Console.WriteLine("{\"conversationId\":\"f3bd92dd-e3a9-4385-98f1-f49690bf07dd\"}");    return;}if (args.FirstOrDefault()=="--native-reply-fixture"){    var host=args[1];var scenario=args[2];var sessionIndex=Array.IndexOf(args,"--session-id");    var id=sessionIndex>=0?args[sessionIndex+1]:"561b3716-d644-4d06-b4cc-a152f3a2968b";    if(scenario=="mismatch")id="b61b3716-d644-4d06-b4cc-a152f3a2968b";    if(host=="codex")    {        Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(new{type="thread.started",thread_id=id}));        Console.WriteLine("{\"type\":\"item.completed\",\"item\":{\"type\":\"agent_message\",\"phase\":\"commentary\",\"text\":\"Not a final reply\"}}");        Console.WriteLine("{\"type\":\"item.completed\",\"item\":{\"type\":\"agent_message\",\"phase\":\"final_answer\",\"text\":\"Verified fixture final reply\"}}");        Console.WriteLine(scenario=="failure"?"{\"type\":\"turn.failed\"}":"{\"type\":\"turn.completed\"}");    }    else    {        var result=new Dictionary<string,object>{["type"]="result",["subtype"]=scenario=="failure"?"error_during_execution":"success",["result"]="Verified fixture final reply"};        if(scenario!="missing-id")result["session_id"]=id;        Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(result));    }    return;}
+
+if (args.FirstOrDefault() == "--wake-fixture")
+{
+    File.AppendAllText(args[1], System.Text.Json.JsonSerializer.Serialize(new { arguments = args.Skip(2).ToArray(),
+        tokenPresent = Environment.GetEnvironmentVariable("LLM_HUDDLE_AGENT_TOKEN") is not null,
+        apiKeyPresent = Environment.GetEnvironmentVariable("OPENAI_API_KEY") is not null }) + "\n");
+    return;
+}
+
+if (args.FirstOrDefault() == "--native-destination-fixture")
+{
+    File.WriteAllText(args[1], System.Text.Json.JsonSerializer.Serialize(new { arguments=args.Skip(2).ToArray(),cwd=Directory.GetCurrentDirectory(),
+        tokenPresent=Environment.GetEnvironmentVariable("LLM_HUDDLE_AGENT_TOKEN") is not null }));
+    Console.WriteLine("{\"type\":\"thread.started\",\"thread_id\":\"561b3716-d644-4d06-b4cc-a152f3a2968b\"}");
+    Console.WriteLine("{\"type\":\"item.completed\",\"item\":{\"type\":\"agent_message\",\"text\":\"Fixture verified assistant reply.\"}}");    Console.WriteLine("{\"type\":\"turn.completed\"}");
+    return;
+}
+
+Console.OutputEncoding = Encoding.UTF8;
+Console.InputEncoding = Encoding.UTF8;
+if (args.Contains("--planning-fixture"))
+{
+    if (args.Contains("--planning-idle")) { Thread.Sleep(Timeout.Infinite); return; }
+    if (args.Contains("--planning-overflow")) { Console.Write(new string('x', 40000)); return; }
+    if (args.Contains("--planning-stderr")) { Console.Error.Write(new string('x', 10000)); return; }
+    using var prompt = System.Text.Json.JsonDocument.Parse(Console.In.ReadToEnd());
+    if (args.Contains("--planning-probe"))
+    {
+        Console.Write(System.Text.Json.JsonSerializer.Serialize(new { cwd = Directory.GetCurrentDirectory(),
+            files = Directory.GetFileSystemEntries(Directory.GetCurrentDirectory()).Length,
+            credentialVisible = Environment.GetEnvironmentVariable("LLM_HUDDLE_AGENT_TOKEN") is not null }));
+        return;
+    }
+    var root = prompt.RootElement;
+    var own = root.GetProperty("huddle").GetProperty("participants").EnumerateArray()
+        .Single(p => p.GetProperty("agentId").GetString() == root.GetProperty("participantAgentId").GetString());
+    Console.Write(!own.TryGetProperty("role", out var role) || role.ValueKind == System.Text.Json.JsonValueKind.Null
+        ? "{\"action\":\"role\",\"role\":\"Reviewer\",\"contribution\":\"Check edge cases\",\"message\":\"I propose reviewing edge cases.\"}"
+        : "{\"action\":\"accept\"}");
+    return;
+}
+if (args.Contains("--idle")) { Thread.Sleep(Timeout.Infinite); return; }
+Console.WriteLine($"READY TTY={!Console.IsInputRedirected} CWD={Directory.GetCurrentDirectory()}");
+string? memory = null;
+var turn = 0;
+while (Console.ReadLine() is { } line)
+{
+    if (line == "exit") { Console.WriteLine("EXITING"); break; }
+    if (line.StartsWith("remember ", StringComparison.Ordinal)) memory = line[9..];
+    if (line == "env") Console.WriteLine("ISOLATED=" + new[] { "LLM_HUDDLE_AGENT_TOKEN", "LLM_HUDDLE_API_KEY", "ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY", "BASH_ENV", "ENV", "NODE_OPTIONS", "MANAGED_TEST_SECRET" }
+        .All(key => string.IsNullOrEmpty(Environment.GetEnvironmentVariable(key))));
+    if (line == "flood") Console.WriteLine(new string('λ', 20000));
+    if (line == "child")
+    {
+        var start = new System.Diagnostics.ProcessStartInfo("dotnet") { UseShellExecute = false };
+        start.ArgumentList.Add(typeof(LlmHuddle.SessionFixture.FixtureAnchor).Assembly.Location);
+        start.ArgumentList.Add("--idle");
+        using var child = System.Diagnostics.Process.Start(start)!;
+        Console.WriteLine("CHILD_PID=" + child.Id);
+    }
+    Console.WriteLine($"TURN={++turn} MEMORY={memory ?? "none"} INPUT={line}");
+}
+
+namespace LlmHuddle.SessionFixture { public sealed class FixtureAnchor; }

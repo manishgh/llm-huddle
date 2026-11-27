@@ -1,0 +1,104 @@
+// Isolated DOM/control-flow smoke test. No browser, process launch, model call or real credentials.
+const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm'),assert=require('node:assert/strict');
+const source=fs.readFileSync(path.join(__dirname,'../../src/LlmHuddle.Cli/Server/CollaborationDashboard.cs'),'utf8');
+const html=source.match(/private const string Html = """\r?\n([\s\S]*?)\r?\n""";/)[1];
+const inline=[...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(match=>match[1]);
+const sessions=fs.readFileSync(path.join(__dirname,'../../src/LlmHuddle.Cli/Server/DashboardAssets/managed-sessions.js'),'utf8');
+const connectedChats=fs.readFileSync(path.join(__dirname,'../../src/LlmHuddle.Cli/Server/DashboardAssets/connected-chats.js'),'utf8');
+const planningHuddles=fs.readFileSync(path.join(__dirname,'../../src/LlmHuddle.Cli/Server/DashboardAssets/planning-huddles.js'),'utf8');
+const workspaceRefresh=fs.readFileSync(path.join(__dirname,'../../src/LlmHuddle.Cli/Server/DashboardAssets/workspace-refresh.js'),'utf8');
+class Element{
+ constructor(tag='div'){this.tagName=tag;this.children=[];this.hidden=false;this.value='';this.checked=false;this.textContent='';this.options=[];this.isConnected=true;this.dataset={};this.clientWidth=800;this.handlers={}}
+ append(...children){for(const child of children){child.remove?.();child.parentElement=this;child.isConnected=true;this.children.push(child);if(this.tagName==='select')this.options.push(child)}}
+ insertBefore(child,before){child.remove();child.parentElement=this;child.isConnected=true;const index=this.children.indexOf(before);this.children.splice(index<0?this.children.length:index,0,child)}
+ contains(child){return this.descendants().includes(child)}
+ replaceChildren(...children){this.children=[];this.append(...children)}
+ setAttribute(name,value){this[name]=value}
+ getAttribute(name){return this[name]}
+ removeAttribute(name){delete this[name]}
+ addEventListener(name,handler){this.handlers[name]=handler}
+ querySelector(tag){return this.children.flatMap(child=>[child,...child.descendants()]).find(child=>child.tagName===tag)||new Element(tag)}
+ descendants(){return this.children.flatMap(child=>[child,...child.descendants()])}
+ querySelectorAll(){return this.descendants().filter(child=>['button','input','textarea'].includes(child.tagName))}
+ focus(){} scrollIntoView(){} remove(){if(this.parentElement){const siblings=this.parentElement.children;siblings.splice(siblings.indexOf(this),1);this.parentElement=null}this.isConnected=false}
+}
+async function scenario(hash,authenticated,fixture={}){
+ const elements=new Map(),calls=[],terminals=[],timers=[];
+ const get=id=>{if(!elements.has(id))elements.set(id,new Element());return elements.get(id)};
+ for(const match of html.matchAll(/<([a-z-]+)[^>]*\bid="([^"]+)"[^>]*>/g)){const el=new Element(match[1]);el.hidden=/\bhidden\b/.test(match[0]);elements.set(match[2],el)}
+ const location={hash,pathname:'/',search:''};
+ const context={console,URL,Date,Promise,JSON,Math,encodeURIComponent,decodeURIComponent,crypto:{randomUUID:()=>String(calls.length)},location,
+  history:{replaceState:()=>{location.hash=''}},navigator:{clipboard:{writeText:async text=>{(fixture.copied||(fixture.copied=[])).push(text)}}},
+  document:{visibilityState:'visible',addEventListener:()=>{},getElementById:get,createElement:tag=>new Element(tag)},window:{addEventListener:()=>{}},
+  setTimeout:fn=>{timers.push(fn);return timers.length},clearTimeout:()=>{},
+  Terminal:class{constructor(options){this.options=options;this.writes=[];terminals.push(this)}open(){}onData(fn){this.data=fn;return{dispose(){}}}write(text){this.writes.push(text)}reset(){}resize(){}focus(){}dispose(){}},
+  fetch:async(url,options={})=>{calls.push({url,options});let body;
+   if(url==='/api/dashboard/status')body={authenticated};
+   else if(url==='/api/dashboard/setup')body={configured:false};
+   else if(url==='/api/operator/status')body={operatorUserId:'test-user'};
+   else if(url==='/api/operator/workspace-project'&&options.method==='POST')body=fixture.project||{projectId:'workspace-project',name:'Workspace project'};
+   else if(url==='/api/operator/planning-participants')body=fixture.participantCatalog||{items:[]};
+   else if(url==='/api/operator/native-hosts')body=fixture.nativeHosts||{items:[]};
+   else if(url.includes('/planning-connections/')){if(fixture.failConnectionOnce){fixture.failConnectionOnce=false;return{ok:false,status:503,json:async()=>({error:'Planning host unavailable'})}}const agentId=url.split('/').at(-1),value={connectionId:'connection-'+agentId,agentId,projectId:'one',host:agentId==='codex'?'codex':'antigravity',workspacePath:'C:/fixture/node',enabled:JSON.parse(options.body).enabled,status:'waiting',ready:false};fixture.planningConnections=(fixture.planningConnections||[]).filter(item=>item.agentId!==agentId).concat(value);body=value}
+   else if(url.endsWith('/planning-connections'))body={items:fixture.planningConnections||[]};
+   else if(url.endsWith('/working-folder')){if(options.method==='PUT'){if(fixture.folderWriteGate)await fixture.folderWriteGate;if(fixture.failFolderOnce){fixture.failFolderOnce=false;return{ok:false,status:400,json:async()=>({error:'Folder could not be saved'})}}fixture.workingFolder=JSON.parse(options.body).workspacePath}body={workspacePath:fixture.workingFolder||null}}
+   else if(url.includes('/native-chats/'))body={items:fixture.nativeChats||[]};
+   else if(url.includes('/destinations/')&&options.method==='POST'){if(fixture.failDestinationOnce){fixture.failDestinationOnce=false;return{ok:false,status:503,json:async()=>({error:'Fixture dispatch unavailable'})}}const record={agentId:url.split('/').at(-1),...JSON.parse(options.body),status:'Selected',detail:'Selection recorded; waiting for approval.'};fixture.destinations=(fixture.destinations||[]).filter(item=>item.agentId!==record.agentId).concat(record);body=record}
+   else if(url.endsWith('/project-default')&&options.method==='DELETE'){fixture.projectDefaults=[];body={}}
+   else if(url.endsWith('/destinations'))body={items:fixture.destinations||[],projectDefaults:fixture.projectDefaults||[]};
+   else if(url.endsWith('/huddles')&&options.method==='POST')body={huddleId:'new-huddle',...JSON.parse(options.body)};
+   else if(url.endsWith('/huddles'))body={items:fixture.huddles||[]};
+   else if(url.includes('/huddles/')&&url.endsWith('/deliveries'))body={items:fixture.deliveries||[]};
+   else if(url.includes('/huddles/')&&url.endsWith('/deliveries'))body={items:fixture.deliveries||[]};
+   else if(url.includes('/huddles/')&&url.endsWith('/launch'))body={sessionId:'launched-session',invitationText:'Read this huddle using huddle_plan_read.'};
+   else if(/\/huddles\/[^/]+\/work\/\d+$/.test(url))body=fixture.work||{};
+   else if(url.includes('/huddles/')&&url.endsWith('/decision')){const decision=JSON.parse(options.body);if(fixture.planning&&decision.decision==='Approve'){fixture.planning.huddle.state='Approved';fixture.planning.huddle.workAuthorized=true}body=fixture.planning?.huddle||{}}
+   else if(url.includes('/huddles/'))body=fixture.planning||{};
+   else if(url==='/api/operator/connected-chats')body={items:fixture.chats||[]};
+   else if(/^\/api\/operator\/projects\/[^/?]+$/.test(url))body=fixture.project||(fixture.projects||[]).find(project=>project.projectId===url.split('/').at(-1))||{projectId:'one',name:'Desktop project'};
+   else if(url.endsWith('/chat-connections')&&options.method==='POST')body={connectionId:'new-connection',...JSON.parse(options.body)};
+   else if(url.endsWith('/revoke')&&options.method==='POST'){if(fixture.connections?.[0])fixture.connections[0].revokedAtUtc='2026-11-23T10:00:00Z';body={revoked:true}}
+   else if(url.includes('/chat-connections/')&&url.endsWith('/messages'))body={items:fixture.messages||[]};
+   else if(url.endsWith('/chat-connections'))body={items:fixture.connections||[]};
+   else if(url.startsWith('/api/operator/approval-inbox'))body={items:[]};
+   else if(url.startsWith('/api/operator/conversations/test/events'))body={items:[{eventId:'msg',kind:'Comment',actorId:'carbon',revision:1,message:'I accept this assignment.'}]};
+   else if(url==='/api/operator/conversations/test')body={
+    project:{projectId:'one',name:'Desktop project',kind:'Implementation'},
+    invitation:{invitationId:'test',inviterAgentId:'codex',inviteeAgentId:'carbon',revision:1,state:'Ready',consentScope:'PairAlways',terms:{work:'Inspect the desktop interface.',inviterRole:'Author',inviteeRole:'Researcher'},inviterAccepted:true,inviteeAccepted:true},
+    approval:{requesterMatchesOperator:true,needsHumanApproval:false,participantAgreement:'Both agents accepted this revision'}
+   };
+   else if(url.startsWith('/api/operator/projects')||url.startsWith('/api/operator/workspace-chats')){const request=new URL(url,'http://fixture');const all=url.startsWith('/api/operator/workspace-chats')?fixture.workspaceChats||[]:fixture.projects||[],offset=Number(request.searchParams.get('offset')||0),limit=Number(request.searchParams.get('limit')||30);body={items:all.slice(offset,offset+limit),nextOffset:offset+limit<all.length?offset+limit:null}}
+   else if(url.startsWith('/api/operator/sessions?'))body={items:['one','two'].map(sessionId=>({sessionId,name:sessionId,providerName:'Test PTY',state:'Running',columns:100,rows:30}))};
+   else if(url==='/api/operator/sessions/providers')body={items:[{providerId:'test',displayName:'Test PTY',available:true}]};
+   else if(url.includes('/output?'))body={text:'\x1b[2J\x1b[HNative CLI prompt',nextCursor:30,state:'Running',hasMore:false,truncated:false};
+   else if(/^\/api\/operator\/sessions\/(one|two)$/.test(url))body={sessionId:url.split('/').at(-1),name:'Test session',providerName:'Test PTY',state:'Running',columns:100,rows:30};
+   else body={opened:true};
+   return{ok:true,status:200,json:async()=>JSON.parse(JSON.stringify(body))};}
+ };
+ vm.createContext(context);vm.runInContext(inline[0],context);vm.runInContext(sessions,context);vm.runInContext(connectedChats,context);vm.runInContext(planningHuddles,context);vm.runInContext(workspaceRefresh,context);vm.runInContext(inline[1],context);
+ for(let n=0;n<30;n++)await new Promise(resolve=>setImmediate(resolve));
+ return{elements,calls,terminals,location,context,timers};
+}
+module.exports={scenario};
+if(require.main===module)(async()=>{
+ const unpaired=await scenario('',false);assert.equal(unpaired.elements.get('password-setup').hidden,false);assert.equal(unpaired.elements.get('unlock-form').hidden,true);
+ assert(!unpaired.calls.some(call=>call.url.endsWith('/setup/open')),'Pairing must require an explicit click');
+ const paired=await scenario('#setup='+'a'.repeat(40),false);assert.equal(paired.location.hash,'');assert.equal(paired.elements.get('owner-password-setup').hidden,false);
+ assert(!paired.calls.some(call=>call.url.endsWith('/setup/complete')),'Password setup must not submit automatically');
+ const dual=await scenario('#sessions/one/compare/two',true);assert.equal(dual.terminals.length,2);assert(dual.terminals.every(terminal=>terminal.writes[0].includes('\x1b[2J')),'VT output reaches each isolated renderer');
+ assert(!dual.calls.some(call=>call.options.method==='POST'),'Opening terminals must not launch, send input or stop anything');
+ vm.runInContext('managedPaneCleanup()',dual.context);
+ const home=await scenario('',true),homeNodes=home.elements.get('view').descendants();
+ assert(homeNodes.some(el=>el.tagName==='h2'&&el.textContent==='Workspace overview'));
+ assert(homeNodes.some(el=>el.textContent==='Needs your approval'));
+ const conversation=await scenario('#project/one/conversation/test',true);
+ const nodes=conversation.elements.get('view').descendants();
+ assert(nodes.some(el=>el.textContent==='Ready to start'));
+ const manage=nodes.find(el=>el.tagName==='details'&&el.children[0]?.textContent==='Manage permission');
+ assert.equal(manage?.open,false);
+ assert(nodes.some(el=>el.textContent==='I accept this assignment.'));
+ assert(!conversation.calls.some(call=>call.options.method==='POST'));
+ console.log('Passed 5 dashboard workflows: workspace overview, approved conversation, unpaired setup, private paired setup, authenticated two-terminal view. Terminal rendering is mocked; no CLI was launched.');
+})().catch(error=>{console.error(error);process.exitCode=1});
+
+

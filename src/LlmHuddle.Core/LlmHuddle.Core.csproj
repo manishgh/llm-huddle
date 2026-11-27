@@ -1,0 +1,6 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>LlmHuddle.Core</RootNamespace>
+    <AssemblyName>LlmHuddle.Core</AssemblyName>
+  </PropertyGroup>
+</Project>

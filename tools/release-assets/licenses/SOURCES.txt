@@ -1,0 +1,6 @@
+Release notices provenance
+Porta.Pty 2.2.3 repository commit: 0186b604bf40161f199823fe5cdb2dfa02c37bea
+Microsoft.Windows.Console.ConPTY 1.24.260710001 upstream license/notices snapshot: cf5e6bf22727a251aced8bc30491c87428a4e116
+ConPTY-NOTICE.md contains the upstream Windows Terminal notice set; some components may not be used by ConPTY/OpenConsole.
+.NET and ASP.NET notices are copied from the exact per-RID runtime packs used for publishing.
+xterm notice is copied from the bundled UI asset source.

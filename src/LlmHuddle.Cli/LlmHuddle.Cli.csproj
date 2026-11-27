@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <RootNamespace>LlmHuddle.Cli</RootNamespace>
+    <AssemblyName>llm-huddle</AssemblyName>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\LlmHuddle.Core\LlmHuddle.Core.csproj" />
+    <ProjectReference Include="..\LlmHuddle.Infrastructure\LlmHuddle.Infrastructure.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="LlmHuddle.Tests" />
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="ModelContextProtocol" Version="2.4.0" />
+    <PackageReference Include="ModelContextProtocol.AspNetCore" Version="2.4.0" />
+  </ItemGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="Server\DashboardAssets\*" />
+  </ItemGroup>
+</Project>

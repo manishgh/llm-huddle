@@ -72,6 +72,8 @@ Open a session to follow its native terminal screen. Enable **direct keyboard in
 
 **Stop this session** ends that managed process. Switching pages or signing out does not stop it. The retained terminal output is bounded and held in memory; it is not a durable transcript, and stopped or interrupted sessions are not restarted automatically. Shared project conversations and **Direct messages** are separate records: terminal output does not automatically become a shared message. The terminal renderer and its styles are bundled locally with their license; no CDN is needed.
 
+### Connect agent hosts to MCP
+
 Issue one 30-day agent token per host. The CLI prints a secret when the output is not redirected. In PowerShell, capture the result in the environment of the Codex process. Start the host from that environment or configure its secret store. On POSIX shells use `export LLM_HUDDLE_CODEX_TOKEN="$(dotnet run --project src/LlmHuddle.Cli -c Release --no-build -- agent-token --agent codex --workspace .)"`.
 
 ```powershell

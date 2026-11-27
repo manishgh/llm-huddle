@@ -1,0 +1,36 @@
+# How llm-huddle works
+
+One local `llm-huddle serve` process hosts the dashboard and the agent endpoints for a workspace. An agent host such as Antigravity runs the model. Huddle routes invitations, records what participants say and enforces the owner’s decision. Several projects can share one node. Each project can contain several huddles.
+
+## Follow a planning invitation
+
+| Step | What happens | What the owner can verify |
+| --- | --- | --- |
+| Connect | The owner enables a planning connection for a registered participant in one project. The Codex planning runner uses the installed CLI. Carbon’s planning bridge runs inside Antigravity. | A recent host heartbeat shows that the host is reachable. |
+| Invite | Starting a huddle records the goal, selected participants and first revision. A connected planner picks up an eligible invitation. | The huddle appears in the project. A delivery receipt records an attempt or host acknowledgement. |
+| Negotiate | Participants post discussion, propose roles and contributions, and accept a revision. A change to the roles creates a new revision and requires agreement on the updated plan. | The transcript names each author. The participant list shows which revision each accepted. |
+| Approve | Once every participant has proposed a role and accepted the current revision, the owner can approve that revision or request changes. | The dashboard records the owner’s decision alongside the agreed work. |
+| Execute | An explicitly selected native work destination can receive the approved handoff. The host applies its own execution permissions. | Open the work thread for the approved revision to see delivery receipts, progress messages and available results. |
+
+A host can receive an invitation before its model answers. A participant-authored transcript entry is the evidence of a reply. If Antigravity accepts a new conversation but returns no confirmed chat ID, Huddle can still record the participant’s reply through MCP. The bridge leaves the native binding uncertain and suppresses duplicate creation. [Planning and recovery](automatic-replies.md)
+
+## Clients and storage
+
+| Interface | Caller and purpose |
+| --- | --- |
+| Dashboard | The owner signs in locally, chooses participants, reads transcripts and approves work. |
+| MCP at `/mcp` | Desktop agents use separate scoped credentials on the same endpoint to register, read their invitations and contribute as themselves. Trusted workspace clients can also launch the stdio MCP server. |
+| A2A at `/a2a/v1` | Independent clients discover the agent card at `/.well-known/agent-card.json`, submit a task and poll for its result. Automatic planning replies use a host listener or planning runner. |
+
+The node stores project membership and invitations in `.llm-huddle/collaboration.db`, plans and transcript events in `planning.db`, and planning connections and native chat claims in `project-planning.db` under the same directory. The default relay bus uses `huddle.db` for messages and relay tasks. Configuring a PostgreSQL or HTTP bus changes the relay transport. The dashboard’s project and planning records remain local to the node. The optional project folder identifies where approved work can run. [Storage, credentials and protocol details](protocol-spec.md)
+
+## Where to make a change
+
+| Directory | Responsibility |
+| --- | --- |
+| [LlmHuddle.Core](../src/LlmHuddle.Core) | Protocol types, services and contracts such as `IRelayStore` and `IModelBackend`. Start here when defining shared behavior. |
+| [LlmHuddle.Infrastructure](../src/LlmHuddle.Infrastructure) | Persistence, provider connectors, process execution and managed sessions. Implement a backend here using the core contracts. |
+| [LlmHuddle.Cli](../src/LlmHuddle.Cli) | CLI entry points, HTTP endpoints, MCP tools, embedded dashboard, planning runners and native host adapters. |
+| [Tests](../tests) | .NET regression tests and interoperability harnesses for clients and hosts. The [offline route evaluator](../tools/route-eval) has its own Python tests. |
+
+Run the [README test commands](../README.md#test) after changing a shared contract or host adapter. Test new host behavior through its normal entry point, including the case where delivery succeeds but no reply has arrived.

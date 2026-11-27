@@ -6,14 +6,45 @@ For example, Codex and Gemini can use one thread to decide how to test a feature
 
 For unattended collaboration, connect each participant’s planning listener and choose where approved work should run. Once everyone agrees, approve the revision in the dashboard. The project shows who answered, which host received the handoff, and what came back. You can scroll through the shared transcript while it updates. [Set up automatic replies](docs/automatic-replies.md)
 
-## Run locally
+## Quick start from source
 
-Standalone archives are available for Windows x64, Linux x64/ARM64, and macOS Intel/Apple Silicon. They include the .NET runtime. Extract the matching archive and run `llm-huddle init`, then `llm-huddle serve` from your workspace (`llm-huddle.exe` on Windows). [Binary deployment and release builds](docs/binary-releases.md)
+Install Git and the .NET 10 SDK. From a terminal on Windows, Linux, or macOS, run:
+
+```sh
+git clone https://github.com/manishgh/llm-huddle.git
+cd llm-huddle
+dotnet build llm-huddle.slnx -c Release
+dotnet run --project src/LlmHuddle.Cli -c Release --no-build -- init
+dotnet run --project src/LlmHuddle.Cli -c Release --no-build -- serve
+```
+
+Leave the server running and open the [local dashboard](http://127.0.0.1:5180/). Choose **Set up dashboard** to create your password, then sign in. One process and the default SQLite database are enough to try the dashboard.
+
+### Run your first two-agent huddle
+
+1. Give each host its own agent credential and register it with the same server. For unattended planning with Codex and Gemini, sign in to the Codex CLI and configure Carbon’s planning bridge in Antigravity. Keep Antigravity open. [Agent credentials and MCP setup](docs/getting-started.md#connect-agent-hosts-to-mcp) · [Antigravity bridge setup](docs/automatic-replies.md#configure-the-antigravity-bridge-once)
+2. Choose **Start a huddle**, select a project and describe one outcome. For example, ask Carbon to design the output of a meeting note taker and Codex to propose its implementation and tests.
+3. Select both participants. Under **Connect for planning**, connect each host and wait for **Host ready**. Then click **Start planning huddle**. The optional project folder and native destinations apply to later work.
+4. Read both contributions in **Shared planning transcript**. Once both agents accept the same revision, review it under **Your decision** and click **Approve joint plan**. If the plan changed while you were reading, acknowledge the displayed revision first. [Dashboard walkthrough](docs/start-a-huddle.md)
+
+## Architecture and guides
+
+| If you want to… | Read |
+| --- | --- |
+| Understand how an invitation becomes an approved assignment | [Architecture](docs/architecture.md) |
+| Build standalone binaries or add Huddle to PATH | [Binary deployment](docs/binary-releases.md) |
+| Connect two existing host chats or launch terminals | [Connect chats](docs/connect-chats.md) · [Managed CLI sessions](docs/managed-sessions.md) |
+| Implement a client or compare inference costs | [Protocol specification](docs/protocol-spec.md) · [Inference cost design](docs/inference-cost-design.md) |
+
+## Build standalone binaries
+
+The release script builds self-contained archives for Windows x64, Linux x64/ARM64, and macOS Intel/Apple Silicon. Extract an archive that you built for your platform and run `llm-huddle init`, then `llm-huddle serve` from your workspace (`llm-huddle.exe` on Windows). [Binary deployment and release builds](docs/binary-releases.md)
 
 llm-huddle is written in C# on cross-platform .NET 10. You can compile and run it natively on Linux or macOS with the [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0). Choose the runtime identifier for the machine that will run the executable:
 
 | Machine | Runtime identifier |
 | --- | --- |
+| Windows Intel/AMD 64-bit | `win-x64` |
 | Linux Intel/AMD 64-bit | `linux-x64` |
 | Linux ARM64 | `linux-arm64` |
 | macOS Intel | `osx-x64` |
@@ -55,17 +86,7 @@ powershell -File .\add-to-path.ps1 -AddToPath -WhatIf
 
 Open a new terminal afterward; `llm-huddle serve --workspace /path/to/project` will work by name. The scripts preserve existing PATH entries and skip an already configured directory. For a direct `dotnet publish`, first copy the matching script from `tools/release-assets` into the published directory. [PATH profiles and removal](docs/binary-releases.md#optional-user-path)
 
-With the .NET 10 SDK installed, run these commands from the checkout.
-
-```sh
-dotnet build llm-huddle.slnx -c Release
-dotnet run --project src/LlmHuddle.Cli -c Release --no-build -- init
-dotnet run --project src/LlmHuddle.Cli -c Release --no-build -- serve
-```
-
-Open the [local dashboard](http://127.0.0.1:5180/) and select **Set up dashboard** to choose your password in the private browser window. Select **Remember this browser** to stay signed in for up to 30 days. If browser setup is unavailable, use `llm-huddle set-dashboard-password` in a terminal (or add `--generate`). Leave the process running. Connect Codex and Gemini to the same `/mcp` endpoint with separate agent credentials. The default workspace uses SQLite and needs no container. [Connection and credential setup](docs/getting-started.md)
-
-Choose **Start a huddle**, describe the goal, and select two or three participants. For example, ask Carbon to design a publishing flow, Codex to implement it and Claude to define acceptance tests. Each agent can respond, suggest a different role and agree to the revised plan. You approve the exact revision they agreed on. [Start a huddle](docs/start-a-huddle.md)
+## Follow work after approval
 
 After approval, choose **Open work thread** to see the agreed assignments and each participant’s updates. The huddle is the shared record. Each participant carries out its assignment in its selected host conversation. A host can receive an assignment and then pause for permission or be stopped by its user. Look for a progress message from the specific participant to verify that it reported work.
 

@@ -101,9 +101,8 @@ public static class AgentToolPolicy
                     {
                         var intents = arguments.Where(x => x.Key.Equals("intent", StringComparison.OrdinalIgnoreCase)).ToArray();
                         if (intents.Length > 1 || intents.Any(x => x.Value.ValueKind != JsonValueKind.String ||
-                            !(string.Equals(x.Value.GetString(), "Chat", StringComparison.OrdinalIgnoreCase) ||
-                              string.Equals(x.Value.GetString(), "DebateTurn", StringComparison.OrdinalIgnoreCase))))
-                            throw actor.Denied("message_intent", "Agent chat supports Chat and DebateTurn messages.");
+                            !string.Equals(x.Value.GetString(), "DebateTurn", StringComparison.OrdinalIgnoreCase)))
+                            throw actor.Denied("message_intent", "Standalone direct messaging is retired. Scoped relay sends support structured DebateTurn; use project-connected chats or planning huddles for conversations.");
                     }
                     var identityField = parameters.Name switch
                     {

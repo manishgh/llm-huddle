@@ -21,6 +21,7 @@ public sealed record PlanningHuddle(string HuddleId, string ProjectId, string Go
     public bool AllRolesProposed => Participants.All(p => p.Role is not null && p.Contribution is not null);
     public bool AllAccepted => AllRolesProposed && Participants.All(p => p.AcceptedRevision == Revision);
     public bool WorkAuthorized => State == PlanningHuddleState.Approved;
+    public bool RequiresFreshApproval {get;init;}
 }
 public sealed record PlanningHuddleEvent(long Sequence, string EventId, string HuddleId, int Revision,
     PlanningActorKind ActorKind, string ActorId, string Kind, string? Message, string? DataJson, DateTimeOffset CreatedAtUtc);
@@ -211,7 +212,7 @@ public sealed partial class PlanningHuddleStore
             if (huddle.State == PlanningHuddleState.Approved) return huddle;
             RequirePlanning(huddle);
             if (!huddle.AllAccepted) throw new InvalidOperationException("All invited agents must accept this exact combined plan before owner approval.");
-            huddle = huddle with { State = PlanningHuddleState.Approved, UpdatedAtUtc = _clock.GetUtcNow() };
+            huddle = huddle with { State = PlanningHuddleState.Approved, RequiresFreshApproval=false, UpdatedAtUtc = _clock.GetUtcNow() };
             Save(db, tx, huddle); huddle = Event(db, tx, huddle, PlanningActorKind.Owner, Environment.UserName, "work.approved", null, PlanData(huddle)); return huddle;
         });
 

@@ -1,4 +1,9 @@
-// Real dashboard rendering in disposable DOM fixture; no bus content is conflated with huddles.
+// Standalone message threads must not be requested while opening the project navigation.
 const {scenario}=require('./dashboard_ui_smoke.cjs'),assert=require('node:assert/strict');
-(async()=>{const id='12345678123442348234123456789abc',fixture={projects:[{projectId:id,name:'News',kind:'Implementation'}],workspaceChats:[{threadId:id,title:id,epicGoal:'',displayLabel:'Request to join the News huddle'},{threadId:'first-huddle',title:'first-huddle',epicGoal:''},{threadId:'alpha',title:'Source notes',epicGoal:''},{threadId:'beta',title:'Source notes',epicGoal:''}]};const app=await scenario('',true,fixture),rows=app.elements.get('chats').children;
-assert.equal(rows.length,4);assert.equal(rows[0].children[0].textContent,'Request to join the News huddle');assert.equal(rows[1].children[0].textContent,'first-huddle');assert.equal(rows[2].children[0].textContent,'Source notes · alpha');assert.equal(rows[3].children[0].textContent,'Source notes · beta');assert.equal(rows[0].href,'#workspace/'+id);assert.equal(app.elements.get('projects').children[0].href,'#project/'+id);assert.equal(app.elements.get('projects').children[0].children.length,1);assert(rows.every(row=>row.children.length===1));assert(rows[0]['aria-label'].includes(id));console.log('Passed sidebar render: compact project rows, meaningful direct titles, opaque ID context, duplicate-title disambiguation and independent same-ID project/direct routes.');})().catch(error=>{console.error(error);process.exitCode=1});
+(async()=>{
+  const project={projectId:'project-one',name:'Influence',kind:'Implementation'};
+  const app=await scenario('',true,{projects:[project]});
+  assert.equal(app.elements.get('projects').children[0].href,'#project/project-one');
+  assert.equal(app.calls.some(call=>call.url.includes('/workspace-chats')),false);
+  console.log('Verified project sidebar without standalone message requests.');
+})().catch(error=>{console.error(error);process.exitCode=1});

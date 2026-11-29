@@ -9,6 +9,7 @@ using LlmHuddle.Core.Configuration;
 using LlmHuddle.Infrastructure.Collaboration;
 using LlmHuddle.Infrastructure.Persistence;
 using LlmHuddle.SessionFixture;
+using Microsoft.Data.Sqlite;
 using Microsoft.AspNetCore.Hosting.Server;
 using Microsoft.AspNetCore.Hosting.Server.Features;
 using Microsoft.Extensions.DependencyInjection;
@@ -23,7 +24,18 @@ public sealed class NativePlanningListenerTransportTests
     {
         var root = Directory.CreateTempSubdirectory("listen-transport-");
         try { await Exercise(root.FullName); }
-        finally { root.Delete(recursive: true); }
+        finally
+        {
+            using var connection = new SqliteConnection(new SqliteConnectionStringBuilder
+            {
+                DataSource = Path.Combine(root.FullName, ".llm-huddle", "collaboration.db"),
+                Mode = SqliteOpenMode.ReadWriteCreate,
+                Pooling = true,
+                DefaultTimeout = 5
+            }.ToString());
+            SqliteConnection.ClearPool(connection);
+            root.Delete(recursive: true);
+        }
     }
 
     private static async Task Exercise(string root)

@@ -44,7 +44,7 @@ public sealed partial class NativeDestinationStore
         if(r.GetString(0)!=Fingerprint(project,huddle,proposed,useForFutureHuddles))throw new InvalidOperationException("Request ID was already used for different destination terms.");
         return JsonSerializer.Deserialize<NativeDestination>(r.GetString(1))!;
     }
-    public NativeDestination Save(string project,string huddle,NativeDestination proposed,string requestId,bool useForFutureHuddles=false)
+    public NativeDestination Save(string project,string huddle,NativeDestination proposed,string requestId,bool useForFutureHuddles=false,Action? validateBeforeCommit=null)
     {
         ValidateRequest(requestId);using var db=Open();using var tx=db.BeginTransaction(deferred:false);
         using var cmd=db.CreateCommand();cmd.Transaction=tx;
@@ -64,6 +64,7 @@ public sealed partial class NativeDestinationStore
             """;
         cmd.Parameters.AddWithValue("$v",value);cmd.Parameters.AddWithValue("$g",Guid.NewGuid().ToString("N"));cmd.Parameters.AddWithValue("$f",Fingerprint(project,huddle,proposed,useForFutureHuddles));cmd.ExecuteNonQuery();
         if(useForFutureHuddles)AppendProjectDefault(db,tx,project,proposed.AgentId,proposed,requestId,Fingerprint(project,huddle,proposed,true));
+        validateBeforeCommit?.Invoke();
         tx.Commit();return proposed;
     }
     public IReadOnlyList<(string Project,string Huddle)> Pending(int offset=0)

@@ -85,7 +85,8 @@ internal static class AntigravityPlanningWake
                                     {
                                         var response=await Tool("huddle_plan_read",new {huddleId=pending.Huddle},ct);
                                         return RelayJson.Deserialize<PlanningHuddleConversation>(response.GetProperty("conversation").GetRawText());
-                                    },(_,destination,instruction,ct)=>AntigravityDestinationHost.SendAsync(executable,destination,instruction,ct),stop.Token);
+                                    },(_,destination,instruction,ct)=>AntigravityDestinationHost.SendAsync(executable,destination,instruction,ct),stop.Token,
+                                    choice=>choice.Mode=="new"?allowNewChats:choice.NativeId==conversationId);
                                 }
                             }
                             if (wakeOnApproval && !destinations.List(projectId,huddleId!).Any(d=>d.AgentId==parts[1]))

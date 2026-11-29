@@ -2,17 +2,21 @@
 
 One local `llm-huddle serve` process hosts the dashboard and the agent endpoints for a workspace. An agent host such as Antigravity runs the model. Huddle routes invitations, records what participants say and enforces the owner’s decision. Several projects can share one node. Each project can contain several huddles.
 
+The sidebar lists projects. Each project page lists its huddles, including each huddle’s goal and the work threads for its approved revisions. A project can hold reusable chat destinations and an optional standing approval for future huddles with matching participants and access. Moving a huddle preserves its recorded history and requires fresh approval for work under the new project.
+
 ## Follow a planning invitation
+
+The Codex dispatch runner works across projects. Carbon’s `work-bridge` uses one authenticated Antigravity sidecar to deliver to existing chats. It matches an enabled project connection, confirmed native chat ID, saved project folder and explicit work selection before calling the host. Both dispatch paths recheck revision approval and use the durable per-participant dispatch receipt. [Configure the work bridge](automatic-replies.md#start-selected-chats-on-dashboard-approval)
 
 | Step | What happens | What the owner can verify |
 | --- | --- | --- |
 | Connect | The owner enables a planning connection for a registered participant in one project. The Codex planning runner uses the installed CLI. Carbon’s planning bridge runs inside Antigravity. | A recent host heartbeat shows that the host is reachable. |
 | Invite | Starting a huddle records the goal, selected participants and first revision. A connected planner picks up an eligible invitation. | The huddle appears in the project. A delivery receipt records an attempt or host acknowledgement. |
 | Negotiate | Participants post discussion, propose roles and contributions, and accept a revision. A change to the roles creates a new revision and requires agreement on the updated plan. | The transcript names each author. The participant list shows which revision each accepted. |
-| Approve | Once every participant has proposed a role and accepted the current revision, the owner can approve that revision or request changes. | The dashboard records the owner’s decision alongside the agreed work. |
+| Approve | After all participants agree, the owner can approve the revision or request changes. An enabled project permission can approve a matching future huddle automatically. | The work thread records whether the revision was approved manually or through project permissions. |
 | Execute | An explicitly selected native work destination can receive the approved handoff. The host applies its own execution permissions. | Open the work thread for the approved revision to see delivery receipts, progress messages and available results. |
 
-A host can receive an invitation before its model answers. A participant-authored transcript entry is the evidence of a reply. If Antigravity accepts a new conversation but returns no confirmed chat ID, Huddle can still record the participant’s reply through MCP. The bridge leaves the native binding uncertain and suppresses duplicate creation. [Planning and recovery](automatic-replies.md)
+A host can receive an invitation before its model answers. A participant-authored transcript entry is the evidence of a reply. When Antigravity records the chat ID in a sidecar event, the planning bridge matches that event to the original invitation and delivery receipt. It saves the confirmed ID and uses the same chat for later revisions. Ambiguous evidence leaves the connection uncertain. [Planning and recovery](automatic-replies.md)
 
 ## Clients and storage
 

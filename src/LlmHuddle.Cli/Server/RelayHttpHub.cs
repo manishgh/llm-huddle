@@ -193,7 +193,7 @@ public static class RelayHttpHub
 
         builder.Services.AddSingleton<SseClientBroadcaster>();
         builder.Services.AddLlmHuddleCore(backingBusOptions, config);
-        if (activeSecurity is not null) { builder.Services.AddHostedService<PlanningModelRunner>(); builder.Services.AddHostedService<NativeDestinationRunner>(); builder.Services.AddHostedService<NativePlanningRunner>(); }
+        if (activeSecurity is not null) { builder.Services.AddHostedService<PlanningModelRunner>(); builder.Services.AddHostedService<NativeDestinationRunner>(); builder.Services.AddHostedService<NativePlanningRunner>(); builder.Services.AddHostedService<ProjectApprovalPolicyRunner>(); }
         builder.Services.AddHttpContextAccessor();
         builder.Services.AddScoped(sp => new CollaborationActor(sp.GetRequiredService<IHttpContextAccessor>(), config, requireHttpAgent: true));
         builder.Services.AddMcpServer().WithHttpTransport(options => options.SessionMode = HttpServerSessionMode.Stateless)
@@ -233,7 +233,7 @@ public static class RelayHttpHub
                     }
                 }
                 var dashboardAsset = ctx.Request.Method == "GET" && (path == "/assets/xterm.js" || path == "/assets/xterm.css" ||
-                    path == "/assets/xterm-LICENSE.txt" || path == "/assets/managed-sessions.js" || path == "/assets/dashboard.css" || path == "/assets/connected-chats.js" || path == "/assets/planning-huddles.js" || path == "/assets/workspace-refresh.js");
+                    path == "/assets/xterm-LICENSE.txt" || path == "/assets/managed-sessions.js" || path == "/assets/dashboard.css" || path == "/assets/connected-chats.js" || path == "/assets/planning-huddles.js" || path == "/assets/workspace-refresh.js" || path == "/assets/native-projects.js" || path == "/assets/project-access.js");
                 var publicRoute = !operatorRoute && (path == "/.well-known/agent.json" || path == "/.well-known/agent-card.json" ||
                     path == "/" && IsPublicLandingAllowed() || dashboardRoute || dashboardAsset);
                 if (publicRoute) { await next(); return; }
@@ -281,6 +281,7 @@ public static class RelayHttpHub
         MapBusApiEndpoints(app);
         if (activeSecurity is not null) app.MapMcp("/mcp");
         PlanningHuddleEndpoints.Map(app);
+        ProjectAccessEndpoints.Map(app);
         ConnectedChatEndpoints.Map(app);
         CollaborationDashboard.Map(app);
 
@@ -521,6 +522,10 @@ public static class RelayHttpHub
             SseClientBroadcaster broadcaster,
             CancellationToken ct) =>
         {
+            if(msg.Intent==MessageIntent.Chat)
+                return Results.Json(new {error="Standalone Chat/direct messaging is retired. Use project-connected chats or planning huddles.",code="standalone_chat_removed"},statusCode:410);
+            if(!Enum.IsDefined(msg.Intent)||!Enum.IsDefined(msg.DebateMove)||msg.Intent==MessageIntent.DebateTurn&&msg.DebateMove==DebateMove.None)
+                return Results.BadRequest(new {error="A valid structured intent and debate move are required."});
             var saved = await store.AppendMessageAsync(msg, ct);
             broadcaster.Broadcast(new RelayBusEvent(saved.SeqId, "message.appended", saved.ThreadId, saved.RecipientSelector, saved.MessageId, saved.CreatedAtUtc));
             return Results.Json(saved, RelayJson.Options);

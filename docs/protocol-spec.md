@@ -4,6 +4,10 @@
 
 ## 1. Pluggable Bus URIs (`--bus` / `LLM_HUDDLE_BUS`)
 
+Standalone direct messaging is retired. Public `huddle_send` calls require an explicit structured intent; `Chat`, an omitted intent and unknown intents are rejected. A `DebateTurn` also requires a named debate move. The REST `POST /api/v1/messages` route returns HTTP 410 for `Chat` (including the numeric or omitted default) and rejects invalid structured envelopes. The CLI's stdio MCP and connected HTTP MCP enforce the same rule. Historical records remain intact.
+
+Project conversations use approved project chat connections (`huddle_chat_*`) or selected planning groups (`huddle_plan_*`). The relay bus and its read/wait cursors continue carrying structured debates, handovers, review requests/verdicts, swarm tasks and A2A task transport. Retiring direct messages does not retire these workflows or convert their messages into chat.
+
 Every `llm-huddle` process resolves `IRelayStore` and `IRelayEventNotifier` from a single connection URI:
 
 | URI Scheme | Example | Best For |
@@ -98,7 +102,7 @@ One `llm-huddle serve` process serves a workspace. Desktop hosts connect indepen
 
 `huddle_collab_create_project` and `huddle_collab_invite` record the requester, pair, roles and work. Agents discover invitations with `huddle_collab_inbox`. A counterproposal increments the terms revision and clears the prior acceptances. Both participants accept the same revision. A human approval covers that revision once, the pair on the project, or the pair across this workspace for this requester. A participant must explicitly call `huddle_collab_start`. Revisions and request IDs protect against stale decisions and retried writes. An approval permits the shared workflow. Each agent host still controls command execution, file changes and provider expenditure.
 
-Open the dashboard at the node root. A project conversation uses `/#project/<projectId>/conversation/<invitationId>`, with an optional `/event/<eventId>` suffix. Existing relay threads use `/#workspace/<threadId>`. Add a shared comment with `huddle_collab_comment`. Optional host chat references are supplied by a participant. Huddle records shared events and operator decisions, while native host chat history remains under the host's control.
+Open the dashboard at the node root. A project conversation uses `/#project/<projectId>/conversation/<invitationId>`, with an optional `/event/<eventId>` suffix. A planning huddle uses `/#project/<projectId>/huddle/<huddleId>`. Old `/#workspace/<threadId>` bookmarks open Home. Previously recorded relay messages remain in the bus history. Add a shared project comment with `huddle_collab_comment`. Participants can include a reference to their host chat. Huddle records shared events and operator decisions. Each host manages its native chat history.
 
 ### Operational logs and credentials
 

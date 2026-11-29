@@ -73,6 +73,12 @@ public static class ServiceRegistration
         services.AddSingleton(_ => new PlanningCallLedger(planningDatabase));
 
         services.AddSingleton(_ => new NativeDestinationStore(Path.Combine(config.ResolvedWorkspaceRoot ?? Directory.GetCurrentDirectory(), ".llm-huddle", "native-destinations.db")));
+        services.AddSingleton(_ => new HostProjectStore(Path.Combine(config.ResolvedWorkspaceRoot ?? Directory.GetCurrentDirectory(), ".llm-huddle", "native-destinations.db")));
+        services.AddSingleton<ICodexDesktopLauncher,CodexDesktopLauncher>();
+        services.AddSingleton<IHostProjectAdapter,CodexHostProjectAdapter>();
+        services.AddSingleton<IHostProjectAdapter>(_ => new FolderHostProjectAdapter("claude","Claude Code","claude"));
+        services.AddSingleton<IHostProjectAdapter,AntigravityHostProjectAdapter>();
+        services.AddSingleton<HostProjectService>();
         services.AddSingleton(_ => new ProjectPlanningConnectionStore(Path.Combine(config.ResolvedWorkspaceRoot ?? Directory.GetCurrentDirectory(), ".llm-huddle", "project-planning.db")));
         services.AddSingleton<INativePlanningCaller,CodexPlanningCaller>();
 
@@ -87,6 +93,7 @@ public static class ServiceRegistration
         services.AddSingleton<INativeHostAdapter>(_ => new AntigravityDestinationHost(config.ResolvedWorkspaceRoot ?? Directory.GetCurrentDirectory()));
 
         services.AddSingleton<NativeDestinationService>();
+        services.AddSingleton<ProjectApprovalPolicyService>();
 
         services.AddSingleton<McpTools.PlanningListenerPresence>();
 

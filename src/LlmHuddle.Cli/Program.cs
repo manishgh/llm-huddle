@@ -30,6 +30,8 @@ if (command == "wake-chat")
         nativeWorkspace:GetOption(args,"--native-workspace"),allowNewChats:HasFlag(args,"--allow-new-chats"));
 if(command=="planning-bridge")
     return await AntigravityPlanningBridge.RunAsync(workspaceOpt,GetOption(args,"--url")??"http://127.0.0.1:5180/mcp",GetOption(args,"--project"));
+if(command=="work-bridge")
+    return await AntigravityPlanningBridge.RunAsync(workspaceOpt,GetOption(args,"--url")??"http://127.0.0.1:5180/mcp",workOnly:true);
 
 if (command == "connect")
 {
@@ -366,6 +368,7 @@ static void PrintHelp()
 
       llm-huddle wake-chat --conversation NATIVE_ID --project PROJECT_ID [--huddle HUDDLE_32_HEX_ID] [--wake-on-approval] [--native-workspace ABSOLUTE_DIR] [--allow-new-chats] [--workspace DIR] [--url http://127.0.0.1:5180/mcp]
       llm-huddle planning-bridge [--project PROJECT_ID] [--workspace DIR] [--url http://127.0.0.1:5180/mcp]
+      llm-huddle work-bridge [--workspace DIR] [--url http://127.0.0.1:5180/mcp]
           Use an explicitly configured Antigravity host adapter to wake one selected native conversation.
 
       llm-huddle chats [--url http://127.0.0.1:5180]

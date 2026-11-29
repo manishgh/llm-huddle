@@ -7,12 +7,12 @@ namespace LlmHuddle.Cli.Server;
 internal static class PlanningWorkThreads
 {
     internal sealed record Participant(string AgentId, string? Role, string? Contribution);
-    internal sealed record Terms(int Revision, string Goal, string? OwnerFeedback, Participant[] Roles);
+    internal sealed record Terms(int Revision, string Goal, string? OwnerFeedback, Participant[] Roles, string? ApprovalSource=null);
     internal sealed record Summary(string ThreadId, int Revision, DateTimeOffset ApprovedAtUtc, int ProgressCount, bool Active);
     internal sealed record Thread(string ThreadId, string HuddleId, string ProjectId, int Revision,
         int CurrentRevision, DateTimeOffset ApprovedAtUtc, string Goal, string? OwnerFeedback,
         IReadOnlyList<Participant> Participants, IReadOnlyList<PlanningHuddleEvent> Events,
-        PlanningHuddleState State, bool WorkAuthorized, string Status);
+        PlanningHuddleState State, bool WorkAuthorized, string Status, string? ApprovalSource=null);
 
     internal static IReadOnlyList<Summary> List(PlanningHuddleConversation conversation) =>
         conversation.Events.Where(e => e.Kind == "work.approved").Select(e => e.Revision).Distinct()
@@ -36,6 +36,6 @@ internal static class PlanningWorkThreads
         return new($"{huddle.HuddleId}:work:{revision}", huddle.HuddleId, huddle.ProjectId, revision,
             huddle.Revision, approval.CreatedAtUtc, terms.Goal, terms.OwnerFeedback, terms.Roles, events,
             huddle.State, active, active ? "active" : huddle.State == PlanningHuddleState.Stopped ? "stopped" :
-                huddle.Revision != revision ? "superseded" : "inactive");
+                huddle.Revision != revision ? "superseded" : "inactive", terms.ApprovalSource);
     }
 }

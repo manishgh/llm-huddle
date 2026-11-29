@@ -41,6 +41,9 @@ internal static class PlanningHuddleEndpoints
 
     {
         ProjectWorkingFolderEndpoints.Map(app);
+        ProjectApprovalPolicyEndpoints.Map(app);
+        HostProjectEndpoints.Map(app);
+        NativeProjectChatEndpoints.Map(app);
         ProjectPlanningConnectionEndpoints.Map(app);
 
         var owner=app.MapGroup("/api/operator");

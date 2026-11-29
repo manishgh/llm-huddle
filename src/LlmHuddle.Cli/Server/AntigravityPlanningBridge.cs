@@ -1,4 +1,6 @@
 using System.Text.Json;
+using System.Security.Cryptography;
+using System.Text;
 using LlmHuddle.Cli.Worker;
 using LlmHuddle.Infrastructure.Collaboration;
 using LlmHuddle.Infrastructure.Persistence;
@@ -11,7 +13,7 @@ namespace LlmHuddle.Cli.Server;
 internal static class AntigravityPlanningBridge
 {
     internal static async Task<int> RunAsync(string workspace,string address,string? projectId=null,
-        CancellationToken ct=default,AntigravityPlanningWake.WakeRuntimeOptions? runtime=null)
+        CancellationToken ct=default,AntigravityPlanningWake.WakeRuntimeOptions? runtime=null,bool workOnly=false)
     {
         using var stop=CancellationTokenSource.CreateLinkedTokenSource(ct);
         ConsoleCancelEventHandler cancel=(_,args)=>{args.Cancel=true;stop.Cancel();};Console.CancelKeyPress+=cancel;
@@ -46,6 +48,38 @@ internal static class AntigravityPlanningBridge
             await Tool("huddle_plan_inbox",new {},stop.Token);
             var authenticatedAt=DateTimeOffset.UtcNow;
             var store=new ProjectPlanningConnectionStore(Path.Combine(root,".llm-huddle","project-planning.db"));
+            var plans=new PlanningHuddleStore(Path.Combine(root,".llm-huddle","planning.db"));
+            if(workOnly)
+            {
+                var destinations=new NativeDestinationStore(Path.Combine(root,".llm-huddle","native-destinations.db"));
+                var bridge=new AntigravityWorkBridge(agent,store,destinations,new AntigravityDestinationHost(root),plans);
+                while(!stop.IsCancellationRequested)
+                {
+                    await Tool("huddle_plan_inbox",new {},stop.Token);
+                    await bridge.PollAsync(async (id,cancellation)=>
+                    {
+                        var result=await Tool("huddle_plan_read",new {huddleId=id},cancellation);
+                        return result.GetProperty("conversation").Deserialize<PlanningHuddleConversation>(RelayJson.Options)!;
+                    },(_,destination,instruction,cancellation)=>AntigravityDestinationHost.SendAsync(command,destination,instruction,cancellation),stop.Token);
+                    await Task.Delay(TimeSpan.FromSeconds(5),stop.Token);
+                }
+                return 0;
+            }
+            async Task<string?> Recover(ProjectPlanningConnection binding,CancellationToken cancellation)
+            {
+                var claim=store.PendingNativeChatRecoveryClaim(binding.ConnectionId,binding.Generation);
+                if(claim is null||!Active(store,binding))return null;
+                var huddles=plans.List(binding.ProjectId).Where(h=>h.Participants.Any(p=>p.AgentId==agent)).Take(129).ToArray();
+                if(huddles.Length>128)return null;
+                var receipts=huddles.SelectMany(h=>plans.WakeReceipts(binding.ProjectId,h.HuddleId)).Where(r=>r.AgentId==agent&&r.Mode=="antigravity"&&r.Status=="accepted").ToArray();
+                var found=AntigravityPlanningRecovery.Find(data,binding,claim,receipts,DateTimeOffset.UtcNow,
+                    allowLegacy:!store.NativeChatUsesCorrelation(binding.ConnectionId,binding.Generation,claim));
+                if(found is null)return null;
+                var authenticated=await Tool("huddle_plan_read",new {huddleId=found.Receipt.HuddleId},cancellation);
+                var conversation=authenticated.GetProperty("conversation").Deserialize<PlanningHuddleConversation>(RelayJson.Options)!;
+                if(conversation.Huddle.ProjectId!=binding.ProjectId||!conversation.Huddle.Participants.Any(p=>p.AgentId==agent)||!Active(store,binding))return null;
+                return store.RecoverNativeChat(binding.ConnectionId,binding.Generation,claim,found.NativeId)?found.NativeId:null;
+            }
             while(!stop.IsCancellationRequested)
             {
                 if(DateTimeOffset.UtcNow-authenticatedAt>=TimeSpan.FromSeconds(5))
@@ -70,7 +104,7 @@ internal static class AntigravityPlanningBridge
                             new(agent,"antigravity","new",null,binding.WorkspacePath,"planning","Dedicated project planning chat"),
                             instruction,cancellation,"Huddle project planning"),
                         (binding,nativeId,cancellation)=>AntigravityPlanningWake.RunAsync(nativeId,root,address,binding.ProjectId,cancellation,actualRuntime,
-                            routeEnabled:()=>Active(store,binding)),workerStop.Token);
+                            routeEnabled:()=>Active(store,binding)),workerStop.Token,Recover);
                     workers[current.ConnectionId]=(current.Generation,workerStop,task);
                 }
                 await Task.Delay(TimeSpan.FromSeconds(1),stop.Token);
@@ -98,7 +132,8 @@ internal static class AntigravityPlanningBridge
     internal static async Task RunConnectionAsync(ProjectPlanningConnectionStore store,ProjectPlanningConnection binding,string agent,
         Func<string,object,CancellationToken,Task<JsonElement>> tool,
         Func<ProjectPlanningConnection,string,CancellationToken,Task<NativeDispatchResult>> create,
-        Func<ProjectPlanningConnection,string,CancellationToken,Task<int>> wake,CancellationToken ct)
+        Func<ProjectPlanningConnection,string,CancellationToken,Task<int>> wake,CancellationToken ct,
+        Func<ProjectPlanningConnection,CancellationToken,Task<string?>>? recover=null)
     {
         if(binding.AgentId!=agent||binding.Host!="antigravity"||!Active(store,binding))return;
         try
@@ -106,6 +141,12 @@ internal static class AntigravityPlanningBridge
             var current=store.Find(binding.ConnectionId)!;
             if(current.NativeId is not null)
             {await wake(binding,AntigravityPlanningWake.ValidateId(current.NativeId),ct);return;}
+            if(store.PendingNativeChatRecoveryClaim(binding.ConnectionId,binding.Generation) is not null)
+            {
+                var recovered=recover is null?null:await recover(binding,ct);
+                if(recovered is not null&&Active(store,binding))await wake(binding,AntigravityPlanningWake.ValidateId(recovered),ct);
+                return;
+            }
             string? cursor=null;
             while(Active(store,binding))
             {
@@ -150,7 +191,7 @@ internal static class AntigravityPlanningBridge
                         try
                         {
                             invoked=true;
-                            result=await create(binding,CreationInstruction(binding.ProjectId)+" "+AntigravityPlanningWake.Invitation(candidate.HuddleId,revision),ct);
+                            result=await create(binding,CreationPrompt(binding,claim,candidate.HuddleId,revision),ct);
                             await Record(result.Success?"accepted":"failed",ct);
                         }
                         catch
@@ -175,4 +216,7 @@ internal static class AntigravityPlanningBridge
     }
     internal static string CreationInstruction(string projectId)=>
         "This is a dedicated planning chat for Huddle project "+projectId+". Use only your authenticated participant identity for planning. Do not perform implementation work, edit files, hand off work, or infer owner approval.";
+    internal static string CreationPrompt(ProjectPlanningConnection binding,string claim,string huddle,int revision)=>
+        AntigravityPlanningRecovery.LegacyPrompt(binding.ProjectId,huddle,revision)+"\nHuddle planning correlation: "+
+        Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(binding.ConnectionId+"\n"+binding.Generation+"\n"+claim)));
 }

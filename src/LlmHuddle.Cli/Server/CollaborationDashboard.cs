@@ -55,7 +55,7 @@ public static class CollaborationDashboard
     public static void Map(WebApplication app)
     {
         if (app.Services.GetService<IServiceProviderIsService>()?.IsService(typeof(IManagedSessionManager)) == true) ManagedSessionEndpoints.Map(app);
-        foreach (var asset in new[] { ("xterm.js", "application/javascript"), ("xterm.css", "text/css"), ("xterm-LICENSE.txt", "text/plain"), ("managed-sessions.js", "application/javascript"), ("dashboard.css", "text/css"), ("connected-chats.js", "application/javascript"), ("planning-huddles.js", "application/javascript"), ("workspace-refresh.js", "application/javascript") })
+        foreach (var asset in new[] { ("xterm.js", "application/javascript"), ("xterm.css", "text/css"), ("xterm-LICENSE.txt", "text/plain"), ("managed-sessions.js", "application/javascript"), ("dashboard.css", "text/css"), ("connected-chats.js", "application/javascript"), ("planning-huddles.js", "application/javascript"), ("workspace-refresh.js", "application/javascript"), ("native-projects.js", "application/javascript"), ("project-access.js", "application/javascript") })
         {
             var (name, contentType) = asset;
             app.MapGet("/assets/" + name, () =>
@@ -119,36 +119,6 @@ public static class CollaborationDashboard
             var items = remaining.Take(count).ToArray();
             return Results.Json(new { items, nextAfter = remaining.Length > count ? (long?)items[^1].Sequence : null }, RelayJson.Options);
         });
-        api.MapGet("/workspace-chats", async (IRelayStore store, int? offset, int? limit, CancellationToken ct) =>
-        {
-            var start = Math.Max(0, offset ?? 0);
-            var count = Math.Clamp(limit ?? 30, 1, 100);
-            var threads = (await store.ListThreadsAsync(limit: (int)Math.Min(int.MaxValue, (long)start + count + 1), ct: ct))
-                .OrderByDescending(t => t.UpdatedAtUtc).ThenBy(t => t.ThreadId).ToArray();
-            var items = new List<object>();
-            foreach (var thread in threads.Skip(start).Take(count))
-            {
-                var displayLabel = await DirectChatDisplayLabelAsync(thread, store, ct);
-                items.Add(new { thread.ThreadId, thread.Title, thread.EpicGoal, thread.PinnedAdrArtifactId,
-                    thread.PinnedContextArtifactIds, thread.CompactedEpochSummary, thread.CompactedUpToSeqId,
-                    thread.CreatedAtUtc, thread.UpdatedAtUtc, displayLabel });
-            }
-            return Results.Json(new { items,
-                nextOffset = (long)start + count < threads.Length ? (int?)(start + count) : null }, RelayJson.Options);
-        });
-        api.MapGet("/workspace-chats/{threadId}/messages", async (string threadId, IRelayStore store,
-            long? afterSequence, int? limit, CancellationToken ct) =>
-        {
-            var thread = await store.GetThreadAsync(threadId, ct);
-            if (thread is null) return Results.NotFound();
-            var count = Math.Clamp(limit ?? 40, 1, 100);
-            var messages = await store.QueryMessagesAsync(threadId: threadId, afterSeqId: Math.Max(0, afterSequence ?? 0), limit: count + 1, ct: ct);
-            var items = messages.OrderBy(m => m.SeqId).Take(count).ToArray();
-            var displayLabel = await DirectChatDisplayLabelAsync(thread, store, ct);
-            return Results.Json(new { thread, displayLabel, items = items.Where(m => m.Intent != MessageIntent.SystemEvent),
-                operational = items.Where(m => m.Intent == MessageIntent.SystemEvent),
-                nextAfter = messages.Count > count ? (long?)items[^1].SeqId : null }, RelayJson.Options);
-        });
         api.MapPost("/conversations/{invitationId}/decision", async (string invitationId, DecisionRequest request,
             ICollaborationOperator service, HttpContext context, ILoggerFactory loggerFactory, CancellationToken ct) =>
         {
@@ -194,22 +164,9 @@ public static class CollaborationDashboard
             nextOffset = (long)start + count < items.Count ? (int?)(start + count) : null }, RelayJson.Options);
     }
 
-    private static async Task<string?> DirectChatDisplayLabelAsync(RelayThread thread, IRelayStore store, CancellationToken ct)
-    {
-        if ((!string.IsNullOrWhiteSpace(thread.Title) && !Guid.TryParse(thread.Title, out _)) ||
-            !string.IsNullOrWhiteSpace(thread.EpicGoal)) return null;
-        // Bound owner-local reads; operational logs never become conversation names.
-        var messages = await store.QueryMessagesAsync(threadId: thread.ThreadId, afterSeqId: 0, limit: 32, ct: ct);
-        var summary = messages.OrderBy(message => message.SeqId)
-            .FirstOrDefault(message => message.Intent != MessageIntent.SystemEvent && !string.IsNullOrWhiteSpace(message.Summary))?.Summary;
-        if (summary is null) return null;
-        var label = string.Join(' ', summary.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
-        return label.Length > 100 ? label[..100] + "…" : label;
-    }
-
     private const string Html = """
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>LLM Huddle · Local workspace</title><script>let dashboardSetupTicket='';if(location.hash.startsWith('#setup=')){const value=location.hash.slice(7);if(/^[A-Za-z0-9_-]{20,512}$/.test(value))dashboardSetupTicket=value;history.replaceState(null,'',location.pathname+location.search)}</script><link rel="stylesheet" href="/assets/xterm.css"><script src="/assets/xterm.js"></script><script src="/assets/managed-sessions.js"></script><script src="/assets/connected-chats.js"></script><script src="/assets/planning-huddles.js"></script><script src="/assets/workspace-refresh.js"></script>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>LLM Huddle · Local workspace</title><script>let dashboardSetupTicket='';if(location.hash.startsWith('#setup=')){const value=location.hash.slice(7);if(/^[A-Za-z0-9_-]{20,512}$/.test(value))dashboardSetupTicket=value;history.replaceState(null,'',location.pathname+location.search)}</script><link rel="stylesheet" href="/assets/xterm.css"><script src="/assets/xterm.js"></script><script src="/assets/managed-sessions.js"></script><script src="/assets/connected-chats.js"></script><script src="/assets/planning-huddles.js"></script><script src="/assets/workspace-refresh.js"></script><script src="/assets/native-projects.js"></script><script src="/assets/project-access.js"></script>
 <link rel="stylesheet" href="/assets/dashboard.css"></head><body><a id="skip" class="skip" href="#main">Skip to conversation</a>
 <header><div class="brand"><span class="logo" aria-hidden="true">h</span><div><h1>LLM Huddle</h1><p>Local workspace</p></div></div><div class="header-actions"><button id="lock" hidden>Sign out</button></div></header>
 <div id="notice" class="notice" role="alert" aria-live="polite"></div>
@@ -227,10 +184,34 @@ llm-huddle set-dashboard-password --generate --workspace .</pre></details></deta
 <section id="owner-password-setup" class="key-guide" hidden><h3>Choose your Dashboard password</h3><p class="help">This private setup window is paired with the local server. Choose your own password or generate one.</p><form id="owner-setup-form"><label for="setup-mode">Password setup</label><select id="setup-mode"><option value="choose">Choose my own password</option><option value="generate">Generate a strong password</option></select><div id="chosen-password-fields"><label for="new-password">New Dashboard password</label><input id="new-password" type="password" autocomplete="new-password" minlength="12" maxlength="1024" required><label for="confirm-password">Confirm password</label><input id="confirm-password" type="password" autocomplete="new-password" minlength="12" maxlength="1024" required></div><label class="remember"><input id="setup-remember" type="checkbox"> Remember this browser for up to 30 days</label><button type="submit" class="primary">Save password & sign in</button></form></section>
 <section id="generated-password-panel" class="key-guide" hidden><h3>Save your generated password</h3><p class="help">Save this password before continuing. It is shown only in this setup response; the server also saves an owner-private copy on this computer.</p><label for="generated-password">Generated Dashboard password</label><input id="generated-password" type="password" readonly autocomplete="off"><button type="button" id="reveal-generated">Reveal password</button><button type="button" id="copy-generated">Copy password</button><button type="button" id="continue-generated" class="primary">I saved it · continue</button></section>
 <p class="footer">Your password is sent only to the local sign-in endpoint. The dashboard never saves it in browser storage or a URL. A protected browser cookie maintains your session; Sign out removes it. Changing the password ends existing sessions.</p></section>
-<div id="workspace" class="layout" hidden><aside aria-label="Workspace navigation"><a class="nav-link" href="#start-huddle"><strong>Start a huddle</strong></a><a class="nav-link" href="#home"><strong>Home</strong></a><a class="nav-link" href="#sessions"><strong>CLI sessions</strong></a><a class="nav-link inbox-nav" href="#inbox"><strong>Approvals</strong></a><p class="eyebrow">Projects</p><div id="projects" class="nav-list"></div><button id="more-projects" hidden>More projects</button><p class="eyebrow">Direct messages</p><div id="chats" class="nav-list"></div><button id="more-chats" hidden>More messages</button><p class="footer" id="operator-identity"></p></aside><main id="main" tabindex="-1"><div id="view"></div></main></div>
+<div id="workspace" class="layout" hidden>
+  <aside class="workspace-sidebar" aria-label="Workspace navigation">
+    <nav aria-label="Main navigation">
+      <section aria-labelledby="nav-workspace-title">
+        <h2 id="nav-workspace-title" class="nav-heading">Workspace</h2>
+        <div class="nav-actions">
+          <a class="nav-link" href="#home"><strong>Home</strong></a>
+          <a id="nav-start-huddle" class="nav-link" href="#start-huddle"><strong>Start a huddle</strong></a>
+          <a class="nav-link inbox-nav" href="#inbox"><strong>Approvals</strong></a>
+          <a class="nav-link" href="#sessions"><strong>CLI sessions</strong></a>
+        </div>
+      </section>
+      <section aria-labelledby="nav-projects-title">
+        <div class="nav-group-title">
+          <h2 id="nav-projects-title" class="nav-heading">Projects</h2>
+          <a class="nav-link nav-create" href="#new-project" aria-label="New project" title="New project">+ New</a>
+        </div>
+        <div id="projects" class="nav-list"></div>
+        <button id="more-projects" hidden>More projects</button>
+      </section>
+    </nav>
+    <p class="footer" id="operator-identity"></p>
+  </aside>
+  <main id="main" tabindex="-1"><div id="view"></div></main>
+</div>
 <script>
 'use strict';
-let signedIn=false, projectOffset=0, chatOffset=0, routeVersion=0;
+let signedIn=false, projectOffset=0, routeVersion=0;
 const $=id=>document.getElementById(id), view=$('view');
 const node=(tag,text,cls)=>{const n=document.createElement(tag);if(text!==undefined&&text!==null)n.textContent=String(text);if(cls)n.className=cls;return n};
 const append=(parent,...children)=>{children.filter(Boolean).forEach(c=>parent.append(c));return parent};
@@ -240,8 +221,8 @@ $('skip').onclick=event=>{event.preventDefault();$('main').focus()};
 const notice=message=>{$('notice').textContent=message||''};
 function empty(parent,text){parent.append(node('div',text,'empty'))}
 async function api(path,options={}){const response=await fetch('/api/operator'+path,{...options,cache:'no-store',credentials:'same-origin',headers:{'Content-Type':'application/json',...(options.headers||{})}});if(!response.ok){let message='Request failed ('+response.status+').';try{const body=await response.json();message=body.error||message}catch{}if(response.status===401){showSignedOut();throw new Error('Your sign-in session has ended. Sign in again with your Dashboard password.')}if(response.status===409&&path.endsWith('/decision'))message+=' Refresh the conversation and review its current terms before deciding.';throw new Error(message)}return response.json()}
-function showSignedOut(){workspaceStopRefresh();planningRefreshCleanup();managedPaneCleanup();signedIn=false;routeVersion++;$('dashboard-password').value='';$('remember-browser').checked=false;$('workspace').hidden=true;$('unlock').hidden=false;$('unlock-form').hidden=false;$('password-setup').hidden=true;$('setup-status').textContent='Sign in to continue.';$('lock').hidden=true;$('projects').replaceChildren();$('chats').replaceChildren();view.replaceChildren();$('operator-identity').textContent='';$('dashboard-password').focus()}
-async function enterWorkspace(){signedIn=true;const status=await api('/status');$('operator-identity').textContent='Signed in: '+status.operatorUserId;$('unlock').hidden=true;$('workspace').hidden=false;$('lock').hidden=false;notice('');await Promise.all([loadProjects(0),loadChats(0)]);await renderRoute();workspaceStartRefresh()}
+function showSignedOut(){workspaceStopRefresh();planningRefreshCleanup();managedPaneCleanup();signedIn=false;routeVersion++;$('dashboard-password').value='';$('remember-browser').checked=false;$('workspace').hidden=true;$('unlock').hidden=false;$('unlock-form').hidden=false;$('password-setup').hidden=true;$('setup-status').textContent='Sign in to continue.';$('lock').hidden=true;$('projects').replaceChildren();view.replaceChildren();$('operator-identity').textContent='';$('dashboard-password').focus()}
+async function enterWorkspace(){signedIn=true;const status=await api('/status');$('operator-identity').textContent='Signed in: '+status.operatorUserId;$('unlock').hidden=true;$('workspace').hidden=false;$('lock').hidden=false;notice('');await loadProjects(0);await renderRoute();workspaceStartRefresh()}
 async function checkSetup(){try{const session=await fetch('/api/dashboard/status',{cache:'no-store',credentials:'same-origin'});if(session.ok&&(await session.json()).authenticated){await enterWorkspace();return}const response=await fetch('/api/dashboard/setup',{cache:'no-store',credentials:'same-origin'});if(!response.ok)throw new Error('Dashboard setup could not be checked. Refresh or check that the local server is running.');const setup=await response.json();$('setup-status').textContent=setup.configured?'Your Dashboard password is ready. Sign in below.':'Choose or generate a password to get started.';$('unlock-form').hidden=!setup.configured;$('password-setup').hidden=setup.configured;if(setup.configured)$('dashboard-password').focus()}catch(error){notice(error.message)}}
 $('check-setup').onclick=()=>checkSetup();
 $('open-setup').onclick=async()=>{const button=$('open-setup');button.disabled=true;try{const response=await fetch('/api/dashboard/setup/open',{method:'POST',cache:'no-store',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:'{}'});if(response.status===409){await checkSetup();return}if(!response.ok)throw new Error(response.status===503?'A desktop browser could not be opened on the server. Use the headless setup commands below.':response.status===429?'Setup was opened recently. Check the browser window on this computer, then try again shortly.':'Private setup could not be opened. Open this page on the server computer or use the headless commands.');$('pairing-status').textContent='A private setup window has opened on this computer. Finish there, then return here and choose “I finished setup · check again”. Your current conversation link stays in this tab.'}catch(error){$('pairing-status').textContent=error.message}finally{button.disabled=false}};
@@ -254,10 +235,7 @@ $('continue-generated').onclick=async()=>{$('generated-password').value='';$('ge
 $('lock').addEventListener('click',async()=>{try{const response=await fetch('/api/dashboard/logout',{method:'POST',credentials:'same-origin',cache:'no-store'});if(!response.ok)throw new Error('Sign out did not complete. Please try again to end this browser session.');showSignedOut();notice('Signed out.');await checkSetup()}catch(error){notice(error.message)}});
 $('unlock-form').addEventListener('submit',async event=>{event.preventDefault();const button=event.currentTarget.querySelector('button');button.disabled=true;try{const loginRequest=fetch('/api/dashboard/login',{method:'POST',cache:'no-store',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({password:$('dashboard-password').value,rememberMe:$('remember-browser').checked})});$('dashboard-password').value='';const response=await loginRequest;if(!response.ok){if(response.status===429)throw new Error('Too many sign-in attempts. Wait a moment and try again.');throw new Error('The Dashboard password was not accepted. Try again.')}if(!(await response.json()).authenticated)throw new Error('Sign in was not completed. Please try again.');await enterWorkspace()}catch(error){notice(error.message)}finally{$('dashboard-password').value='';button.disabled=false}});
 async function loadProjects(offset){await workspaceLoadProjects(offset)}
-function directMessageLabel(thread){const title=String(thread.title||'').trim(),opaque=/^(?:[0-9a-f]{32}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i.test(title);return (!opaque&&title?title:String(thread.epicGoal||'').trim()||thread.displayLabel||'Direct chat').replace(/\s+/g,' ').slice(0,80)}
-let sidebarDirectThreads=[];
-async function loadChats(offset){const result=await api('/workspace-chats?offset='+offset+'&limit=30');if(!signedIn)return;if(offset===0)sidebarDirectThreads=[];for(const thread of result.items){const index=sidebarDirectThreads.findIndex(item=>item.threadId===thread.threadId);if(index<0)sidebarDirectThreads.push(thread);else sidebarDirectThreads[index]=thread}const counts=new Map();for(const thread of sidebarDirectThreads){const label=directMessageLabel(thread);counts.set(label,(counts.get(label)||0)+1)}workspaceReconcileRows($('chats'),sidebarDirectThreads,thread=>thread.threadId,()=>{const link=node('a',undefined,'nav-link');link.append(node('strong'));return link},(link,thread)=>{const label=directMessageLabel(thread),ambiguous=counts.get(label)>1||label==='Direct chat';link.href=fragment('workspace',thread.threadId);link.children[0].textContent=label+(ambiguous?' · '+thread.threadId.slice(0,8):'');link.title=label+' · Direct messages · '+thread.threadId;link.setAttribute('aria-label',label+' · Direct messages · '+thread.threadId);const parts=location.hash.slice(1).split('/').map(decodeURIComponent);if(parts[0]==='workspace'&&parts[1]===thread.threadId)link.setAttribute('aria-current','page');else link.removeAttribute('aria-current')},'No direct messages recorded.');chatOffset=result.nextOffset??null;$('more-chats').hidden=chatOffset===null}
-$('more-projects').onclick=()=>loadProjects(projectOffset).catch(e=>notice(e.message));$('more-chats').onclick=()=>loadChats(chatOffset).catch(e=>notice(e.message));
+$('more-projects').onclick=()=>loadProjects(projectOffset).catch(e=>notice(e.message));
 function field(label,value){return append(node('div'),node('span',label,'field-label'),node('div',value||'Not specified','value'))}
 async function overviewPage(version) {
   const [projects,inbox]=await Promise.all([
@@ -266,7 +244,7 @@ async function overviewPage(version) {
   ]);
   if(version!==routeVersion)return;
   view.append(heading('Workspace overview','Open a project to see its agents and shared conversations.'));
-  const startHuddle=node('a','Start a huddle','button-link primary-link');startHuddle.href='#start-huddle';view.append(startHuddle);
+  const actions=node('div',undefined,'page-actions'),startHuddle=node('a','Start a huddle','button-link primary-link');startHuddle.href='#start-huddle';const newProject=node('a','New project','button-link');newProject.href='#new-project';append(actions,startHuddle,newProject);view.append(actions);
   const columns=node('div',undefined,'overview-columns');
   const projectSection=node('section'), projectList=node('div',undefined,'project-list');
   append(projectSection,node('h3','Projects'),projectList);
@@ -289,9 +267,9 @@ async function overviewPage(version) {
   append(view,append(columns,projectSection,attention));
   updateProjects(projects);workspaceSubscribeProjects(updateProjects);
 }
-function gettingAround(){const guide=node('section',undefined,'grid');append(guide,append(node('div',undefined,'card guide'),node('h3','Read a shared transcript'),node('p','Choose a project in the sidebar, then open its conversation. The timeline records terms, comments, participant acceptance and human decisions.'),node('p','For direct agent messages, choose Direct messages such as first-huddle. Use each event or message Link to return to that point.','help')),append(node('div',undefined,'card guide'),node('h3','Choose how agents may collaborate'),node('p','Approve once for the displayed revision, approve the pair for this project, or allow the pair across this workspace until revoked.'),node('p','Deny applies to one invitation. Revoke withdraws permission in the scope you select. Both participants must agree on the terms before work starts.','help')));return guide}
+function gettingAround(){const guide=node('section',undefined,'grid');append(guide,append(node('div',undefined,'card guide'),node('h3','Read a shared transcript'),node('p','Choose a project in the sidebar, then open its conversation. The timeline records terms, comments, participant acceptance and human decisions.')),append(node('div',undefined,'card guide'),node('h3','Choose how agents may collaborate'),node('p','Approve once for the displayed revision, approve the pair for this project, or allow the pair across this workspace until revoked.'),node('p','Deny applies to one invitation. Revoke withdraws permission in the scope you select. Both participants must agree on the terms before work starts.','help')));return guide}
 async function inboxPage(version){append(view,heading('Approval inbox','Invitations from Carbon / Gemini, Codex / ChatGPT, Claude and your other connected agents.'));const filterLabel=node('label','Show'),filter=node('select');[['pending','Needs my approval'],['all','All invitations and permission history']].forEach(([value,text])=>{const option=node('option',text);option.value=value;filter.append(option)});filterLabel.append(filter);const list=node('div');append(view,filterLabel,list);let generation=0;async function load(offset,reset){const currentGeneration=reset?++generation:generation;if(reset)list.replaceChildren();const result=await api('/approval-inbox?offset='+offset+'&limit=20&pendingOnly='+(filter.value==='pending'));if(version!==routeVersion||currentGeneration!==generation)return;result.items.forEach(item=>{const i=item.invitation,p=item.project,card=node('section',undefined,'card');append(card,node('h3',i.inviterAgentId+' → '+i.inviteeAgentId),node('span',item.statusLabel,'tag'),node('p',i.terms.work),append(node('div',undefined,'grid'),field('Project',p.name+(p.branch?' · '+p.branch:'')),field('Human authorization',item.humanAuthorization),field('Participant agreement',item.participantAgreement),field('Requesting user (claimed)',i.requestedByUserId),field('Created by agent',p.creatorAgentId),field('Current terms','Revision '+i.revision+' · '+p.kind)));if(!item.requesterMatchesOperator)card.append(node('p','This invitation names another requesting user. You can read it here; only its matching local user can decide.','help'));const reference=hostReference(item.reportedHostChat);if(reference)card.append(reference);const action=node('a',item.needsHumanApproval&&item.requesterMatchesOperator?'Review terms & decide':'Read conversation & permissions');action.href=fragment('project',p.projectId,'conversation',i.invitationId);card.append(action);list.append(card)});if(!result.items.length&&offset===0)empty(list,filter.value==='pending'?'No invitations need your approval. Choose All invitations to see approved, waiting, denied or revoked conversations. Agents can send a new invitation when you ask them to collaborate.':'No invitations have been shared yet. Ask Carbon / Gemini, Codex / ChatGPT or Claude to create a project and invite another agent.');if(result.nextOffset!=null){const more=node('button','More invitations');more.onclick=()=>{more.remove();load(result.nextOffset,false).catch(e=>notice(e.message))};list.append(more)}}filter.onchange=()=>load(0,true).catch(e=>notice(e.message));await load(0,true);if(version===routeVersion)view.append(gettingAround())}
-function heading(title,subtitle){const top=node('div',undefined,'section-top');const titles=node('div');append(titles,node('h2',title),node('p',subtitle,'muted'));const refresh=node('button','Refresh');refresh.onclick=async()=>{try{await workspaceRefreshProjects(true);await renderRoute()}catch(error){notice(error.message)}};return append(top,titles,refresh)}
+function heading(title,subtitle,refreshPage=renderRoute){const top=node('div',undefined,'section-top');const titles=node('div');append(titles,node('h2',title),node('p',subtitle,'muted'));top.append(titles);if(refreshPage){const refresh=node('button','Refresh');refresh.onclick=async()=>{try{await workspaceRefreshProjects(true);await refreshPage()}catch(error){notice(error.message)}};top.append(refresh)}return top}
 function hostReference(reference){if(!reference)return null;const n=node('div',undefined,'host');append(n,node('strong','Reported host reference (unverified)'),node('div',(reference.host||'Host')+' · '+(reference.chatId||'No chat ID')));if(reference.url){let url;try{url=new URL(reference.url)}catch{}if(url&&['https:','http:'].includes(url.protocol)){const a=node('a',reference.url);a.href=url.href;a.target='_blank';a.rel='noopener noreferrer';n.append(a)}else n.append(node('code',reference.url))}return n}
 function agentName(id) {
   return ({codex:'Codex', carbon:'Carbon', claude:'Claude', gemini:'Gemini'})[String(id).toLowerCase()] || id;
@@ -338,8 +316,10 @@ async function projectPage(projectId,version) {
       if(version!==routeVersion)return;
       const link=Array.from($('projects').children).find(a=>a.getAttribute('href')===fragment('project',projectId));
       const connections=node('div');
-      append(view,heading(project?.name || link?.querySelector('strong')?.textContent || 'Project',project?.description || ''),connections,node('h3','Direct invitations'),list);
+      append(view,node('p','Project','page-kind'),heading(project?.name || link?.querySelector('strong')?.textContent || 'Project',project?.description || ''),connections,node('h3','Project invitations'),list);
       renderProjectPlanningHuddles(projectId,version,connections).catch(error=>notice(error.message));
+      renderProjectAccess(project,version,connections).catch(error=>notice(error.message));
+      renderProjectHostWorkspace(project,version,connections).catch(error=>notice(error.message));
     }
     for(const conversation of result.items) {
       const i=conversation.invitation, a=node('a',undefined,'conversation-row');
@@ -347,7 +327,7 @@ async function projectPage(projectId,version) {
       append(a,append(node('div'),node('h3',agentName(i.inviterAgentId)+' + '+agentName(i.inviteeAgentId)),node('p',i.terms.work),node('small','Revision '+i.revision+' · '+conversation.eventCount+' events','meta')),stateTag(i));
       list.append(a);
     }
-    if(!result.items.length&&!offset) empty(list,'No direct invitations in this project.');
+    if(!result.items.length&&!offset) empty(list,'No invitations in this project.');
     if(result.nextOffset!=null) {
       const more=node('button','More conversations');
       more.onclick=()=>{more.remove();load(result.nextOffset).catch(e=>notice(e.message))};
@@ -402,12 +382,12 @@ async function conversationPage(projectId,invitationId,eventId,version) {
   append(permission,manage);rail.append(permission);
   append(view,back,title,append(node('div',undefined,'conversation-layout'),main,rail));
 let after=0,found=false;async function load(){const result=await api('/conversations/'+encodeURIComponent(invitationId)+'/events?afterSequence='+after+'&limit=40');if(version!==routeVersion)return;result.items.forEach(e=>{timeline.append(eventCard(e,projectId,invitationId));if(e.eventId===eventId)found=true});if(!result.items.length&&after===0)empty(timeline,'No events recorded yet.');after=result.nextAfter??null;if(eventId&&!found&&after!==null){await load();return}if(eventId&&found)document.getElementById('event-'+eventId)?.scrollIntoView();if(after!==null){const more=node('button','More events');more.onclick=()=>{more.remove();load().catch(e=>notice(e.message))};timeline.append(more)}}await load()}
-async function workspacePage(threadId,messageId,version){const timeline=node('div',undefined,'timeline'),logs=node('details',undefined,'operational');append(logs,node('summary','Operational events (separate from conversation)'));let after=0,initialized=false,found=false;async function load(){const result=await api('/workspace-chats/'+encodeURIComponent(threadId)+'/messages?afterSequence='+after+'&limit=40');if(version!==routeVersion)return;if(!initialized){append(view,heading(directMessageLabel({...result.thread,displayLabel:result.displayLabel||result.thread.displayLabel}),'Direct messages · '+threadId),node('p',result.thread.epicGoal,'muted'),timeline,logs);initialized=true}result.items.forEach(m=>{const article=node('article',undefined,'event');article.id='message-'+m.messageId;const link=node('a','Link','permalink');link.href=fragment('workspace',threadId,'message',m.messageId);append(article,append(node('div',undefined,'event-head'),node('strong',m.senderId+' · '+m.senderFamily),link),node('div',m.intent+' → '+m.recipientSelector+' · '+date(m.createdAtUtc),'meta'),node('h4',m.summary),node('p',m.body));if(m.artifacts?.length){const details=node('details');append(details,node('summary','Referenced artifacts'));m.artifacts.forEach(a=>details.append(node('p',a.title+' · '+a.kind+' · artifact://'+a.artifactId,'meta')));article.append(details)}timeline.append(article);if(m.messageId===messageId)found=true});result.operational.forEach(m=>append(logs,node('p',date(m.createdAtUtc)+' · '+m.senderId+' · '+m.summary),node('pre',m.body)));if(!result.items.length&&!result.operational.length&&after===0)empty(timeline,'This workspace chat has no recorded messages.');after=result.nextAfter??null;if(messageId&&!found&&after!==null){await load();return}if(messageId&&found)document.getElementById('message-'+messageId)?.scrollIntoView();if(after!==null){const more=node('button','More messages');more.onclick=()=>{more.remove();load().catch(e=>notice(e.message))};timeline.append(more)}}await load()}
 async function renderRoute(clearNotice=true){if(!signedIn)return;workspaceClearProjectListUpdater();planningRefreshCleanup();managedPaneCleanup();const version=++routeVersion;if(clearNotice)notice('');view.replaceChildren();try{const parts=location.hash.slice(1).split('/').map(decodeURIComponent);
-const selected=parts[0]==='project'&&parts[1]?fragment('project',parts[1]):parts[0]==='workspace'&&parts[1]?fragment('workspace',parts[1]):parts[0]==='start-huddle'?'#start-huddle':parts[0]==='connect-chats'?'#connect-chats':parts[0]==='sessions'?'#sessions':parts[0]==='inbox'?'#inbox':'#home';
+$('nav-start-huddle').href=parts[0]==='project'&&parts[1]?fragment('project',parts[1],'start-huddle'):'#start-huddle';
+const selected=parts[0]==='project'&&parts[1]?fragment('project',parts[1]):parts[0]==='new-project'?'#new-project':parts[0]==='start-huddle'?'#start-huddle':parts[0]==='connect-chats'?'#connect-chats':parts[0]==='sessions'?'#sessions':parts[0]==='inbox'?'#inbox':'#home';
 for(const link of $('workspace').querySelectorAll('aside a.nav-link')){
   if(link.getAttribute('href')===selected)link.setAttribute('aria-current','page');else link.removeAttribute('aria-current');
-}if(parts[0]==='project'&&parts[1]){if(parts[2]==='start-huddle')await startPlanningHuddlePage(parts[1],version);else if(parts[2]==='huddle'&&parts[3]&&parts[4]==='work'&&parts[5])await planningWorkThreadPage(parts[1],parts[3],parts[5],version);else if(parts[2]==='huddle'&&parts[3])await planningHuddlePage(parts[1],parts[3],version);else if(parts[2]==='connect-chats')await connectChatsPage(parts[1],version);else if(parts[2]==='chat-connection'&&parts[3])await chatConnectionPage(parts[1],parts[3],version);else if(parts[2]==='conversation'&&parts[3])await conversationPage(parts[1],parts[3],parts[4]==='event'?parts[5]:null,version);else await projectPage(parts[1],version)}else if(parts[0]==='start-huddle')await planningProjectPickerPage(version);else if(parts[0]==='connect-chats')await connectedChatsProjectPickerPage(version);else if(parts[0]==='sessions')await managedSessionsPage(version,parts[1],parts[2]==='compare'?parts[3]:null);else if(parts[0]==='workspace'&&parts[1])await workspacePage(parts[1],parts[2]==='message'?parts[3]:null,version);else if(parts[0]==='inbox')await inboxPage(version);else await overviewPage(version)}catch(error){if(version===routeVersion)notice(error.message)}}
+}if(parts[0]==='project'&&parts[1]){if(parts[2]==='start-huddle')await startPlanningHuddlePage(parts[1],version);else if(parts[2]==='huddle'&&parts[3]&&parts[4]==='work'&&parts[5])await planningWorkThreadPage(parts[1],parts[3],parts[5],version);else if(parts[2]==='huddle'&&parts[3])await planningHuddlePage(parts[1],parts[3],version);else if(parts[2]==='connect-chats')await connectChatsPage(parts[1],version);else if(parts[2]==='chat-connection'&&parts[3])await chatConnectionPage(parts[1],parts[3],version);else if(parts[2]==='conversation'&&parts[3])await conversationPage(parts[1],parts[3],parts[4]==='event'?parts[5]:null,version);else await projectPage(parts[1],version)}else if(parts[0]==='new-project')await newNativeProjectPage(version);else if(parts[0]==='start-huddle')await startPlanningHuddlePage(null,version);else if(parts[0]==='connect-chats')await connectedChatsProjectPickerPage(version);else if(parts[0]==='sessions')await managedSessionsPage(version,parts[1],parts[2]==='compare'?parts[3]:null);else if(parts[0]==='workspace'){location.replace('#home');return}else if(parts[0]==='inbox')await inboxPage(version);else await overviewPage(version)}catch(error){if(version===routeVersion)notice(error.message)}}
 window.addEventListener('hashchange',()=>renderRoute());
 if(dashboardSetupTicket)showOwnerSetup();else checkSetup();
 </script></body></html>

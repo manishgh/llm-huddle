@@ -7,12 +7,14 @@ const sessions=fs.readFileSync(path.join(__dirname,'../../src/LlmHuddle.Cli/Serv
 const connectedChats=fs.readFileSync(path.join(__dirname,'../../src/LlmHuddle.Cli/Server/DashboardAssets/connected-chats.js'),'utf8');
 const planningHuddles=fs.readFileSync(path.join(__dirname,'../../src/LlmHuddle.Cli/Server/DashboardAssets/planning-huddles.js'),'utf8');
 const workspaceRefresh=fs.readFileSync(path.join(__dirname,'../../src/LlmHuddle.Cli/Server/DashboardAssets/workspace-refresh.js'),'utf8');
+const nativeProjects=fs.readFileSync(path.join(__dirname,'../../src/LlmHuddle.Cli/Server/DashboardAssets/native-projects.js'),'utf8');
+const projectAccess=fs.readFileSync(path.join(__dirname,'../../src/LlmHuddle.Cli/Server/DashboardAssets/project-access.js'),'utf8');
 class Element{
  constructor(tag='div'){this.tagName=tag;this.children=[];this.hidden=false;this.value='';this.checked=false;this.textContent='';this.options=[];this.isConnected=true;this.dataset={};this.clientWidth=800;this.handlers={}}
  append(...children){for(const child of children){child.remove?.();child.parentElement=this;child.isConnected=true;this.children.push(child);if(this.tagName==='select')this.options.push(child)}}
  insertBefore(child,before){child.remove();child.parentElement=this;child.isConnected=true;const index=this.children.indexOf(before);this.children.splice(index<0?this.children.length:index,0,child)}
  contains(child){return this.descendants().includes(child)}
- replaceChildren(...children){this.children=[];this.append(...children)}
+ replaceChildren(...children){this.children=[];if(this.tagName==='select')this.options=[];this.append(...children)}
  setAttribute(name,value){this[name]=value}
  getAttribute(name){return this[name]}
  removeAttribute(name){delete this[name]}
@@ -39,6 +41,15 @@ async function scenario(hash,authenticated,fixture={}){
    else if(url==='/api/operator/workspace-project'&&options.method==='POST')body=fixture.project||{projectId:'workspace-project',name:'Workspace project'};
    else if(url==='/api/operator/planning-participants')body=fixture.participantCatalog||{items:[]};
    else if(url==='/api/operator/native-hosts')body=fixture.nativeHosts||{items:[]};
+   else if(url==='/api/operator/native-project-hosts')body=fixture.projectHosts||{items:[]};
+   else if(url.includes('/work-destinations/chats?'))body={items:fixture.workChats||[]};
+   else if(url.includes('/work-destinations/')){const agentId=url.split('/').at(-1);if(options.method==='DELETE'){fixture.workDestinations=(fixture.workDestinations||[]).filter(item=>item.agentId!==agentId);body={revoked:true}}else{const value=JSON.parse(options.body);body={agentId,...value};fixture.workDestinations=(fixture.workDestinations||[]).filter(item=>item.agentId!==agentId).concat(body)}}
+   else if(url.endsWith('/work-destinations'))body={items:fixture.workDestinations||[]};
+   else if(url.endsWith('/auto-approval-policy')){if(options.method==='PUT'){const value=JSON.parse(options.body);if(value.expectedVersion!==(fixture.approvalPolicy?.version||0))return{ok:false,status:409,json:async()=>({error:'Permissions changed; refresh before deciding.'})};fixture.approvalPolicy={...fixture.approvalPolicy,...value,version:value.expectedVersion+1};body=fixture.approvalPolicy}else body={policy:fixture.approvalPolicy||null}}
+   else if(url==='/api/operator/projects'&&options.method==='POST'){body={projectId:'created-project',kind:'Implementation',...JSON.parse(options.body)};fixture.projects=(fixture.projects||[]).filter(item=>item.projectId!==body.projectId).concat(body)}
+   else if(/\/host-projects\/[^/]+\/chats$/.test(url)){if(options.method==='POST')body={workflow:'interactive-chat',sessionId:'opened-native-session'};else body=fixture.hostChats||{items:[],canStartNew:false,canOpenExisting:false}}
+   else if(/\/host-projects\/[^/]+$/.test(url)&&options.method==='POST'){if(fixture.failHostBindingOnce){fixture.failHostBindingOnce=false;return{ok:false,status:503,json:async()=>({error:'Host setup unavailable'})}}body={bindingId:'binding',host:url.split('/').at(-1),kind:'folder',status:'configured',...JSON.parse(options.body)};fixture.hostBindings=(fixture.hostBindings||[]).filter(item=>item.host!==body.host).concat(body)}
+   else if(url.endsWith('/host-projects'))body={items:fixture.hostBindings||[]};
    else if(url.includes('/planning-connections/')){if(fixture.failConnectionOnce){fixture.failConnectionOnce=false;return{ok:false,status:503,json:async()=>({error:'Planning host unavailable'})}}const agentId=url.split('/').at(-1),value={connectionId:'connection-'+agentId,agentId,projectId:'one',host:agentId==='codex'?'codex':'antigravity',workspacePath:'C:/fixture/node',enabled:JSON.parse(options.body).enabled,status:'waiting',ready:false};fixture.planningConnections=(fixture.planningConnections||[]).filter(item=>item.agentId!==agentId).concat(value);body=value}
    else if(url.endsWith('/planning-connections'))body={items:fixture.planningConnections||[]};
    else if(url.endsWith('/working-folder')){if(options.method==='PUT'){if(fixture.folderWriteGate)await fixture.folderWriteGate;if(fixture.failFolderOnce){fixture.failFolderOnce=false;return{ok:false,status:400,json:async()=>({error:'Folder could not be saved'})}}fixture.workingFolder=JSON.parse(options.body).workspacePath}body={workspacePath:fixture.workingFolder||null}}
@@ -75,7 +86,7 @@ async function scenario(hash,authenticated,fixture={}){
    else body={opened:true};
    return{ok:true,status:200,json:async()=>JSON.parse(JSON.stringify(body))};}
  };
- vm.createContext(context);vm.runInContext(inline[0],context);vm.runInContext(sessions,context);vm.runInContext(connectedChats,context);vm.runInContext(planningHuddles,context);vm.runInContext(workspaceRefresh,context);vm.runInContext(inline[1],context);
+ vm.createContext(context);vm.runInContext(inline[0],context);vm.runInContext(sessions,context);vm.runInContext(connectedChats,context);vm.runInContext(planningHuddles,context);vm.runInContext(workspaceRefresh,context);vm.runInContext(nativeProjects,context);vm.runInContext(projectAccess,context);vm.runInContext(inline[1],context);
  for(let n=0;n<30;n++)await new Promise(resolve=>setImmediate(resolve));
  return{elements,calls,terminals,location,context,timers};
 }

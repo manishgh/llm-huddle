@@ -153,27 +153,66 @@ public sealed class PtyManagedSessionManager : IManagedSessionManager
         try { Initialize(); return _entries.TryGetValue(sessionId, out var entry) ? Snapshot(entry) : null; }
         finally { _gate.Release(); }
     }
-    public async Task<ManagedSessionInfo> StartAsync(string ownerUserId, string providerId, string name, string requestId,
-        int columns = 100, int rows = 30, CancellationToken ct = default)
+    public Task<ManagedSessionInfo> StartAsync(string ownerUserId, string providerId, string name, string requestId,
+        int columns = 100, int rows = 30, CancellationToken ct = default)=>StartCoreAsync(ownerUserId,providerId,name,requestId,columns,rows,ct);
+
+    public Task<ManagedSessionInfo> StartNativeAsync(string ownerUserId,NativeManagedLaunch purpose,string workspace,string? nativeId,string name,string requestId,int columns=100,int rows=30,CancellationToken ct=default)
+    {
+        Owner(ownerUserId);
+        if(!Path.IsPathFullyQualified(workspace)||!Directory.Exists(workspace))throw new ArgumentException("Use an existing absolute project folder.");
+        workspace=Path.TrimEndingDirectorySeparator(Path.GetFullPath(workspace));
+        if(purpose is NativeManagedLaunch.CodexChatResume or NativeManagedLaunch.ClaudeChatResume or NativeManagedLaunch.AntigravityChatResume&&Guid.TryParse(nativeId,out var parsedId))nativeId=parsedId.ToString("D");
+        var host=purpose switch {NativeManagedLaunch.CodexChatNew or NativeManagedLaunch.CodexChatResume=>"codex",
+            NativeManagedLaunch.ClaudeChatNew or NativeManagedLaunch.ClaudeChatResume=>"claude",NativeManagedLaunch.AntigravityProjectNew or NativeManagedLaunch.AntigravityChatNew or NativeManagedLaunch.AntigravityChatResume=>"antigravity",_=>throw new ArgumentException("Unsupported native launch.")};
+        var arguments=NativeArguments(purpose,nativeId);
+        ManagedCliProvider provider;
+        if(host=="antigravity")provider=new("antigravity","Antigravity","agy",arguments);
+        else
+        {
+            if(!_providers.TryGetValue(host,out var configured))throw new ArgumentException("The native CLI provider is not configured.");
+            provider=configured with {Arguments=configured.Arguments.Concat(arguments).ToArray()};
+        }
+        var resumeId=purpose is NativeManagedLaunch.CodexChatResume or NativeManagedLaunch.ClaudeChatResume or NativeManagedLaunch.AntigravityChatResume?nativeId:null;
+        return StartCoreAsync(ownerUserId,host,name,requestId,columns,rows,ct,provider,workspace,new {purpose,workspace,nativeId},resumeId);
+    }
+    internal static IReadOnlyList<string> NativeArguments(NativeManagedLaunch purpose,string? nativeId)
+    {
+        var resume=purpose is NativeManagedLaunch.CodexChatResume or NativeManagedLaunch.ClaudeChatResume or NativeManagedLaunch.AntigravityChatResume;
+        if(resume){if(!Guid.TryParse(nativeId,out var uuid))throw new ArgumentException("Use a verified native chat UUID.");nativeId=uuid.ToString("D");}
+        else if(purpose==NativeManagedLaunch.AntigravityChatNew)
+        {if(nativeId is not null&&(string.IsNullOrWhiteSpace(nativeId)||nativeId.Length>128||nativeId.Any(c=>!char.IsAsciiLetterOrDigit(c)&&c is not ('-' or '_'))))throw new ArgumentException("Use a confirmed native project ID.");}
+        else if(nativeId is not null)throw new ArgumentException("New launches cannot select an existing chat.");
+        return purpose switch {NativeManagedLaunch.CodexChatNew or NativeManagedLaunch.ClaudeChatNew=>[],
+            NativeManagedLaunch.CodexChatResume=>["resume",nativeId!],NativeManagedLaunch.ClaudeChatResume=>["--resume",nativeId!],
+            NativeManagedLaunch.AntigravityProjectNew=>["--new-project"],NativeManagedLaunch.AntigravityChatNew=>nativeId is null?[]:["--project="+nativeId],
+            NativeManagedLaunch.AntigravityChatResume=>["--conversation="+nativeId],_=>throw new ArgumentException("Unsupported native launch.")};
+    }
+    private async Task<ManagedSessionInfo> StartCoreAsync(string ownerUserId,string providerId,string name,string requestId,
+        int columns,int rows,CancellationToken ct,ManagedCliProvider? nativeProvider=null,string? nativeWorkspace=null,object? nativeTerms=null,string? resumeId=null)
     {
         Owner(ownerUserId); Required(name, 100); Dimensions(columns, rows);
         await _gate.WaitAsync(ct);
         try
         {
             Owner(ownerUserId); Initialize();
-            var terms = new { providerId, name, columns, rows };
+            object terms = nativeTerms is null ? new { providerId, name, columns, rows } : new {providerId,name,columns,rows,nativeTerms};
             if (CommandRetry("start", requestId, terms) is { } retry) return Snapshot(retry);
-            if (!_providers.TryGetValue(providerId, out var provider)) throw new ArgumentException("Choose a configured provider ID.");
+            if(resumeId is not null&&_entries.Values.FirstOrDefault(e=>e.Info.ProviderId==providerId&&e.Info.NativeChatId==resumeId&&
+                e.Info.Workspace.Equals(nativeWorkspace,OperatingSystem.IsWindows()?StringComparison.OrdinalIgnoreCase:StringComparison.Ordinal)&&Live(e.Info.State)) is {} existing)
+            {CommandRetry("start",requestId,terms,existing.Info.SessionId);return Snapshot(existing);}
+            var provider=nativeProvider;
+            if (provider is null&&!_providers.TryGetValue(providerId, out provider)) throw new ArgumentException("Choose a configured provider ID.");
             if (_entries.Values.Count(e => Live(e.Info.State)) >= _maxLive) throw new InvalidOperationException("Live managed session limit reached.");
-            var app = ResolveExecutable(provider.Command) ?? throw new InvalidOperationException("Configured CLI executable is not installed.");
-            var entry = new Entry(new(Guid.NewGuid().ToString("N"), _owner, providerId, provider.DisplayName, name, _workspace,
-                ManagedSessionState.Starting, columns, rows, null, null, DateTimeOffset.UtcNow, null, 0, 0));
+            var app = ResolveExecutable(provider!.Command) ?? throw new InvalidOperationException("Configured CLI executable is not installed.");
+            var launchWorkspace=nativeWorkspace??_workspace;
+            var entry = new Entry(new(Guid.NewGuid().ToString("N"), _owner, providerId, provider.DisplayName, name, launchWorkspace,
+                ManagedSessionState.Starting, columns, rows, null, null, DateTimeOffset.UtcNow, null, 0, 0){NativeChatId=resumeId});
             _entries.Add(entry.Info.SessionId, entry);
             try
             {
                 Save(entry, "session.launch_requested");
                 CommandRetry("start", requestId, terms, entry.Info.SessionId);
-                var options = new PtyOptions { App = app, CommandLine = provider.Arguments.ToArray(), Cwd = _workspace,
+                var options = new PtyOptions { App = app, CommandLine = provider.Arguments.ToArray(), Cwd = launchWorkspace,
                     Name = "xterm-256color", Cols = columns, Rows = rows, Environment = ChildEnvironment(),
                     UseAsyncIo = !OperatingSystem.IsLinux() || Environment.OSVersion.Version >= new Version(5, 3) };
                 if (OperatingSystem.IsWindows() && (Path.GetExtension(app).Equals(".cmd", StringComparison.OrdinalIgnoreCase) ||

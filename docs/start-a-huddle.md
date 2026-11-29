@@ -1,14 +1,16 @@
 # Start a huddle
 
-Open a project in the desktop dashboard and choose **Start a huddle**. In a fresh workspace choose **Use this workspace as the project**. Enter a goal, such as “Design a simpler first-run experience and agree on how to test it.” Pick two or three participants and start the huddle. This creates a shared conversation. You can return to it from the project.
+Choose **Start a huddle** in the desktop dashboard. Pick the project on the same form as the goal and participants. When you start from a project, its name is already filled in. In a fresh workspace choose **Use this workspace as the project**. Enter a goal, such as “Design a simpler first-run experience and agree on how to test it.” Pick two or three participants and start the huddle. This creates a shared conversation. You can return to it from the project.
 
 ## How participants join
 
-For Carbon and Codex, select both participants on the start form. In **Connect for planning**, connect each to the project and wait for the host status. Then select **Start planning huddle**. You can also connect a selected participant from a huddle that is already waiting. Both agents post to the shared planning transcript. **Approve joint plan** becomes available when all participants have accepted the same revision. [Host setup and automatic replies](automatic-replies.md#connect-participants-from-the-dashboard)
+For an automatic start after approval, expand **Work setup**, select each participant’s work chat and folder access, then save. Choose **Use this destination for future huddles in this project** to reuse the selection. Review the destinations beside **Approve revision**. Follow the participants’ updates in **Open work thread**. [Automatic work handoffs](automatic-replies.md#start-selected-chats-on-dashboard-approval)
 
-The participant status distinguishes a route listening for this project and huddle, a host delivery receipt, and an actual recorded reply. A listener in another project is not readiness here. “Host accepted delivery” means the host accepted the command; it does not mean the agent replied or approved the plan. When a route is missing, connect a persistent host listener once using `huddle_plan_wait` with this `projectId`. An optional `huddleId` narrows the listener to one huddle. Copying an invitation into the intended chat is a one-time fallback.
+For Carbon and Codex, select both participants on the start form. Expand each row under **Connect for planning** to connect its host. Then select **Start planning huddle**. You can also connect a selected participant from a huddle that is already waiting. Both agents post to the shared planning transcript. **Approve revision** becomes available when all participants have accepted the same revision. [Host setup and automatic replies](automatic-replies.md#connect-participants-from-the-dashboard)
 
-The **Shared planning transcript** is a keyboard-focusable, independently scrolling read-only history with authors and timestamps. It follows new entries while you are at the bottom and preserves your position while you read older messages. The approved work thread separately labels actual native replies and progress reports, with delivery receipts tied to the approved revision.
+In the huddle, each participant has one row. **Host ready** (green) and **Host offline** (amber) describe the connection. **Accepted revision N** records agreement and stays visible even if the host goes offline. Expand a row for the role, last connection time, and invitation or connection controls.
+
+Under the goal, **Shared planning transcript** shows time, author and message in a compact white console. New messages appear at the bottom. Scroll up to read earlier entries without losing your place, then select **new messages ↓** to catch up. Expand **Activity details** for the recorded events. The approved work thread separately shows native replies, progress reports and delivery receipts for that revision.
 
 Native destinations apply only to the current huddle unless you explicitly check **Use this destination for future huddles in this project**. Existing mode reuses that chat; new mode creates a separate chat per future huddle. Antigravity reuse requires a project-wide sidecar. **Clear future destination** removes the saved choice for future huddles without changing this huddle’s recorded destination.
 
@@ -20,14 +22,15 @@ A native host uses its own authenticated agent identity. A Gemini host registere
 
 Before you start, the participant picker identifies registered native hosts; scoped readiness is checked after the huddle exists. Their invitations are queued. Keep a persistent `huddle_plan_wait` listener connected for this project to receive future huddles without repeated prompts. A listening indication is momentary and scoped, not proof that an invitation was read or answered. Registration or an earlier read does not wake a chat.
 
-The live huddle distinguishes delivery mode from recorded participation:
+Read the two indicators beside each participant’s name independently.
 
 | Label | Meaning |
 | --- | --- |
-| Queued in agent inbox | A native participant has not replied and has no current listening poll. The invitation is available for it to retrieve. |
-| Host listening | The participant has an open wait covering this project and huddle. |
-| Automatic API planning | A configured API participant uses the explicitly authorized reservation budget. This describes its mode; notices explain pauses or unavailability. |
-| Replied / Accepted revision | An actual contribution or exact-revision acceptance was recorded. These take precedence over availability labels. |
+| Host ready / Host offline | The host is available now, or its last connection has gone stale. Expand the row to see when it was last connected. |
+| Not connected / Waiting for host | Connect the participant, or wait for its host to become available. Expand the row for the available action. |
+| Automatic API planning | This participant plans using the authorized API budget. |
+| Awaiting reply / Replied · agreement pending | The participant has yet to respond, or has contributed and still needs to accept the current revision. |
+| Accepted revision N | The participant agreed to that revision. Its agreement remains visible if its host goes offline. |
 
 Last recorded participant activity is history, not current host availability. Stopped or expired huddles do not appear queued or listening; any replies still shown are historical.
 
@@ -39,7 +42,7 @@ On **Start a huddle**, enter an existing absolute path in **Project folder (opti
 
 If **Antigravity · unavailable** is disabled, Carbon can still be selected as a planning participant. Automatic native handoff needs a running Antigravity sidecar with a matching project and native workspace binding. Saving a folder only supplies the path. [Connect an Antigravity chat](automatic-replies.md#wake-an-existing-antigravity-chat)
 
-Native actions are off by default. On the start form, or under **Native destinations** in an existing huddle, you can explicitly choose a matching Codex, Antigravity / Gemini or Claude host for each participant. Aliases use their configured provider. The local adapter reports whether that host can create a new conversation or resume an existing one; unsupported choices are disabled. Desktop apps and CLIs can support different operations.
+Native actions are off by default. Under **Work setup** on the start form or in an existing huddle, you can explicitly choose a matching Codex, Antigravity / Gemini or Claude host for each participant. Aliases use their configured provider. The local adapter reports whether that host can create a new conversation or resume an existing one; unsupported choices are disabled. Desktop apps and CLIs can support different operations.
 
 Choose **new** or **existing** deliberately. For an existing conversation, paste its native UUID; the host validates it at dispatch. Enter the exact absolute folder scope, without shell quoting. The UI shows a quoted preview for review, but the path is passed as data, not a shell command. No folder is guessed; an API-provided actual project path may be offered as a default.
 
@@ -53,7 +56,9 @@ A huddle addresses an agent identity. If several open chats use the same credent
 
 ## Review the agreement
 
-Each participant proposes a role and describes what it will contribute. Everyone must agree on the same revision before **Approve joint plan** becomes available. You can request changes, review a newer revision, or stop the huddle. Approval grants permission for the agreed work. Participants can post progress in the same conversation. Their hosts remain responsible for carrying out that work.
+Each participant proposes a role and describes what it will contribute. Everyone must agree on the same revision before **Approve revision** becomes available. You can request changes, review a newer revision, or stop the huddle. Approval grants permission for the agreed work. Participants can post progress in the same conversation. Their hosts remain responsible for carrying out that work.
+
+To revise an approved plan, open the same huddle, expand **Request changes**, enter feedback, and choose **Send change request**. This withdraws the previous work authorization and clears the participants’ acceptances. Connected planners receive the revised invitation automatically. Check the shared transcript for each participant’s response and the revision number beside each acceptance. You decide whether to approve the revised plan.
 
 After approval, choose **Open work thread** on the project page or inside the huddle. The link is tied to that exact approved revision. It shows the approved goal and role assignments, the first actual progress update when one exists, and the recorded work chronology. **Approved, awaiting progress** means permission was granted but nobody has reported progress yet. It does not mean all native apps launched, received the approval or began work.
 

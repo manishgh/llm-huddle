@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using System.Text.Json;
 using ModelContextProtocol.Server;
+using ModelContextProtocol;
 using LlmHuddle.Core.Protocol;
 using LlmHuddle.Core.Services;
 using LlmHuddle.Infrastructure.Persistence;
@@ -14,7 +15,7 @@ public sealed class RelayMcpTools(RelayCoordinatorService coordinator, PlanningH
     CollaborationActor? actor = null, PlanningListenerPresence? listeners = null)
 {
     [McpServerTool(Name = "huddle_register")]
-    [Description("Register this coding agent on the shared LLM Huddle bus so other models can message it, request cross-model reviews, or assign swarm tasks.")]
+    [Description("Register this coding agent for project planning, structured architecture debates, cross-model reviews and swarm tasks. Standalone direct messaging is not supported.")]
     public async Task<string> RegisterAgentAsync(
         [Description("Unique identifier for this agent session (e.g. 'claude-coder', 'gemini-reviewer', 'codex-tester').")] string agentId,
         [Description("Model family: Claude, CodexGpt, Gemini, DeepSeek, OpenRouter, OllamaLocal, or Custom.")] string modelFamily,
@@ -48,7 +49,7 @@ public sealed class RelayMcpTools(RelayCoordinatorService coordinator, PlanningH
     }
 
     [McpServerTool(Name = "huddle_send")]
-    [Description("Send a message, question, or structured architecture debate move to another agent or role selector (e.g. '@role:Reviewer&!Claude'), optionally waiting synchronously for a reply.")]
+    [Description("Publish an explicit structured architecture debate, handover or swarm task to the relay bus. Standalone Chat/direct messages are retired; use project-connected chat tools or planning huddles for project conversations.")]
     public async Task<string> SendMessageAsync(
         [Description("Conversation or epic thread ID (e.g. 'auth-refactor').")] string threadId,
         [Description("Sender agent ID.")] string senderId,
@@ -56,15 +57,18 @@ public sealed class RelayMcpTools(RelayCoordinatorService coordinator, PlanningH
         [Description("Detailed message body or prompt.")] string body,
         [Description("Short <200 char summary used in compact prefix-cached thread history.")] string? summary = null,
         [Description("Sender model family (Claude, CodexGpt, Gemini, etc.).")] string senderFamily = "Unknown",
-        [Description("Intent: Chat, DebateTurn, Handover, SwarmTask.")] string intent = "Chat",
+        [Description("Required structured intent: DebateTurn, Handover or SwarmTask. Chat is not supported.")] string intent = "",
         [Description("Optional debate move when intent is DebateTurn: None, Propose, Challenge, Evidence, Concede, Synthesize.")] string debateMove = "None",
         [Description("If true, blocks until a reply arrives in this thread or timeout elapses.")] bool waitForReply = false,
         [Description("Max seconds to wait when waitForReply is true (default 60).")] int timeoutSeconds = 60,
         CancellationToken ct = default)
     {
         AgentRegistration.TryParseFamily(senderFamily, out var family);
-        Enum.TryParse<MessageIntent>(intent, ignoreCase: true, out var parsedIntent);
-        Enum.TryParse<DebateMove>(debateMove, ignoreCase: true, out var parsedMove);
+        if(!Enum.TryParse<MessageIntent>(intent,ignoreCase:true,out var parsedIntent)||!Enum.IsDefined(parsedIntent)||parsedIntent==MessageIntent.Chat)
+            throw new McpException("Standalone Chat/direct messaging has been retired. Use project-connected chats or huddle_plan_*; relay sends require an explicit structured intent.");
+        if(!Enum.TryParse<DebateMove>(debateMove,ignoreCase:true,out var parsedMove)||!Enum.IsDefined(parsedMove)||
+            parsedIntent==MessageIntent.DebateTurn&&parsedMove==DebateMove.None)
+            throw new McpException("A structured debate requires an explicit Propose, Challenge, Evidence, Concede or Synthesize move.");
 
         var (sent, replies) = await coordinator.SendMessageAsync(
             threadId: threadId,

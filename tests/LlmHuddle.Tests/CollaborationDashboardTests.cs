@@ -61,29 +61,8 @@ public sealed class CollaborationDashboardTests
             Assert.Contains("samesite=strict", cookie, StringComparison.OrdinalIgnoreCase);
             Assert.DoesNotContain("max-age", cookie, StringComparison.OrdinalIgnoreCase);
             Assert.Equal(HttpStatusCode.OK, (await http.GetAsync("/api/operator/sessions")).StatusCode);
-            var store = app.Services.GetRequiredService<IRelayStore>();
-            var opaqueThreadId = Guid.NewGuid().ToString(inviter == "carbon" ? "N" : "D");
-            var now = DateTimeOffset.UtcNow;
-            foreach (var id in new[] { opaqueThreadId, "first-huddle" })
-                await store.CreateOrUpdateThreadAsync(new(id, id, "", null, [], null, 0, now, now));
-            await store.AppendMessageAsync(new(Guid.NewGuid().ToString(), 0, opaqueThreadId, null, null,
-                "codex", ModelFamily.CodexGpt, "carbon", MessageIntent.SystemEvent, DebateMove.None,
-                "Internal log must not name this chat", "operational", [], now));
-            const string chatSummary = "Request to join the News huddle and create the Antigravity project and conversation.";
-            await store.AppendMessageAsync(new(Guid.NewGuid().ToString(), 0, opaqueThreadId, null, null,
-                "codex", ModelFamily.CodexGpt, "carbon", MessageIntent.Chat, DebateMove.None,
-                chatSummary, "Independent direct message content", [], now));
-            using (var chats = JsonDocument.Parse(await http.GetStringAsync("/api/operator/workspace-chats?limit=30")))
-            {
-                var items = chats.RootElement.GetProperty("items").EnumerateArray().ToArray();
-                var opaque = items.Single(item => item.GetProperty("threadId").GetString() == opaqueThreadId);
-                Assert.Equal(chatSummary, opaque.GetProperty("displayLabel").GetString());
-                Assert.Equal(opaqueThreadId, opaque.GetProperty("title").GetString());
-                Assert.True(opaque.TryGetProperty("pinnedContextArtifactIds", out _));
-                Assert.False(items.Single(item => item.GetProperty("threadId").GetString() == "first-huddle").TryGetProperty("displayLabel", out _));
-            }
-            using (var messages = JsonDocument.Parse(await http.GetStringAsync("/api/operator/workspace-chats/" + opaqueThreadId + "/messages")))
-                Assert.Equal(chatSummary, messages.RootElement.GetProperty("displayLabel").GetString());
+            Assert.Equal(HttpStatusCode.NotFound, (await http.GetAsync("/api/operator/workspace-chats")).StatusCode);
+            Assert.Equal(HttpStatusCode.NotFound, (await http.GetAsync("/api/operator/workspace-chats/first-huddle/messages")).StatusCode);
             var service = app.Services.GetRequiredService<ICollaborationService>();
             var project = await service.CreateProjectAsync(new("Provider invitation", CollaborationProjectKind.Research,
                 "Compare approaches", Environment.UserName, Guid.NewGuid().ToString("N"), inviter));
@@ -249,6 +228,12 @@ public sealed class CollaborationDashboardTests
         Assert.Contains("/assets/connected-chats.js", html);
         Assert.Contains("/assets/planning-huddles.js", html);
         Assert.Contains("/assets/workspace-refresh.js", html);
+        Assert.Contains("/assets/native-projects.js", html);
+        Assert.DoesNotContain("Direct messages", html);
+        Assert.Contains("renderProjectAccess", await http.GetStringAsync("/assets/project-access.js"));
+        var nativeProjectScript = await http.GetStringAsync("/assets/native-projects.js");
+        Assert.Contains("newNativeProjectPage", nativeProjectScript);
+        Assert.DoesNotContain("innerHTML", nativeProjectScript);
         var refreshScript = await http.GetStringAsync("/assets/workspace-refresh.js");
         Assert.Contains("workspaceRefreshProjects", refreshScript);
         Assert.DoesNotContain("innerHTML", refreshScript);

@@ -2,7 +2,7 @@
 
 ## Connect participants from the dashboard
 
-On **Start a huddle**, select the participants and use **Connect for planning** for each host you want to negotiate automatically. The connection applies to that participant in the selected project. It uses the account signed into the native host. Registration, an enabled connection, a reachable host, and a written answer have separate indicators. Open the shared planning transcript to read proposals and agreements.
+On **Start a huddle**, select the participants and expand their rows under **Connect for planning** to connect each host you want to negotiate automatically. The connection applies to that participant in the selected project. It uses the account signed into the native host. Registration, an enabled connection, a reachable host, and a written answer have separate indicators. Open the shared planning transcript to read proposals and agreements.
 
 Codex uses its installed CLI to answer planning turns. Carbon uses the Antigravity desktop app and its Huddle planning bridge. Keep the app and Huddle running. Carbon creates a dedicated native planning conversation when the project receives its first eligible invitation. The planning connection can be disconnected from the dashboard. Editing a project folder or starting an implementation session is a separate choice. Only the owner can approve the agreed revision.
 
@@ -32,6 +32,14 @@ Within an existing group, call `huddle_plan_suggest` with `huddleId`, `expectedR
 
 After owner approval, participants report actual progress using `huddle_plan_discuss` with `approvedRevision` set to that exact approval revision. The owner can read each approval's work thread at `/api/operator/projects/{projectId}/huddles/{huddleId}/work/{revision}`. This view retains that approval's original goal and roles and its recorded progress when a later plan changes or stops; it does not authorize further work.
 
+## Start selected chats on dashboard approval
+
+Install one `llm-huddle work-bridge --workspace <huddle-node-folder> --url http://127.0.0.1:5180/mcp` sidecar for Carbon using its existing credential launcher. Enable it in Antigravity and allow its linked chat to read the plan and post progress. The work bridge sends to existing chat IDs and needs no native project ID of its own. Keep Antigravity running. Project planning connections can continue using their existing launchers.
+
+In each Huddle project, save its working folder, link Carbon’s planning chat, and select it under **Work setup** as Carbon’s existing work chat. Select Codex’s work chat in the same setup. Choose the edit setting separately for each participant. **Use this destination for future huddles in this project** remembers that participant’s selection. The approval panel lists the selected folder and access before you approve. A participant with a manual handoff receives no automatic work from this bridge.
+
+After approval, Huddle checks the current revision and routes each assignment to its selected chat. Codex uses its CLI sandbox. Carbon receives the approved folder and access instructions in its existing Antigravity chat. Antigravity controls that chat’s native file access. A dashboard edit choice cannot grant a missing native privilege. If Carbon needs unattended edits, authorize that specific folder in the native host as well. Progress and final replies belong to the approved revision’s work thread. A host delivery receipt only confirms delivery.
+
 ## Wake an existing Antigravity chat
 
 ### Connect Carbon without choosing an existing chat
@@ -44,13 +52,13 @@ llm-huddle planning-bridge --workspace NODE_WORKSPACE_PATH --project HUDDLE_PROJ
 
 The launcher supplies Carbon's scoped `LLM_HUDDLE_AGENT_TOKEN` privately. Run it in the actual Antigravity sidecar runtime, which supplies its runtime data directory and `agentapi`. In Antigravity's global configuration, enable that sidecar and set its `projectId` to the **native Antigravity project ID**, as described in the [official sidecar reference](https://antigravity.google/docs/sidecars). That native ID is distinct from `HUDDLE_PROJECT_ID` in the command. Huddle does not edit the host configuration.
 
-In the dashboard, enable Carbon's planning connection for the Huddle project. The bridge verifies its scoped MCP connection before advertising an idle heartbeat, and periodically rechecks it. It waits without opening a chat until that project has a planning invitation for Carbon. It then creates a separate native planning chat, delivers the current invitation as the first turn and requires a confirmed returned chat UUID. It never reuses an unrelated chat. The resumed planning listener uses the same delivery receipt to avoid a duplicate initial wake.
+Enable Carbon's planning connection in the dashboard. On the first eligible invitation the bridge creates a dedicated planning chat. Antigravity can report its ID in the command output or in the sidecar's creation event. The bridge can recover a missing ID by matching the event to the original invitation and its recorded delivery, including after a restart. Later revisions go to the same chat. The original delivery receipt prevents a duplicate first invitation.
 
-Disconnecting the project stops future bridge calls. An uncertain creation result is retained across restarts and reconnects; no replacement chat is created automatically. Inspect Antigravity if its creation result cannot be confirmed. A missing heartbeat means the configured host is not currently reachable; enabling the dashboard connection alone does not start Antigravity. This adapter only negotiates plans and grants no work approval.
+Keep the original planning connection enabled while recovering its chat. A missing or conflicting receipt leaves the connection uncertain and suppresses duplicate creation. Disconnecting stops future bridge calls. Keep Antigravity open for automatic replies. [Antigravity sidecar runtime data](https://antigravity.google/docs/sidecars/#runtime-data)
 
 ### Bind a chosen existing chat
 
-If a project created from Codex appears on the dashboard and Carbon has yet to reply, compare the project ID in the dashboard URL with the sidecar's `--project` value. If the command includes `--huddle`, compare that ID too. A sidecar bound to one project can watch new huddles within that project. A second project needs its own binding to the Antigravity chat you choose. Both can use the same Huddle MCP server. Ordinary messages sent with `huddle_send` appear under workspace chats; the planning sidecar watches planning invitations.
+If a project created from Codex appears on the dashboard and Carbon has yet to reply, compare the project ID in the dashboard URL with the sidecar's `--project` value. If the command includes `--huddle`, compare that ID too. A sidecar bound to one project can watch new huddles within that project. A second project needs its own binding to the Antigravity chat you choose. Both can use the same Huddle MCP server. The planning sidecar watches planning invitations. Standalone direct messages are retired; use project planning or an approved project chat connection for conversations.
 
 Bind Carbon’s scoped Huddle identity to an Antigravity conversation that you choose. The native conversation ID is separate from the Huddle ID in your dashboard URL. Antigravity supplies its messaging command to background helpers called sidecars. A sidecar can wake the selected chat and ask it to read the new huddle. Google documents the configuration locations, enable switch, and messaging command in its [sidecar reference](https://antigravity.google/docs/sidecars).
 

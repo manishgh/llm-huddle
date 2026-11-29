@@ -8,7 +8,7 @@ using LlmHuddle.Infrastructure.ManagedSessions;
 using Microsoft.Extensions.Hosting;
 namespace LlmHuddle.Cli.Server;
 internal sealed record NativeHostInfo(string Host,string Label,bool Available,bool CanCreate,bool CanResume,string Detail,bool CanRequestWorkspaceEdits=false);
-internal sealed record NativeChatChoice(string NativeId,string Label);
+internal sealed record NativeChatChoice(string NativeId,string Label,string? Title=null,string? Summary=null,DateTimeOffset? LastActiveUtc=null,string Provenance="verified-native-session",string? Preview=null,string? DescriptionKind=null);
 internal sealed record NativeDispatchScope(string ProjectId,string HuddleId,string AgentId,int Revision);
 internal sealed record NativeDispatchResult(bool Success,string? NativeId,string Detail,string? Reply=null,bool ReplyTruncated=false);
 internal interface INativeHostAdapter
@@ -70,7 +70,11 @@ internal sealed partial class NativeDestinationService(NativeDestinationStore de
         await VerifyParticipant(agent,adapter,root,ct);
         if(adapter is AntigravityDestinationHost ag) ag.ValidateBinding(project,huddle,agent,mode,nativeId,workspace,requireProjectBinding:useForFutureHuddles);
         if(adapter is not AntigravityDestinationHost && mode=="existing"&&!adapter.VerifyExisting(nativeId!,workspace))throw new InvalidOperationException("Native session lookup failed or its folder does not match. Existing destination was retained.");
-        return destinations.Save(project,huddle,proposed,requestId,useForFutureHuddles);
+        return destinations.Save(project,huddle,proposed,requestId,useForFutureHuddles,()=>
+        {
+            plans.InvalidateAutomaticApprovalForRoute(project,huddle,proposed);
+            if(useForFutureHuddles)plans.InvalidateAutomaticApprovalsForProjectDefault(project,agent,proposed);
+        });
     }
     internal async Task<IReadOnlyList<NativeChatChoice>> ChatsAsync(string project,string huddle,string agent,string host,string workspace,CancellationToken ct)
     {
@@ -146,7 +150,15 @@ internal sealed partial class NativeDestinationService(NativeDestinationStore de
             var instruction="Read-only approved milestone kickoff: read huddle "+huddle+", revision "+plan.Revision+" with huddle_plan_read. Verify this exact revision remains approved and act only as participant "+destination.AgentId+". Read the scope and your own contribution. This kickoff cannot implement patches or execute commands requiring broader permission; report that blocker and wait for the owner to authorize work in the native host. Do not claim implementation completed. If stopped, revoked or changed, do not start.";
             if(destination.AllowWorkspaceEdits)instruction="Approved milestone kickoff: read huddle "+huddle+", revision "+plan.Revision+" with huddle_plan_read. Verify this exact revision remains approved and act only as participant "+destination.AgentId+". Read the scope and your own contribution, then start your approved milestone. Workspace edits were explicitly selected by the owner; remain within native sandbox and permissions, and stop for any further authorization required. If stopped, revoked or changed, do not start.";
             instruction+=" Huddle automatically captures your final visible answer in this approved revision's work thread. Do not call huddle_plan_discuss merely to repeat that final answer; reserve it for intermediate progress using approvedRevision="+plan.Revision+". Include tangible evidence and any blockers in your final answer.";
-            var result=await adapter.DispatchAsync(new(project,huddle,destination.AgentId,plan.Revision),destination,instruction,ct);
+            var task=destinations.WithApprovalRouting(plan,(routing,currentDefaults)=>
+            {
+                if(!routing.Any(d=>NativeDestinationStore.SameWorkDestination(d,destination)))throw new InvalidOperationException("The native destination changed before dispatch.");
+                // Implemented adapters start their child synchronously before their first await.
+                // Native routing and policy revocation cannot commit across this start boundary.
+                return plans.WithAuthorizedWorkStart(project,huddle,plan.Revision,destination,
+                    ()=>adapter.DispatchAsync(new(project,huddle,destination.AgentId,plan.Revision),destination,instruction,ct),currentDefaults);
+            });
+            var result=await task;
             if(result.NativeId is null&&destination.Mode=="new")result=new(false,null,"Native conversation ID was not confirmed; inspect native host. No further creation will be attempted.");
             if(result.NativeId is not null&&destination.NativeId is not null&&(!Guid.TryParse(result.NativeId,out var returned)||!Guid.TryParse(destination.NativeId,out var requested)||returned!=requested))
                 result=new(false,destination.NativeId,"Native host returned a different session ID; requested binding retained. Inspect native host.");
@@ -184,7 +196,7 @@ internal sealed class InstalledCliNativeAdapter(string host,string? executable,s
     public NativeHostInfo Info=>new(host,host=="codex"?"Codex CLI":"Claude Code CLI",executable is not null,executable is not null,executable is not null,
         executable is null?"Native executable not installed. No alternate provider will be started.":"Persistent native CLI turn; read-only kickoff and stored CLI login; broader execution needs native owner authorization. Does not open a desktop window. Existing UUID must match this workspace's native metadata. Workspace edits require explicit owner opt-in and retain native permissions.",true);
     public bool VerifyExisting(string id,string workspace)=>Guid.TryParse(id,out var uuid)&&ReadMetadata(workspace,uuid).Any();
-    internal IReadOnlyList<NativeChatChoice> ListChats(string workspace)=>ReadMetadata(workspace,null).DistinctBy(x=>x.NativeId).Take(100).ToArray();
+    internal IReadOnlyList<NativeChatChoice> ListChats(string workspace)=>NativeChatMetadataCatalog.List(host,sessionRoot,workspace);
     private IEnumerable<NativeChatChoice> ReadMetadata(string workspace,Guid? required)
     {
         if(!Directory.Exists(sessionRoot))yield break;

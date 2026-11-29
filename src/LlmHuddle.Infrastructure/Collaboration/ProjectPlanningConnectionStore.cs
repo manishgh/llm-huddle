@@ -19,6 +19,7 @@ public sealed class ProjectPlanningConnectionStore
         using var db=Open();using var cmd=db.CreateCommand();cmd.CommandText="""
             CREATE TABLE IF NOT EXISTS project_planning_connections(id TEXT PRIMARY KEY,project TEXT NOT NULL,agent TEXT NOT NULL,value TEXT NOT NULL,UNIQUE(project,agent));
             CREATE TABLE IF NOT EXISTS project_planning_native_chats(connection TEXT PRIMARY KEY,generation TEXT NOT NULL,claim TEXT NOT NULL,state TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS project_planning_creation_prompts(connection TEXT PRIMARY KEY,generation TEXT NOT NULL,claim TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS project_planning_turns(connection TEXT NOT NULL,generation TEXT NOT NULL,huddle TEXT NOT NULL,revision INTEGER NOT NULL,event INTEGER NOT NULL,claim TEXT UNIQUE NOT NULL,value TEXT NOT NULL,PRIMARY KEY(connection,huddle,revision,event));
             """;cmd.ExecuteNonQuery();if(!OperatingSystem.IsWindows())File.SetUnixFileMode(path,UnixFileMode.UserRead|UnixFileMode.UserWrite);
     }
@@ -51,6 +52,7 @@ public sealed class ProjectPlanningConnectionStore
         var c=FindRaw(db,tx,id);if(!Current(c,generation)||c!.NativeId is not null)return null;
         var claim=Guid.NewGuid().ToString("N");using var cmd=Command(db,tx,"INSERT OR IGNORE INTO project_planning_native_chats VALUES($id,$g,$claim,'claimed')",("$id",id),("$g",generation),("$claim",claim));
         if(cmd.ExecuteNonQuery()!=1)return null;
+        using var correlation=Command(db,tx,"INSERT OR REPLACE INTO project_planning_creation_prompts VALUES($id,$g,$claim)",("$id",id),("$g",generation),("$claim",claim));correlation.ExecuteNonQuery();
         Save(db,tx,c with {Status="creating",Detail="Native planning chat creation claimed; completion is not yet confirmed.",UpdatedAtUtc=_clock.GetUtcNow()});return claim;
     });
     public bool CompleteNativeChat(string id,string generation,string claim,string? nativeId,bool confirmed)=>Transaction((db,tx)=>
@@ -65,6 +67,26 @@ public sealed class ProjectPlanningConnectionStore
     {
         using var cmd=Command(db,tx,"DELETE FROM project_planning_native_chats WHERE connection=$id AND generation=$g AND claim=$claim AND state='claimed'",("$id",id),("$g",generation),("$claim",claim));
         return cmd.ExecuteNonQuery()==1;
+    });
+    public string? PendingNativeChatRecoveryClaim(string id,string generation)
+    {
+        using var db=Open();var c=FindRaw(db,null,id);
+        if(!Current(c,generation)||c!.Host!="antigravity"||c.NativeId is not null)return null;
+        using var cmd=Command(db,null,"SELECT claim FROM project_planning_native_chats WHERE connection=$id AND generation=$g AND state IN ('claimed','uncertain')",("$id",id),("$g",generation));
+        return cmd.ExecuteScalar() as string;
+    }
+    public bool NativeChatUsesCorrelation(string id,string generation,string claim)
+    {
+        using var db=Open();using var cmd=Command(db,null,"SELECT count(*) FROM project_planning_creation_prompts WHERE connection=$id AND generation=$g AND claim=$claim",("$id",id),("$g",generation),("$claim",claim));return Convert.ToInt64(cmd.ExecuteScalar())==1;
+    }
+    public bool RecoverNativeChat(string id,string generation,string claim,string nativeId)=>Transaction((db,tx)=>
+    {
+        if(!Guid.TryParseExact(nativeId,"D",out var uuid)&&!Guid.TryParseExact(nativeId,"N",out uuid))throw new ArgumentException("A confirmed native conversation UUID is required.");
+        var c=FindRaw(db,tx,id);
+        if(!Current(c,generation)||c!.Host!="antigravity"||c.NativeId is not null)return false;
+        using var cmd=Command(db,tx,"UPDATE project_planning_native_chats SET state='completed' WHERE connection=$id AND generation=$g AND claim=$claim AND state IN ('claimed','uncertain')",("$id",id),("$g",generation),("$claim",claim));
+        if(cmd.ExecuteNonQuery()!=1)return false;
+        Save(db,tx,c with {NativeId=uuid.ToString("D"),Status="connected",Detail="Dedicated native planning chat confirmed from its scoped host event and delivery receipt; no new chat was created.",UpdatedAtUtc=_clock.GetUtcNow()});return true;
     });
     public bool ApplyIfCurrent(string id,string generation,Action action)=>Transaction((db,tx)=>
     {if(!Current(FindRaw(db,tx,id),generation))return false;action();return true;});

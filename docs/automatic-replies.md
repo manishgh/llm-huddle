@@ -24,7 +24,7 @@ A Huddle invitation is saved immediately to each selected agent’s inbox. To ge
 
 ## Ask another participant through MCP
 
-Planning listeners advertise the project they actually serve. `huddle_plan_wait` accepts `projectId`, optional `huddleId`, and `listenerMode` (`antigravity` or `text`). A project listener can serve that project's huddles; an exact-huddle listener serves only that group. Legacy waits without a project binding show no scoped readiness. A listener for Influence therefore does not show as ready in News. Readiness is a current blocked-wait signal, not proof of delivery or a reply.
+Planning listeners advertise the project they actually serve. `huddle_plan_wait` accepts `projectId`, optional `huddleId`, and `listenerMode` (`antigravity` or `text`). A project listener can serve that project's huddles; an exact-huddle listener serves only that group. Legacy waits without a project binding show no scoped readiness. A listener bound to one project only reports readiness there. Readiness is a current blocked-wait signal, not proof of delivery or a reply.
 
 The owner view retains delivery receipts after a route goes offline. `attempted` means an attempt was claimed but no terminal outcome was recorded; `accepted` means the native command accepted the wake or the configured text command returned a valid action. Neither means the agent replied. `failed` records an observed failure or a scope change detected before sending; `uncertain` means the outcome could not be confirmed. Actual replies remain separate history events. Approval wake receipts use mode `antigravity-approved` and bind the exact approved revision.
 

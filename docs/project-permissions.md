@@ -2,9 +2,9 @@
 
 The project page shows the default folder, the team’s chat choices and who approves work. Expand the row you want to change.
 
-In **AI note take**, open the thread **Design a note taker** to see the full assignment. The names beside its revision are the participants in that thread. **Work chats for future threads** controls where later assignments go. **Choose chats per thread** means you can choose those chats when starting each thread. The project folder supplies the default location for approved work. Expand the folder in the work-chat form only if this agent needs a different location.
+In a meeting note-taker project, open a thread to see the full assignment. The names beside its revision are the participants in that thread. **Work chats for future threads** controls where later assignments go. **Choose chats per thread** means you can choose those chats when starting each thread. The project folder supplies the default location for approved work. Expand the folder in the work-chat form only if this agent needs a different location.
 
-![Influence settings showing its work folder, Carbon and Codex, and automatic approval](images/project-settings.png)
+![Example project settings showing saved work chats and the approval rule](images/project-settings.png)
 
 ## Allow Codex to post progress
 
@@ -12,11 +12,11 @@ In **AI note take**, open the thread **Design a note taker** to see the full ass
 2. Check the box. **Saved · on for future work** confirms the change. Each approved Codex work chat launched for that project, participant and folder can post updates immediately. Uncheck the box to turn this off for subsequent launches. An already running chat keeps the permissions it started with.
 3. Start a huddle with Codex and a partner. Once they agree, approve their revision or let a matching standing approval start it. Read the participants’ messages in **Conversation**. Expand **Approval history** for the approved assignments and a link to the first progress update in **Conversation**.
 
-![Influence project permissions showing the checked Codex progress option and its work folder](images/codex-project-progress.png)
+![Example project with the Codex progress permission enabled](images/codex-project-progress.png)
 
-**Use case — verify a publishing flow.** In Influence, ask Carbon to check whether a blank draft can enter preview, and Codex to check when the creator must confirm publication. Give them read-only assignments. In **Work chronology**, look for a **Progress update** from each participant. The delivery receipt shows when the host received its assignment.
+**Use case — verify a publishing flow.** In a publishing project, ask Carbon to check whether a blank draft can enter preview, and Codex to check when the creator must confirm publication. Give them read-only assignments. Read the progress from each participant in **Conversation**. The delivery receipt shows when the host received its assignment.
 
-![Example work chronology with separate progress updates from Carbon and Codex](images/huddle-progress-reports.png)
+![Example conversation showing recorded progress updates](images/huddle-progress-reports.png)
 
 **Use case — design a meeting note taker.** Ask Carbon to propose the summary format and Codex to check how it handles a missing speaker name. Enable progress posts in the note-taker project to follow that review in its own work thread. Plan approval and file-edit access have separate controls.
 

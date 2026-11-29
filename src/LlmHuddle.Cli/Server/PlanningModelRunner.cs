@@ -102,7 +102,7 @@ internal sealed class PlanningModelRunner(PlanningHuddleStore store, PlanningCal
                 new( PromptStabilityZone.Zone0FrozenGlobal,"Planning",Instructions,false,0,""),
                 new( PromptStabilityZone.Zone3VolatileDelta,"Conversation",input,false,0,"")],"",0,0)
                 { OutputTokenLimit=PlanningParticipantCatalog.OutputCap };
-            var result=await backend.ExecuteAsync(route.Profile,prompt,null,timeout.Token);
+            var result=await store.StartPlanningCall(h,()=>backend.ExecuteAsync(route.Profile,prompt,null,timeout.Token));
             if(result.UsageSource=="provider_reported") usage=(result.UncachedInputTokens*route.Profile.InputUsdPerMillion+
                 result.CachedReadTokens*route.Profile.CachedInputUsdPerMillion+result.CacheWriteTokens*route.Profile.CacheWriteUsdPerMillion+
                 result.OutputTokens*route.Profile.OutputUsdPerMillion)/1_000_000m;

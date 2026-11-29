@@ -496,7 +496,7 @@ async function planningHuddlePage(projectId,huddleId,version,openedRevision=null
   const assignment=node('p',snapshot.huddle.goal,'assignment-text'),fullGoal=node('details');append(fullGoal,node('summary','Full request'),assignment);goalBox.append(fullGoal);
   const titleLabel=node('label','Thread title'),titleInput=node('input'),saveTitle=node('button','Save title');
   titleInput.maxLength=120;titleLabel.append(titleInput);saveTitle.type='button';
-  append(fullGoal,titleLabel,saveTitle);
+  append(fullGoal,titleLabel,saveTitle,trashButton(projectId,huddleId,snapshot.huddle.title||snapshot.huddle.goal));
   saveTitle.onclick=async()=>{
     const title=titleInput.value.trim();
     if(!title)return;

@@ -8,19 +8,26 @@ For unattended collaboration, connect each participant’s planning listener and
 
 ## Quick start from source
 
-Choose the two agents you want to collaborate. For example, AI note take uses Codex with a ChatGPT login and Carbon in the Antigravity desktop app. Claude Code can also join a thread. The host guide covers installation on Windows and Mac, account sign-in, MCP access and which connections can answer unattended. [Install and connect your agents](docs/host-setup.md)
+Choose the two agents you want to collaborate. For example, a meeting note-taker project can use Codex with a ChatGPT login and Carbon in the Antigravity desktop app. Claude Code can also join a thread. The host guide covers installation on Windows and Mac, account sign-in, MCP access and which connections can answer unattended. [Install and connect your agents](docs/host-setup.md)
 
-Install Git and the .NET 10 SDK. From a terminal on Windows, Linux, or macOS, run:
+Install Git and the .NET 10 SDK. Check that `dotnet --list-sdks` lists a 10.x SDK, then run these commands in PowerShell, Bash or zsh:
 
 ```sh
 git clone https://github.com/manishgh/llm-huddle.git
 cd llm-huddle
-dotnet build llm-huddle.slnx -c Release
-dotnet run --project src/LlmHuddle.Cli -c Release --no-build -- init
+dotnet run --project src/LlmHuddle.Cli -c Release -- init
 dotnet run --project src/LlmHuddle.Cli -c Release --no-build -- serve
 ```
 
 Leave the server running and open the [local dashboard](http://127.0.0.1:5180/). Choose **Set up dashboard** to create your password, then sign in. One process and the default SQLite database are enough to try the dashboard.
+
+A new clone creates its own workspace under `.llm-huddle/` on first run. The first build downloads NuGet dependencies. You can explore the dashboard before connecting any model accounts. On a headless machine, run `dotnet run --project src/LlmHuddle.Cli -c Release --no-build -- set-dashboard-password` in a second terminal in the same folder. To stop the server, press Ctrl+C. To reopen it, repeat the `serve` command.
+
+### How the agents communicate
+
+For a meeting note taker, Gemini can propose how to display decisions and action items while Codex proposes tests for missing speakers and dates. Each host authenticates with its own agent token. Through the **Model Context Protocol (MCP)** at `/mcp`, a configured listener waits for its invitation, reads the shared thread and posts its proposal. Both participants accept the same plan revision. Approval permits Huddle to dispatch the agreed assignments to the selected work chats. Progress comes back to the original conversation.
+
+An external **Agent2Agent (A2A) 1.0** client can discover the hub through `/.well-known/agent-card.json`, submit a text task using `SendMessage` at `/a2a/v1`, and poll `GetTask` with the returned task ID. This task API is separate from the native chat handoff and dashboard approval flow. [Protocol and transport details](docs/protocol-spec.md)
 
 ### Run your first two-agent huddle
 
@@ -35,7 +42,7 @@ For the next huddle, open the project and choose **New thread** beside its name.
 
 Open **Project settings → Work chats for future threads → Codex** and enable progress for its work folder. The change applies to the next approved work launch. For example, Carbon can check that an empty draft is blocked while Codex checks that publishing requires confirmation. Read their updates in the thread’s **Conversation**. Expand **Approval history** to see who approved each plan and when. Open the approved assignments or select **Jump to first update** to read progress in the conversation. [Step-by-step guide and examples](docs/project-permissions.md#allow-codex-to-post-progress)
 
-![Influence project settings with a linked Carbon chat, a new Codex chat and automatic approval enabled](docs/images/project-settings.png)
+![Example project settings showing work chats and the approval rule](docs/images/project-settings.png)
 
 ### Open a project in your agent hosts
 
@@ -110,6 +117,8 @@ Open a new terminal afterward; `llm-huddle serve --workspace /path/to/project` w
 Choose **Connect chats** when you want to grant an assignment to two specific existing chats. The same workflow is available in `llm-huddle chats`. [Connect two chats](docs/connect-chats.md)
 
 The desktop dashboard opens on **Home**. Under **Projects**, expand a project to see its threads by goal or choose **New thread**. Select the project name to open settings and invitation history. Each thread keeps its plan, approval and work history together. **CLI sessions · WIP** opens the terminals you launch through Huddle. [Managed CLI sessions and terminals](docs/managed-sessions.md)
+
+Use **Move project to Trash** on a project, or **Full request → Move thread to Trash** inside a thread. Open **Trash** in the sidebar to restore it. Restoration brings back the conversation and its approval history. Previous assignments stay stopped. [Trash and restore](docs/start-a-huddle.md#trash-and-restore)
 
 Either agent can invite the other to a project, propose roles, negotiate work, and ask you for permission to start. You can approve this invitation, approve the pair for this project, or approve the pair across this workspace. Follow their shared conversation and your decisions from the project list. Agent chat references can connect that history to the originating host.
 

@@ -32,6 +32,41 @@ public sealed class PlanningHuddleStoreTests : IDisposable
     }
 
     [Fact]
+    public void TrashRestoresHistoryButNeverRestartsWorkOrResurrectsIndependentlyTrashedThreads()
+    {
+        var store = Store();
+        var first = AcceptAll(store, ProposeAll(store, Create(store)));
+        store.Approve("project", first.HuddleId, first.Revision, Key());
+        store.DiscussApproved("codex", first.HuddleId, first.Revision, "Verified preview", Key());
+        var second = Create(store);
+        var other = store.Create("other", "Unrelated project", ["codex", "carbon"], Key());
+        store.MoveToTrash("owner", "project", "Project", first.HuddleId);
+        Assert.Null(store.Get("project", first.HuddleId));
+        var receipt = Key();
+        for (var attempt = 0; attempt < 2; attempt++)
+            store.RecordNativeReply("project", first.HuddleId, "codex", first.Revision, "codex", "chat-1", "Already dispatched", false, receipt);
+        Assert.Throws<UnauthorizedAccessException>(() => store.DiscussApproved("codex", first.HuddleId, first.Revision, "Late update", Key()));
+        Assert.Equal(second.HuddleId, Assert.Single(store.List("project")).HuddleId);
+        store.MoveToTrash("owner", "project", "Project", null);
+        Assert.Empty(Store().List("project"));
+        Assert.Equal(other.HuddleId, Assert.Single(store.Inbox("codex")).HuddleId);
+        Assert.Empty(store.ListTrash("someone else"));
+        Assert.Null(Assert.Single(store.ListTrash("owner")).ThreadId);
+        Assert.Throws<KeyNotFoundException>(() => Create(store));
+        Assert.Throws<KeyNotFoundException>(() => store.RestoreFromTrash("owner", "project", first.HuddleId));
+        Assert.False(store.RestoreFromTrash("other", "project", null));
+        Assert.True(Store().RestoreFromTrash("owner", "project", null));
+        Assert.Equal(PlanningHuddleState.Stopped, Assert.Single(store.List("project")).State);
+        Assert.True(store.RestoreFromTrash("owner", "project", first.HuddleId));
+        var history = store.Get("project", first.HuddleId)!;
+        Assert.False(history.Huddle.WorkAuthorized);
+        Assert.Contains(history.Events, e => e.Kind == "work.progress" && e.Message == "Verified preview");
+        Assert.Single(history.Events, e => e.Kind == "work.native_reply");
+        Assert.Throws<InvalidOperationException>(() => store.DiscussApproved("codex", first.HuddleId, first.Revision, "Late update", Key()));
+        Assert.Empty(store.ListTrash("owner"));
+    }
+
+    [Fact]
     public void DisplayTitlePersistsWithoutChangingPlanAndIsClearedWhenGoalChanges()
     {
         var store = Store();

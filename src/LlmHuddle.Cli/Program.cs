@@ -147,10 +147,10 @@ static async Task RunHttpAndA2aHubAsync(
     Console.WriteLine($"  Projects    : {listenUrl}/");
     Console.WriteLine($"  MCP endpoint: {listenUrl}/mcp");
     Console.WriteLine($"  Dashboard owner: {Environment.UserName}");
-    Console.WriteLine(password.IsConfigured ? "  Dashboard sign-in is configured." : "  First sign-in: run set-dashboard-password for this workspace.");
+    Console.WriteLine(password.IsConfigured ? "  Dashboard sign-in is configured." : "  First sign-in: open the dashboard and choose Set up dashboard, or run set-dashboard-password in your terminal.");
     Console.WriteLine($"  Bus API/SSE : {listenUrl}/api/v1/events");
-    Console.WriteLine($"  A2A Card    : {listenUrl}/.well-known/agent.json");
-    Console.WriteLine($"  A2A RPC     : {listenUrl}/a2a");
+    Console.WriteLine($"  A2A Card    : {listenUrl}/.well-known/agent-card.json");
+    Console.WriteLine($"  A2A RPC     : {listenUrl}/a2a/v1");
     await app.RunAsync();
 }
 

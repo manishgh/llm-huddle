@@ -22,6 +22,27 @@ public sealed class CollaborationWorkflowTests : IDisposable
     }
 
     [Fact]
+    public async Task TrashedProjectLeavesAgentCatalogAndRestoringDoesNotReopenOldInvitations()
+    {
+        var planning = new PlanningHuddleStore(Path.Combine(_directory, "planning.db"));
+        var service = new SqliteCollaborationService(Database, planning);
+        var project = await Project(service);
+        var invitation = await Invite(service, project);
+        await AcceptBoth(service, invitation);
+        await service.DecideAsync(invitation.InvitationId, 1, HumanDecision.Approve, ConsentScope.Once, "alice", Request());
+        planning.MoveToTrash("alice", project.ProjectId, project.Name, null);
+        Assert.Empty(await service.ListProjectsAsync());
+        Assert.Empty(await service.ListAccessibleProjectsAsync("agent-a"));
+        Assert.Empty(await service.ListInboxAsync("agent-b"));
+        Assert.Null(await service.GetConversationAsync(invitation.InvitationId));
+        await Assert.ThrowsAsync<KeyNotFoundException>(() => Invite(service, project));
+        Assert.True(planning.RestoreFromTrash("alice", project.ProjectId, null));
+        Assert.Equal(project.ProjectId, Assert.Single(await service.ListProjectsAsync()).ProjectId);
+        Assert.Equal(CollaborationState.Revoked, (await service.GetConversationAsync(invitation.InvitationId))!.Invitation.State);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => service.StartAsync(invitation.InvitationId, "agent-a", 1, Request()));
+    }
+
+    [Fact]
     public async Task NegotiationIsAllowedButWorkRequiresHumanConsentAndBothExplicitAcceptances()
     {
         var service = Service(); var project = await Project(service); var invitation = await Invite(service, project);

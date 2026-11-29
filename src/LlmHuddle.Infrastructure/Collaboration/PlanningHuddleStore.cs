@@ -40,6 +40,7 @@ public sealed partial class PlanningHuddleStore
     private readonly string _connectionString;
     private readonly TimeProvider _clock;
     private readonly TimeSpan _planningTtl;
+    internal string DatabasePath => new SqliteConnectionStringBuilder(_connectionString).DataSource;
 
     public PlanningHuddleStore(string dbPath, TimeProvider? clock = null, TimeSpan? planningTtl = null)
     {
@@ -57,6 +58,10 @@ public sealed partial class PlanningHuddleStore
                 CREATE TABLE IF NOT EXISTS planning_huddle_events(sequence INTEGER PRIMARY KEY AUTOINCREMENT,huddle_id TEXT NOT NULL,payload_json TEXT NOT NULL);
                 CREATE INDEX IF NOT EXISTS planning_huddle_event_order ON planning_huddle_events(huddle_id,sequence);
                 CREATE TABLE IF NOT EXISTS planning_huddle_requests(request_id TEXT PRIMARY KEY,fingerprint TEXT NOT NULL,huddle_id TEXT NOT NULL);
+                CREATE TABLE IF NOT EXISTS workspace_trash(project TEXT NOT NULL,thread TEXT NOT NULL,title TEXT NOT NULL,owner TEXT NOT NULL,
+                    deleted TEXT NOT NULL,active INTEGER NOT NULL,PRIMARY KEY(project,thread));
+                CREATE VIEW IF NOT EXISTS visible_huddles AS SELECT h.* FROM planning_huddles h WHERE NOT EXISTS
+                    (SELECT 1 FROM workspace_trash t WHERE t.project=h.project_id AND t.thread IN ('',h.huddle_id) AND t.active=1);
                 """;
             command.ExecuteNonQuery(); return true;
         });
@@ -90,6 +95,7 @@ public sealed partial class PlanningHuddleStore
         if (requireManualApproval) fingerprint = new { creation = fingerprint, requireManualApproval };
         return Change(initiatingAgentId is null?"owner.create":"agent.create", requestId, fingerprint, (db, tx) =>
         {
+            RequireVisibleProject(db, tx, projectId);
             var existing = All(db, tx).Select(h => Expire(db, tx, h)).ToArray();
             if (existing.Count(h => h.State is PlanningHuddleState.Planning or PlanningHuddleState.ChangesRequested or PlanningHuddleState.Approved) >= ActiveHuddleLimit)
                 throw new InvalidOperationException("Active planning huddle limit reached; stop an existing group first.");
@@ -135,6 +141,14 @@ public sealed partial class PlanningHuddleStore
         agentId = Agent(agentId); Text(huddleId, 256);
         return Transaction((db, tx) => Conversation(db, tx, Participant(db, tx, agentId, huddleId)));
     }
+
+    public Task<T> StartPlanningCall<T>(PlanningHuddle expected, Func<Task<T>> start) => Transaction((db, tx) =>
+    {
+        var current = Owner(db, tx, expected.ProjectId, expected.HuddleId);
+        RequirePlanning(current);
+        Revision(current, expected.Revision);
+        return start();
+    });
 
     public PlanningHuddle Discuss(string agentId, string huddleId, string message, string requestId) =>
         DiscussCore(agentId, huddleId, message, requestId, null);
@@ -299,7 +313,8 @@ public sealed partial class PlanningHuddleStore
     private static void Budget(PlanningParticipant participant)
     { if (participant.RemainingContributions == 0) throw new InvalidOperationException("Participant discussion/proposal limit reached; ask the owner to start a new bounded huddle."); }
 
-    private PlanningHuddle Change(string operation, string requestId, object terms, Func<SqliteConnection, SqliteTransaction, PlanningHuddle> action)
+    private PlanningHuddle Change(string operation, string requestId, object terms, Func<SqliteConnection, SqliteTransaction, PlanningHuddle> action,
+        bool includeTrashed = false)
     {
         Text(requestId, 256); var fingerprint = Hash(Json(new { operation, terms }));
         return Transaction((db, tx) =>
@@ -313,7 +328,7 @@ public sealed partial class PlanningHuddleStore
                     previous = reader.GetString(1);
                 }
             if (previous is not null)
-                return Expire(db, tx, Find(db, tx, previous) ?? throw new KeyNotFoundException("Planning huddle no longer exists."));
+                return Expire(db, tx, Find(db, tx, previous, includeTrashed) ?? throw new KeyNotFoundException("Planning huddle no longer exists."));
             var huddle = action(db, tx);
             using var remember = Command(db, tx, "INSERT INTO planning_huddle_requests(request_id,fingerprint,huddle_id) VALUES($id,$fingerprint,$huddle);",
                 ("$id", requestId), ("$fingerprint", fingerprint), ("$huddle", huddle.HuddleId));
@@ -327,14 +342,16 @@ public sealed partial class PlanningHuddleStore
         while (reader.Read()) events.Add(RelayJson.Deserialize<PlanningHuddleEvent>(reader.GetString(1)) with { Sequence = reader.GetInt64(0) });
         return new(huddle, events);
     }
-    private static PlanningHuddle? Find(SqliteConnection db, SqliteTransaction tx, string huddleId)
+    private static PlanningHuddle? Find(SqliteConnection db, SqliteTransaction tx, string huddleId, bool includeTrashed = false)
     {
-        using var command = Command(db, tx, "SELECT payload_json FROM planning_huddles WHERE huddle_id=$id;", ("$id", huddleId));
+        using var command = Command(db, tx, includeTrashed
+            ? "SELECT payload_json FROM planning_huddles WHERE huddle_id=$id;"
+            : "SELECT payload_json FROM visible_huddles WHERE huddle_id=$id;", ("$id", huddleId));
         return command.ExecuteScalar() is string json ? RelayJson.Deserialize<PlanningHuddle>(json) : null;
     }
     private static List<PlanningHuddle> All(SqliteConnection db, SqliteTransaction tx)
     {
-        using var command = Command(db, tx, "SELECT payload_json FROM planning_huddles;");
+        using var command = Command(db, tx, "SELECT payload_json FROM visible_huddles;");
         using var reader = command.ExecuteReader(); var result = new List<PlanningHuddle>();
         while (reader.Read()) result.Add(RelayJson.Deserialize<PlanningHuddle>(reader.GetString(0))); return result;
     }

@@ -41,6 +41,7 @@ internal static class PlanningHuddleEndpoints
 
     {
         ProjectWorkingFolderEndpoints.Map(app);
+        WorkspaceTrashEndpoints.Map(app);
         ProjectApprovalPolicyEndpoints.Map(app);
         HostProjectEndpoints.Map(app);
         NativeProjectChatEndpoints.Map(app);

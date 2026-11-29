@@ -30,6 +30,10 @@ A host can receive an invitation before its model answers. A participant-authore
 
 The node stores project membership and invitations in `.llm-huddle/collaboration.db`, plans and transcript events in `planning.db`, and planning connections and native chat claims in `project-planning.db` under the same directory. The default relay bus uses `huddle.db` for messages and relay tasks. Configuring a PostgreSQL or HTTP bus changes the relay transport. The dashboard’s project and planning records remain local to the node. The optional project folder identifies where approved work can run. [Storage, credentials and protocol details](protocol-spec.md)
 
+## Project and thread lifecycle
+
+The signed-in owner uses the dashboard’s `/api/operator/trash` endpoints. One SQLite transaction stops the affected planning threads, records the stop in each timeline, and marks the project or thread in `planning.db`. The project catalog reads that same marker when listing projects and invitations. Planning calls and native work handoffs check thread state before dispatch. Restoring clears the marker and keeps the original IDs and event history. It leaves those threads stopped. Work already sent to a native host can still return a receipt. No filesystem or host-chat deletion runs as part of either transition.
+
 ## Where to make a change
 
 | Directory | Responsibility |

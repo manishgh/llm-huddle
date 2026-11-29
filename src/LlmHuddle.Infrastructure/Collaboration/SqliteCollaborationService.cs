@@ -10,18 +10,20 @@ namespace LlmHuddle.Infrastructure.Collaboration;
 public sealed class SqliteCollaborationService : ICollaborationService, ICollaborationOperator
 {
     private readonly string _connectionString;
+    private readonly string? _planningDatabase;
     private readonly SemaphoreSlim _initializing = new(1, 1);
     private bool _initialized;
     public string DatabasePath { get; }
     private sealed record Grant(string GrantId, string UserId, string PairKey, ConsentScope Scope,
         string? ProjectId, string? InvitationId, int? Revision, string? TermsHash, bool Active);
 
-    public SqliteCollaborationService(string databasePath)
+    public SqliteCollaborationService(string databasePath, PlanningHuddleStore? planning = null)
     {
         DatabasePath = Path.GetFullPath(databasePath);
+        _planningDatabase = planning?.DatabasePath;
         Directory.CreateDirectory(Path.GetDirectoryName(DatabasePath)!);
         _connectionString = new SqliteConnectionStringBuilder { DataSource = DatabasePath,
-            Mode = SqliteOpenMode.ReadWriteCreate, Pooling = true, DefaultTimeout = 5 }.ToString();
+            Mode = SqliteOpenMode.ReadWriteCreate, Pooling = planning is null, DefaultTimeout = 5 }.ToString();
     }
 
     public async Task InitializeAsync(CancellationToken ct = default)
@@ -55,7 +57,34 @@ public sealed class SqliteCollaborationService : ICollaborationService, ICollabo
     private async Task<SqliteConnection> OpenAsync(CancellationToken ct)
     {
         var connection = new SqliteConnection(_connectionString);
-        try { await connection.OpenAsync(ct); return connection; }
+        try
+        {
+            await connection.OpenAsync(ct);
+            await using var views = connection.CreateCommand();
+            // Local views let every invitation lookup, including idempotent retries, use the same lifecycle filter.
+            if (_planningDatabase is null)
+                views.CommandText = """
+                    CREATE TEMP VIEW IF NOT EXISTS visible_projects AS SELECT * FROM main.collaboration_projects;
+                    CREATE TEMP VIEW IF NOT EXISTS visible_invitations AS SELECT * FROM main.collaboration_invitations;
+                    """;
+            else
+            {
+                views.CommandText = """
+                    ATTACH DATABASE $path AS planning;
+                    CREATE TEMP VIEW visible_projects AS SELECT p.* FROM main.collaboration_projects p
+                      WHERE NOT EXISTS (SELECT 1 FROM planning.workspace_trash t WHERE t.project=p.project_id AND t.thread='' AND t.active=1);
+                    CREATE TEMP VIEW visible_invitations AS SELECT i.invitation_id,i.project_id,
+                      CASE WHEN t.deleted IS NOT NULL AND julianday(json_extract(i.payload_json,'$.createdAtUtc'))<=julianday(t.deleted)
+                        AND json_extract(i.payload_json,'$.state') IN ('Ready','Started','Pending')
+                        THEN json_remove(json_set(i.payload_json,'$.state','Revoked'),'$.consentGrantId','$.consentScope')
+                        ELSE i.payload_json END AS payload_json FROM main.collaboration_invitations i
+                      LEFT JOIN planning.workspace_trash t ON i.project_id=t.project AND t.thread='' WHERE coalesce(t.active,0)=0;
+                    """;
+                views.Parameters.AddWithValue("$path", _planningDatabase);
+            }
+            await views.ExecuteNonQueryAsync(ct);
+            return connection;
+        }
         catch { await connection.DisposeAsync(); throw; }
     }
 
@@ -102,6 +131,8 @@ public sealed class SqliteCollaborationService : ICollaborationService, ICollabo
                 // Retries never report stale work permission after revocation or completion.
                 if (previous is CollaborationInvitation invitation)
                     return (T)(object)await RefreshAsync(connection, transaction, await InvitationAsync(connection, transaction, invitation.InvitationId, ct), ct);
+                if (previous is CollaborationProject project)
+                    return (T)(object)await ProjectAsync(connection, transaction, project.ProjectId, ct);
                 return previous;
             }
             var result = await action(connection, transaction);
@@ -401,12 +432,12 @@ public sealed class SqliteCollaborationService : ICollaborationService, ICollabo
     }
     private static async Task<CollaborationProject> ProjectAsync(SqliteConnection connection, SqliteTransaction transaction, string id, CancellationToken ct)
     {
-        await using var command = Command(connection, transaction, "SELECT payload_json FROM collaboration_projects WHERE project_id=$id;", ("$id", id));
+        await using var command = Command(connection, transaction, "SELECT payload_json FROM visible_projects WHERE project_id=$id;", ("$id", id));
         return await command.ExecuteScalarAsync(ct) is string json ? RelayJson.Deserialize<CollaborationProject>(json) : throw new KeyNotFoundException("Project not found.");
     }
     private static async Task<CollaborationInvitation?> FindInvitationAsync(SqliteConnection connection, SqliteTransaction transaction, string id, CancellationToken ct)
     {
-        await using var command = Command(connection, transaction, "SELECT payload_json FROM collaboration_invitations WHERE invitation_id=$id;", ("$id", id));
+        await using var command = Command(connection, transaction, "SELECT payload_json FROM visible_invitations WHERE invitation_id=$id;", ("$id", id));
         return await command.ExecuteScalarAsync(ct) is string json ? RelayJson.Deserialize<CollaborationInvitation>(json) : null;
     }
     private static async Task<CollaborationInvitation> InvitationAsync(SqliteConnection connection, SqliteTransaction transaction, string id, CancellationToken ct) =>
@@ -414,6 +445,7 @@ public sealed class SqliteCollaborationService : ICollaborationService, ICollabo
     private static async Task<List<T>> ReadAllAsync<T>(SqliteConnection connection, SqliteTransaction transaction, string table, CancellationToken ct)
     {
         // Table names are private compile-time constants, never client input.
+        table = table switch { "collaboration_projects" => "visible_projects", "collaboration_invitations" => "visible_invitations", _ => table };
         await using var command = Command(connection, transaction, $"SELECT payload_json FROM {table};");
         var result = new List<T>();
         await using var reader = await command.ExecuteReaderAsync(ct);

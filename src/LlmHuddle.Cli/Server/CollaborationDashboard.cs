@@ -195,6 +195,7 @@ llm-huddle set-dashboard-password --generate --workspace .</pre></details></deta
           <a class="nav-link" href="#home"><strong>Home</strong></a>
           <a id="nav-start-huddle" class="nav-link" href="#start-huddle"><strong>New thread</strong></a>
           <a class="nav-link" href="#sessions"><strong>CLI sessions · WIP</strong></a>
+          <a class="nav-link" href="#trash"><strong>Trash</strong></a>
         </div>
       </section>
       <section aria-labelledby="nav-projects-title">
@@ -314,7 +315,7 @@ async function projectPage(projectId,version) {
   const actions=node('div',undefined,'page-actions');
   const start=node('a','New thread','button-link primary-link');
   start.href=fragment('project',projectId,'start-huddle');
-  append(actions,start,top.children[1]);top.append(actions);
+  append(actions,start,top.children[1],trashButton(projectId,null,project.name));top.append(actions);
   const pending=node('section'),history=node('details'),settings=node('div'),huddles=node('div');
   pending.hidden=history.hidden=true;
   append(view,node('p','Project','page-kind'),top,pending,settings,huddles,history);
@@ -391,12 +392,42 @@ async function conversationPage(projectId,invitationId,eventId,version) {
   append(permission,manage);rail.append(permission);
   append(view,back,title,append(node('div',undefined,'conversation-layout'),main,rail));
 let after=0,found=false;async function load(){const result=await api('/conversations/'+encodeURIComponent(invitationId)+'/events?afterSequence='+after+'&limit=40');if(version!==routeVersion)return;result.items.forEach(e=>{timeline.append(eventCard(e,projectId,invitationId));if(e.eventId===eventId)found=true});if(!result.items.length&&after===0)empty(timeline,'No events recorded yet.');after=result.nextAfter??null;if(eventId&&!found&&after!==null){await load();return}if(eventId&&found)document.getElementById('event-'+eventId)?.scrollIntoView();if(after!==null){const more=node('button','More events');more.onclick=()=>{more.remove();load().catch(e=>notice(e.message))};timeline.append(more)}}await load()}
+function trashPath(action,project,thread){return '/trash/'+action+'/'+encodeURIComponent(project)+(thread?'/'+encodeURIComponent(thread):'')}
+async function refreshAfterTrash(project){
+  workspaceProjectEpoch++;workspaceThreadLists.delete(project);
+  await workspaceRefreshProjects(true);
+  if(workspaceProjectItems.some(p=>p.projectId===project))await workspaceRefreshThreads(project);
+}
+function trashButton(project,thread,title){
+  const kind=thread?'thread':'project',button=node('button','Move '+kind+' to Trash');button.type='button';
+  button.onclick=async()=>{
+    const scope=thread?'this thread':'this project and its threads';
+    if(!window.confirm('Move '+scope+' to Trash?\n\n'+title+'\n\nFuture work stops. You can restore the history later. Project files and native chats stay in place.'))return;
+    button.disabled=true;
+    try{await api(trashPath('move',project,thread),{method:'POST'});location.hash=thread?fragment('project',project):'#trash';await refreshAfterTrash(project)}
+    catch(error){notice(error.message);button.disabled=false}
+  };return button;
+}
+async function trashPage(version){
+  const result=await api('/trash');if(version!==routeVersion)return;
+  view.append(heading('Trash','Restore a project with its threads, or restore one thread. Previous work stays stopped.'));
+  if(!result.items.length){empty(view,'Trash is empty.');return}
+  for(const item of result.items){
+    const row=node('section',undefined,'conversation-row'),label=node('div'),restore=node('button','Restore '+(item.threadId?'thread':'project'));
+    append(label,node('strong',item.title),node('p',(item.threadId?'Thread':'Project and its threads')+' · '+new Date(item.deletedAt).toLocaleString(),'muted'));
+    restore.onclick=async()=>{restore.disabled=true;try{
+      await api(trashPath('restore',item.projectId,item.threadId),{method:'POST'});
+      await refreshAfterTrash(item.projectId);await renderRoute(false);notice(item.threadId?'Thread restored.':'Project restored.')
+    }catch(error){notice(error.message);restore.disabled=false}};
+    append(row,label,restore);view.append(row);
+  }
+}
 async function renderRoute(clearNotice=true){if(!signedIn)return;workspaceClearProjectListUpdater();planningRefreshCleanup();managedPaneCleanup();const version=++routeVersion;if(clearNotice)notice('');view.replaceChildren();try{const parts=location.hash.slice(1).split('/').map(decodeURIComponent);
 $('nav-start-huddle').href=parts[0]==='project'&&parts[1]?fragment('project',parts[1],'start-huddle'):'#start-huddle';
-const selected=parts[0]==='project'&&parts[1]?fragment('project',parts[1]):parts[0]==='new-project'?'#new-project':parts[0]==='start-huddle'?'#start-huddle':parts[0]==='connect-chats'?'#connect-chats':parts[0]==='sessions'?'#sessions':parts[0]==='inbox'?'#inbox':'#home';
+const selected=parts[0]==='project'&&parts[1]?fragment('project',parts[1]):parts[0]==='new-project'?'#new-project':parts[0]==='start-huddle'?'#start-huddle':parts[0]==='connect-chats'?'#connect-chats':parts[0]==='sessions'?'#sessions':parts[0]==='inbox'?'#inbox':parts[0]==='trash'?'#trash':'#home';
 for(const link of $('workspace').querySelectorAll('aside a.nav-link')){
   if(link.getAttribute('href')===selected)link.setAttribute('aria-current','page');else link.removeAttribute('aria-current');
-}workspaceUpdateSidebar();if(parts[0]==='project'&&parts[1]){if(parts[2]==='start-huddle')await startPlanningHuddlePage(parts[1],version);else if(parts[2]==='huddle'&&parts[3]&&['work','update'].includes(parts[4])&&parts[5])await planningHuddlePage(parts[1],parts[3],version,parts[5],parts[4]==='update');else if(parts[2]==='huddle'&&parts[3])await planningHuddlePage(parts[1],parts[3],version);else if(parts[2]==='connect-chats')await connectChatsPage(parts[1],version);else if(parts[2]==='chat-connection'&&parts[3])await chatConnectionPage(parts[1],parts[3],version);else if(parts[2]==='conversation'&&parts[3])await conversationPage(parts[1],parts[3],parts[4]==='event'?parts[5]:null,version);else await projectPage(parts[1],version)}else if(parts[0]==='new-project')await newNativeProjectPage(version);else if(parts[0]==='start-huddle')await startPlanningHuddlePage(null,version);else if(parts[0]==='connect-chats')await connectedChatsProjectPickerPage(version);else if(parts[0]==='sessions')await managedSessionsPage(version,parts[1],parts[2]==='compare'?parts[3]:null);else if(parts[0]==='workspace'){location.replace('#home');return}else if(parts[0]==='inbox')await inboxPage(version);else await overviewPage(version)}catch(error){if(version===routeVersion)notice(error.message)}}
+}workspaceUpdateSidebar();if(parts[0]==='project'&&parts[1]){if(parts[2]==='start-huddle')await startPlanningHuddlePage(parts[1],version);else if(parts[2]==='huddle'&&parts[3]&&['work','update'].includes(parts[4])&&parts[5])await planningHuddlePage(parts[1],parts[3],version,parts[5],parts[4]==='update');else if(parts[2]==='huddle'&&parts[3])await planningHuddlePage(parts[1],parts[3],version);else if(parts[2]==='connect-chats')await connectChatsPage(parts[1],version);else if(parts[2]==='chat-connection'&&parts[3])await chatConnectionPage(parts[1],parts[3],version);else if(parts[2]==='conversation'&&parts[3])await conversationPage(parts[1],parts[3],parts[4]==='event'?parts[5]:null,version);else await projectPage(parts[1],version)}else if(parts[0]==='trash')await trashPage(version);else if(parts[0]==='new-project')await newNativeProjectPage(version);else if(parts[0]==='start-huddle')await startPlanningHuddlePage(null,version);else if(parts[0]==='connect-chats')await connectedChatsProjectPickerPage(version);else if(parts[0]==='sessions')await managedSessionsPage(version,parts[1],parts[2]==='compare'?parts[3]:null);else if(parts[0]==='workspace'){location.replace('#home');return}else if(parts[0]==='inbox')await inboxPage(version);else await overviewPage(version)}catch(error){if(version===routeVersion)notice(error.message)}}
 window.addEventListener('hashchange',()=>renderRoute());
 if(dashboardSetupTicket)showOwnerSetup();else checkSetup();
 </script></body></html>

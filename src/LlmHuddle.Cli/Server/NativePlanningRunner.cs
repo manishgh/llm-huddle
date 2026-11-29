@@ -52,7 +52,8 @@ internal sealed class NativePlanningRunner(ProjectPlanningConnectionStore connec
         {
             var own=h.Participants.FirstOrDefault(p=>p.AgentId==c.AgentId);
             if(own is null||own.RemainingContributions==0||own.AcceptedRevision==h.Revision||own.Role is not null&&!h.AllRolesProposed)continue;
-            var conversation=plans.Get(c.ProjectId,h.HuddleId)!;
+            var conversation=plans.Get(c.ProjectId,h.HuddleId);
+            if(conversation is null)continue;
             var input=BuildInput(conversation,c.AgentId);if(input is null){connections.Heartbeat(c.ConnectionId,c.Generation,"failed","Planning input exceeds the bounded native planner limit; shorten the goal or roles.");continue;}
             var peer=conversation.Events.Where(e=>e.ActorKind!=PlanningActorKind.Agent||e.ActorId!=c.AgentId).Select(e=>e.Sequence).DefaultIfEmpty(0).Max();
             var claim=connections.TryClaimTurn(c.ConnectionId,c.Generation,h.HuddleId,h.Revision,peer);if(claim is null)continue;
@@ -69,7 +70,7 @@ internal sealed class NativePlanningRunner(ProjectPlanningConnectionStore connec
                     catch(OperationCanceledException)when(monitorStop.IsCancellationRequested){ }
                 }
                 NativePlanningReply result;
-                try{result=await caller.CallAsync(input,timeout.Token);}finally{monitorStop.Cancel();await monitor;}
+                try{result=await plans.StartPlanningCall(h,()=>caller.CallAsync(input,timeout.Token));}finally{monitorStop.Cancel();await monitor;}
                 if(!result.Success||result.Json is null){detail=result.Detail;continue;}
                 var binding=connections.Find(c.ConnectionId);if(binding is not {Enabled:true}||binding.Generation!=c.Generation){status="cancelled";detail="Connection revoked before action commit.";continue;}
                 using var doc=JsonDocument.Parse(result.Json);var json=doc.RootElement;var request="native-planner:"+claim;
@@ -88,6 +89,7 @@ internal sealed class NativePlanningRunner(ProjectPlanningConnectionStore connec
             }
             catch(OperationCanceledException)when(!ct.IsCancellationRequested){status="cancelled";detail="Planning revision, connection or call deadline changed; no late action was applied.";}
             catch(InvalidOperationException){status="stale";detail="Planning state changed; no stale action was applied.";}
+            catch(UnauthorizedAccessException){status="cancelled";detail="Thread is no longer available.";}
             catch(Exception ex)when(ex is JsonException or KeyNotFoundException or ArgumentException or IOException){detail="Native planner returned no valid bounded planning action.";}
             finally{connections.CompleteTurn(c.ConnectionId,c.Generation,claim,status,detail);}
             return;

@@ -58,9 +58,9 @@ public static class ServiceRegistration
 
         // Collaboration belongs to this local node/workspace, independent of the pluggable chat bus.
 
-        services.AddSingleton(_ => new SqliteCollaborationService(Path.Combine(
+        services.AddSingleton(sp => new SqliteCollaborationService(Path.Combine(
 
-            config.ResolvedWorkspaceRoot ?? Directory.GetCurrentDirectory(), ".llm-huddle", "collaboration.db")));
+            config.ResolvedWorkspaceRoot ?? Directory.GetCurrentDirectory(), ".llm-huddle", "collaboration.db"), sp.GetRequiredService<PlanningHuddleStore>()));
 
         services.AddSingleton(_ => new ChatConnectionStore(Path.Combine(
 

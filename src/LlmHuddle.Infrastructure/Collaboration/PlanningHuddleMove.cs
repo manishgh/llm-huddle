@@ -10,6 +10,7 @@ public sealed partial class PlanningHuddleStore
         if(sourceProjectId==targetProjectId)throw new ArgumentException("Choose a distinct destination project.");
         return Change("owner.move_project",requestId,new {sourceProjectId,targetProjectId,huddleId,expectedRevision,expectedEventSequence},(db,tx)=>
         {
+            RequireVisibleProject(db,tx,targetProjectId);
             var previous=Owner(db,tx,sourceProjectId,huddleId);Revision(previous,expectedRevision);RequireOpen(previous);
             if(previous.LastEventSequence!=expectedEventSequence)throw new InvalidOperationException("The huddle history changed; inspect it before moving.");
             var moved=NewRevision(previous) with {ProjectId=targetProjectId,State=PlanningHuddleState.ChangesRequested,RequiresFreshApproval=true,

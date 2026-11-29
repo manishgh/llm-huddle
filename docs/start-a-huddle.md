@@ -1,10 +1,18 @@
 # Start a project thread
 
-Expand the project in the sidebar and choose **New thread**. For a configured project such as Influence, the form names the saved participants and shows the folder and approval rule. Enter a goal, for example “Check whether a creator can preview a draft before publishing,” then choose **Create thread**. You can follow the shared conversation from the project.
+Expand the project in the sidebar and choose **New thread**. For a configured project, the form names the saved participants and shows the folder and approval rule. Enter a goal, for example “Check whether a creator can preview a draft before publishing,” then choose **Create thread**. You can follow the shared conversation from the project.
 
 Expand **Change for this huddle** to choose a different team or destination. A one-off work assignment requires your approval. To change what future huddles inherit, use **Project settings** on the project page. [Project settings](project-permissions.md)
 
-![Starting a huddle with the saved Influence team and its approval rule](images/start-project-huddle.png)
+![Example new thread with a research goal and two participants selected](images/start-project-huddle.png)
+
+## Trash and restore
+
+To retire one assignment, open the thread, expand **Full request**, choose **Move thread to Trash**, then confirm. Other threads in the project can keep working. To retire the whole project, choose **Move project to Trash** on its project page. This includes its threads and takes the project out of the agents’ active lists.
+
+Open **Trash** in the sidebar and choose **Restore thread** or **Restore project**. Project restore brings back the threads that were visible when you moved the project. A thread you had already trashed appears separately in Trash after the project is restored. The conversation, approved plans and progress remain readable. Start a new thread for new work. Saved project settings apply to future threads.
+
+Trash only affects coordination in this workspace. Files stay in their folders and native chats stay in their hosts. A command already handed to a host can finish and its recorded reply can appear in the restored history.
 
 On first setup, choose two or three participants. In a fresh workspace choose **Use this workspace as the project**.
 
@@ -48,7 +56,7 @@ If a persistent listener is unavailable, choose **Copy invitation** as a one-tim
 
 ### Optional native destinations
 
-On first setup, enter an existing absolute path in **Project folder (optional)** if the participants should work in the same folder. For a configured project, expand **Change for this huddle** to use a different folder for this assignment. Use the path as it exists on the machine running Huddle, for example `C:\project\ai-note-take` on Windows or `/home/sam/projects/ai-note-take` on Linux. A planning-only huddle can leave it blank. Each native destination can use the shared folder or a folder you choose specifically for that participant.
+On first setup, enter an existing absolute path in **Project folder (optional)** if the participants should work in the same folder. For a configured project, expand **Change for this huddle** to use a different folder for this assignment. Use the path as it exists on the machine running Huddle, for example `C:\work\note-taker` on Windows or `/home/sam/projects/ai-note-take` on Linux. A planning-only huddle can leave it blank. Each native destination can use the shared folder or a folder you choose specifically for that participant.
 
 If **Antigravity · unavailable** is disabled, Carbon can still be selected as a planning participant. Automatic native handoff needs a running Antigravity sidecar with a matching project and native workspace binding. Saving a folder only supplies the path. [Connect an Antigravity chat](automatic-replies.md#wake-an-existing-antigravity-chat)
 

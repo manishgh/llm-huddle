@@ -58,6 +58,7 @@ const server=http.createServer(async(request,response)=>{
   await page.goto(origin+'/#project/fixture-project');await page.locator('.section-top').getByRole('link',{name:'New thread',exact:true}).click();await page.getByRole('heading',{name:'New thread',exact:true}).waitFor();assert.equal(await projectPicker.inputValue(),project.projectId);assert.equal(posts.length,0);await page.getByRole('link',{name:'Use an existing chat instead…'}).waitFor();
   await page.getByLabel('What should this thread achieve?').fill('Compare the evidence and negotiate who checks each source.');await page.getByRole('checkbox',{name:/^Codex/}).check();await page.getByRole('checkbox',{name:/^Gemini/}).check();await page.getByRole('checkbox',{name:/^Claude/}).check();assert(await page.getByRole('checkbox',{name:/^Configured API reviewer/}).isDisabled());await page.getByRole('checkbox',{name:/^Claude/}).uncheck();
   assert.equal(await page.locator('.planning-connections details[open]').count(),0);assert.equal(connectionWrites.length,0);
+  if(process.env.HUDDLE_GUIDE_IMAGES)await page.locator('#view').screenshot({path:path.join(process.env.HUDDLE_GUIDE_IMAGES,'start-project-huddle.png')});
   await page.locator('.planning-participant-row[data-agent-id=gemini] > summary').click();await page.getByRole('button',{name:'Connect Gemini for planning',exact:true}).click();await page.getByText('Waiting for host',{exact:true}).waitFor();assert.deepEqual(connectionWrites,[{enabled:true}]);planningConnections[0].ready=true;planningConnections[0].status='idle';await page.getByText('Host ready',{exact:true}).waitFor();assert.equal(await page.getByLabel('What should this thread achieve?').inputValue(),'Compare the evidence and negotiate who checks each source.');assert(await page.getByRole('checkbox',{name:/^Codex/}).isChecked());assert(await page.getByRole('checkbox',{name:/^Gemini/}).isChecked());assert.equal(posts.length,0);await page.getByRole('button',{name:'Disconnect Gemini',exact:true}).click();await page.getByRole('button',{name:'Connect Gemini for planning',exact:true}).waitFor();assert.deepEqual(connectionWrites.at(-1),{enabled:false});
   const projectFolder=page.getByLabel('Project folder (optional)',{exact:true});assert(await projectFolder.isVisible());await projectFolder.fill('C:/fixture/shared folder');failFolderOnce=true;await page.getByRole('button',{name:'Create thread',exact:true}).click();await page.getByText('Fixture folder validation failed',{exact:true}).waitFor();assert.equal(await projectFolder.inputValue(),'C:/fixture/shared folder');assert.equal(await page.getByLabel('What should this thread achieve?').inputValue(),'Compare the evidence and negotiate who checks each source.');assert.equal(posts.length,0);
   await page.getByRole('button',{name:'Create thread',exact:true}).click();await page.getByRole('heading',{name:'Plan',exact:true}).waitFor();assert.equal(workingFolder,'C:/fixture/shared folder');assert.equal(posts.length,1);assert(!('planningBudgetUsd' in posts[0].body));assert(await page.getByRole('button',{name:/^Approve revision/}).isHidden());assert.equal(await page.locator('.planning-participant-row').count(),2);assert.equal(await page.getByRole('button',{name:/Launch .* CLI/}).count(),0);
@@ -98,6 +99,7 @@ const server=http.createServer(async(request,response)=>{
   assert.equal(await page.getByText('Codex first recorded progress.',{exact:true}).count(),1);
   assert.match(await page.locator(':focus').innerText(),/Codex first recorded progress/);
   assert.equal(page.url(),threadUrl);
+  if(process.env.HUDDLE_GUIDE_IMAGES)await transcript.screenshot({path:path.join(process.env.HUDDLE_GUIDE_IMAGES,'huddle-progress-reports.png')});
   await approval.click();
   assert.equal(await page.locator('details.thread-work-record[open]').count(),0);
   await page.getByText('Approval history',{exact:true}).click();
@@ -106,7 +108,24 @@ const server=http.createServer(async(request,response)=>{
   if(process.env.HUDDLE_UI_ARTIFACTS){fs.mkdirSync(process.env.HUDDLE_UI_ARTIFACTS,{recursive:true});await page.screenshot({path:path.join(process.env.HUDDLE_UI_ARTIFACTS,'planning-huddle.png'),fullPage:true})}
   snapshot.budget.notices=['Context too large for the configured API planning limit.'];await page.getByRole('button',{name:'Refresh',exact:true}).click();await page.locator('.thread-options > summary').click();await page.locator('.planning-decision-rail summary').filter({hasText:/API budget|Planning alerts/}).click();await page.getByText('Context too large for the configured API planning limit.',{exact:true}).waitFor();
   workspaceProjectAvailable=false;await page.goto(origin+'/#start-huddle');await page.getByRole('button',{name:'Use this workspace as the project',exact:true}).click();await page.getByLabel('Project folder (optional)',{exact:true}).waitFor();assert.equal(await page.getByLabel('Project',{exact:true}).inputValue(),'fixture-project');assert.equal(new URL(page.url()).hash,'#start-huddle');await page.getByLabel('What should this thread achieve?').waitFor();assert.equal(posts.at(-1).path,'/api/operator/workspace-project');
-  assert.deepEqual(errors,[]);await context.close();console.log('Passed real isolated desktop planning walkthrough: goal/2–3 selection, fresh native planning, partial/current acceptance, exact revision approval, request changes, safe recorded transcript and explicit USD-budget consent/caps. Mock API only; zero live spend or launches.');
+  let trash=[];
+  await page.route('**/api/operator/trash**',route=>{
+    const [,action,projectId,threadId]=new URL(route.request().url()).pathname.split('/trash').at(-1).split('/');
+    if(action==='move')trash=[{projectId,threadId,title:threadId?snapshot.huddle.goal:project.name,deletedAt:new Date().toISOString()}];
+    if(action==='restore')trash=[];
+    return route.fulfill({json:{items:trash}});
+  });
+  await page.goto(origin+'/#project/fixture-project/huddle/fixture-huddle');
+  await page.getByText('Full request',{exact:true}).click();
+  const removeThread=page.getByRole('button',{name:'Move thread to Trash'});
+  page.once('dialog',d=>d.dismiss());await removeThread.click();assert.equal(trash.length,0);
+  page.once('dialog',d=>d.accept());await removeThread.click();await page.waitForURL('**/#project/fixture-project');
+  await page.getByRole('link',{name:'Trash',exact:true}).click();
+  await page.getByRole('button',{name:'Restore thread'}).click();await page.getByText('Trash is empty.').waitFor();
+  await page.goto(origin+'/#project/fixture-project');
+  page.once('dialog',d=>d.accept());await page.getByRole('button',{name:'Move project to Trash'}).click();
+  await page.getByRole('button',{name:'Restore project'}).click();await page.getByText('Trash is empty.').waitFor();
+  assert.deepEqual(errors,[]);await context.close();console.log('Passed isolated desktop planning, approval history, budget limits, and thread and project Trash controls.');
  }finally{await browser.close();await new Promise(resolve=>server.close(resolve))}
 })().catch(error=>{console.error(error);server.close();process.exitCode=1});
 

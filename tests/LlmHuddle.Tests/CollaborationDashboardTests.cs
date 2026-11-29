@@ -20,6 +20,51 @@ namespace LlmHuddle.Tests;
 
 public sealed class CollaborationDashboardTests
 {
+    [Fact]
+    public async Task TrashEndpointsRequireOwnerAndRestoreSameIdsWithoutStartingWork()
+    {
+        var root = Directory.CreateTempSubdirectory("huddle-trash-http-").FullName;
+        try
+        {
+            var workspace = Directory.CreateDirectory(Path.Combine(root, "checkout")).FullName;
+            var password = new LocalDashboardPassword(workspace, credentialDirectory: Path.Combine(root, "credentials"));
+            password.SetPassword("disposable trash test password");
+            await using var app = RelayHttpHub.BuildWebApplication(BusConnectionOptions.Parse("memory://trash-" + Guid.NewGuid()),
+                new RelayWorkspaceConfig { ResolvedWorkspaceRoot = workspace }, "http://127.0.0.1:0",
+                securityOptions: new("test-agent-secret-12345", "test-operator-secret-67890") { DashboardPassword = password });
+            await app.StartAsync();
+            var address = app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.Single();
+            using var http = new HttpClient { BaseAddress = new(address) };
+            http.DefaultRequestHeaders.Add("Origin", address);
+            var catalog = app.Services.GetRequiredService<ICollaborationService>();
+            var project = await catalog.CreateProjectAsync(new("Example", CollaborationProjectKind.Research, "Example", Environment.UserName, "create", "codex"));
+            var foreign = await catalog.CreateProjectAsync(new("Separate", CollaborationProjectKind.Research, "Separate", "another-owner", "separate", "codex"));
+            var plans = app.Services.GetRequiredService<PlanningHuddleStore>();
+            var thread = plans.Create(project.ProjectId, "Review the preview", ["codex", "carbon"], "start");
+            var file = Path.Combine(workspace, "example.md");
+            await File.WriteAllTextAsync(file, "work product");
+            var projectUrl = "/api/operator/projects/" + project.ProjectId;
+            var move = "/api/operator/trash/move/" + project.ProjectId;
+            var restore = "/api/operator/trash/restore/" + project.ProjectId;
+            var child = "/" + thread.HuddleId;
+            Assert.Equal(HttpStatusCode.Unauthorized, (await http.PostAsync(move, null)).StatusCode);
+            (await http.PostAsJsonAsync("/api/dashboard/login", new { password = "disposable trash test password" })).EnsureSuccessStatusCode();
+            Assert.Equal(HttpStatusCode.NotFound, (await http.PostAsync("/api/operator/trash/move/" + foreign.ProjectId, null)).StatusCode);
+            (await http.PostAsync(move + child, null)).EnsureSuccessStatusCode();
+            Assert.Equal(HttpStatusCode.NotFound, (await http.GetAsync(projectUrl + "/huddles" + child)).StatusCode);
+            (await http.PostAsync(move, null)).EnsureSuccessStatusCode();
+            Assert.DoesNotContain(project.ProjectId, await http.GetStringAsync("/api/operator/projects"));
+            Assert.Contains("Example", await http.GetStringAsync("/api/operator/trash"));
+            (await http.PostAsync(restore, null)).EnsureSuccessStatusCode();
+            Assert.DoesNotContain(thread.HuddleId, await http.GetStringAsync(projectUrl + "/huddles"));
+            (await http.PostAsync(restore + child, null)).EnsureSuccessStatusCode();
+            Assert.Equal(PlanningHuddleState.Stopped, plans.Get(project.ProjectId, thread.HuddleId)!.Huddle.State);
+            Assert.Equal("work product", await File.ReadAllTextAsync(file));
+            await app.StopAsync();
+        }
+        finally { Directory.Delete(root, true); }
+    }
+
     [Theory]
     [InlineData("carbon", "codex")]
     [InlineData("codex", "claude")]

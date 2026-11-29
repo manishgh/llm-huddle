@@ -171,6 +171,13 @@ foreach ($rid in $Runtime) {
     $runtimeConfig = Get-Content -LiteralPath (Join-Path $publish 'llm-huddle.runtimeconfig.json') -Raw | ConvertFrom-Json
     if (!$runtimeConfig.runtimeOptions.includedFrameworks -or $runtimeConfig.runtimeOptions.frameworks) { throw "Publish is not self-contained: $rid" }
     Copy-ReleaseNotices $publish $rid $runtimeConfig
+    # A previous local run may have initialized this publish directory as a workspace.
+    # Check before overwriting a good archive, including when -SkipPublish is used.
+    $privateEntry = Get-ChildItem -LiteralPath $publish -Force -Recurse | Where-Object {
+        ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+        $_.Name -match '^(\.llm-huddle|\.git|\.env(\..*)?|config\.json|.*\.(db|sqlite|sqlite3)(-(wal|shm|journal))?|.*\.(key|log|pfx|pem))$'
+    } | Select-Object -First 1
+    if ($privateEntry) { throw 'Publish directory contains local data or a linked file. Package into a fresh -OutputDirectory.' }
     $extension = if ($rid.StartsWith('win-')) { '.zip' } else { '.tar.gz' }
     $archive = Join-Path $releaseRoot ($name + $extension)
     if (Test-Path -LiteralPath $archive) { Remove-Item -LiteralPath $archive }

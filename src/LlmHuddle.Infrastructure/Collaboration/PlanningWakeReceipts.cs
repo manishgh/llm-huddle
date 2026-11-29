@@ -66,11 +66,14 @@ public sealed partial class PlanningHuddleStore
         agentId=Agent(agentId);Text(host,64);Text(nativeId,256);Text(message,32000);
         return Change("agent.native_reply",requestId,new {projectId,huddleId,agentId,approvedRevision,host,nativeId,message,truncated},(db,tx)=>
         {
-            var huddle=Owner(db,tx,projectId,huddleId);_=Participant(db,tx,agentId,huddleId);
+            // A previously dispatched native call can finish after deletion. Preserve its receipt without reopening work.
+            var huddle=Find(db,tx,huddleId,includeTrashed:true);
+            if(huddle is null || huddle.ProjectId!=projectId)throw new KeyNotFoundException("Thread not found in this project.");
+            if(!huddle.Participants.Any(p=>p.AgentId==agentId))throw new UnauthorizedAccessException("Unknown participant.");
             if(!Conversation(db,tx,huddle).Events.Any(e=>e.Kind=="work.approved"&&e.Revision==approvedRevision))
                 throw new InvalidOperationException("This revision was never approved.");
             return Event(db,tx,huddle,PlanningActorKind.Agent,agentId,"work.native_reply",message,
                 Json(new {host,nativeId,replyTruncated=truncated,source="managed-cli"}),approvedRevision);
-        });
+        },includeTrashed:true);
     }
 }

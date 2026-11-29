@@ -56,8 +56,20 @@ public sealed class AntigravityPlanningRecoveryTests
             var presence=app.Services.GetRequiredService<PlanningListenerPresence>();
             await Until(()=>presence.IsListening("carbon",project.ProjectId));
             plan=plans.RequestChanges(project.ProjectId,plan.HuddleId,plan.Revision,"Clarify the plan",Id());
-            await Until(()=>File.Exists(output)&&File.ReadAllLines(output).Length>0);
-            using var sent=JsonDocument.Parse(Assert.Single(File.ReadAllLines(output)));
+            string? completedLine=null;
+            await Until(()=>{
+                try
+                {
+                    using var file=new FileStream(output,FileMode.Open,FileAccess.Read,FileShare.ReadWrite);
+                    using var reader=new StreamReader(file);
+                    var contents=reader.ReadToEnd();
+                    if(!contents.EndsWith('\n'))return false;
+                    completedLine=Assert.Single(contents.Split('\n',StringSplitOptions.RemoveEmptyEntries));
+                    return true;
+                }
+                catch(IOException){return false;}
+            });
+            using var sent=JsonDocument.Parse(completedLine!);
             Assert.Equal("send-message",sent.RootElement.GetProperty("arguments")[0].GetString());
             Assert.Equal(native,sent.RootElement.GetProperty("arguments")[1].GetString());
             Assert.Contains(AntigravityPlanningWake.Invitation(plan.HuddleId,plan.Revision),sent.RootElement.GetProperty("arguments")[2].GetString());

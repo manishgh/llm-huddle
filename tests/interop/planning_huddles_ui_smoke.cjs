@@ -16,7 +16,8 @@ const snapshot=()=>({huddle:{huddleId:'plan',projectId:'one',goal:'Compare the e
  const form=nodes(start).find(node=>node.tagName==='form'),goal=form.descendants().find(node=>node.tagName==='textarea'),checks=form.descendants().filter(node=>node.type==='checkbox');goal.value='Investigate alternatives';
  await form.onsubmit({preventDefault(){}});assert.equal(posts(start).length,0);
  checks[0].checked=checks[1].checked=true;checks[0].onchange();await form.onsubmit({preventDefault(){}});
- assert(form.descendants().some(node=>node.tagName==='summary'&&node.textContent==='Work setup (optional)'));
+ assert(form.descendants().some(node=>node.tagName==='summary'&&node.textContent==='Work setup · WIP (optional)'));
+ assert(nodes(delivery).some(node=>node.tagName==='strong'&&node.textContent==='Work setup · WIP'));
  assert.equal(posts(start).length,1);const nativeBody=JSON.parse(posts(start)[0].options.body);assert.deepEqual(nativeBody.agentIds,['codex','gemini']);assert(!('planningBudgetUsd' in nativeBody));assert.equal(start.location.hash,'#project/one/huddle/new-huddle');
  const saved=[{agentId:'codex',host:'codex',mode:'new',workspacePath:'C:\\project',allowWorkspaceEdits:false},{agentId:'gemini',host:'antigravity',mode:'existing',nativeId:'11111111-1111-1111-1111-111111111111',workspacePath:'C:\\project',allowWorkspaceEdits:false}];
  const configuredFixture={participantCatalog:nativeCatalog,workingFolder:'C:\\project',workDestinations:saved,approvalPolicy:{enabled:true,participants:saved},nativeHosts:{items:[{host:'codex',available:true,canCreate:true},{host:'antigravity',available:true,canResume:true}]}};

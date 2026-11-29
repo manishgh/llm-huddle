@@ -31,4 +31,8 @@ Open the dashboard and set its password. If you already have a self-contained Hu
 3. **Start a thread.** Expand the project, choose **New thread**, enter one goal and select the agents. Check their planning connections, then choose **Create thread**. Read their proposals in the transcript. Approve the agreed revision in the thread, or use the project’s saved automatic approval.
 4. **Follow the work.** Huddle hands approved work to the chats you selected with the folder access you approved. The thread shows replies and progress that participants share. Their private chat history stays in the host. [Project chat and folder settings](project-permissions.md)
 
+## What WIP means
+
+**WIP** means **work in progress**. You can try the feature, but live end-to-end testing is incomplete. **Work setup · WIP** chooses the chat and folder for an approved assignment. A Windows trial exercised a Codex and Antigravity handoff. Other host and operating system combinations still need verification. Open the approved thread to check the delivery receipt and each agent’s progress. [Recorded test coverage](getting-started.md)
+
 **Managed CLI sessions are WIP.** This optional screen opens interactive terminals. Live end-to-end testing across providers and both desktop operating systems is incomplete. You can run the project-thread workflow without opening that screen. [Session manager and test coverage](managed-sessions.md)

@@ -164,7 +164,7 @@ async function startPlanningHuddlePage(initialProjectId,version) {
   const paidBox=node('section',undefined,'planning-budget-setup'),budgetLabel=node('label','Huddle metered planning limit (USD)'),budget=node('input'),paidConsentLabel=node('label',undefined,'remember'),paidConsent=node('input'),paidPolicy=node('p',undefined,'help');
   budget.type='number';budget.min='0.000001';budget.max='25';budget.step='any';budget.placeholder='Enter a USD limit';budgetLabel.append(budget);paidConsent.type='checkbox';append(paidConsentLabel,paidConsent,node('span','I authorize metered planning API calls within this explicit Huddle reservation limit.'));append(paidBox,node('h3','Metered planning · explicit permission required'),budgetLabel,paidPolicy,paidConsentLabel);paidBox.hidden=true;
   const selectedParticipants=()=>participants.items.filter(participant=>checks.some(input=>input.checked&&input.value===participant.agentId));
-  const destinationBox=node('details',undefined,'planning-native-destinations'),editors=new Map();destinationBox.hidden=true;append(destinationBox,node('summary','Work setup (optional)'),node('p','Choose where to send assignments after you approve the plan.','help'));
+  const destinationBox=node('details',undefined,'planning-native-destinations'),editors=new Map();destinationBox.hidden=true;append(destinationBox,node('summary','Work setup · WIP (optional)'),node('p','Choose where agents work after approval. Live testing across hosts and operating systems is incomplete.','help'));
   const folderMount=node('div'),connectionsMount=node('div');
   function updateScopeVisibility(){
     const ids=selectedParticipants().filter(item=>!item.metered).map(item=>item.agentId);
@@ -419,7 +419,7 @@ async function planningHuddlePage(projectId,huddleId,version) {
   const planBox=node('section',undefined,'planning-joint-plan'),transcript=planningTranscript(names);
   const existingEditors=new Map(),folderSettings=planningProjectFolder(projectId,workingFolder.workspacePath,value=>{for(const editor of existingEditors.values())editor.setSharedFolder(value)},false);
   const destinationBox=node('details',undefined,'planning-native-destinations'),destinationStatuses=node('div'),workStatus=node('span',undefined,'work-setup-status');
-  append(destinationBox,append(node('summary'),node('strong','Work setup'),workStatus),node('p','Choose where approved assignments go.','help'),folderSettings.element,destinationStatuses);
+  append(destinationBox,append(node('summary'),node('strong','Work setup · WIP'),workStatus),node('p','Choose where agents work after approval. Live testing across hosts and operating systems is incomplete.','help'),folderSettings.element,destinationStatuses);
   append(main,planningConnections.element,transcript.element,planBox,destinationBox);append(layout,main,rail);view.append(layout);planningConnections.refresh();
   const decisionHeading=node('h3','Your decision'),status=node('span',undefined,'tag'),stateNote=node('p',undefined,'help'),budgetBox=node('section',undefined,'planning-budget-status'),reviewNote=node('p',undefined,'help'),reviewRevision=node('button','Review latest revision'),reasonLabel=node('label','What should change?'),reason=node('textarea');reason.maxLength=4000;reasonLabel.append(reason);
   decisionHeading.id='planning-decision-title';decisionHeading.tabIndex=-1;rail.setAttribute('aria-labelledby',decisionHeading.id);status.setAttribute('role','status');status.setAttribute('aria-live','polite');status.setAttribute('aria-atomic','true');

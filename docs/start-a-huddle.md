@@ -12,7 +12,7 @@ On first setup, choose two or three participants. In a fresh workspace choose **
 
 To let Codex post updates during approved work, set the progress checkbox once on the project page. [Illustrated permission guide](project-permissions.md#allow-codex-to-post-progress)
 
-For an automatic handoff after approval, save each participant’s chat and folder access under **Project settings → Work chats for future threads**. Use **Work setup** to choose a destination for one huddle. Review the destinations beside **Approve revision**. Follow the participants’ updates in **Open work thread**. [Automatic work handoffs](automatic-replies.md#start-selected-chats-on-dashboard-approval)
+For an automatic handoff after approval, save each participant’s chat and folder access under **Project settings → Work chats for future threads**. Use **Work setup · WIP** to choose a destination for one huddle. Review the destinations beside **Approve revision**. Follow the participants’ updates in **Open work thread**. [Automatic work handoffs](automatic-replies.md#start-selected-chats-on-dashboard-approval)
 
 For Carbon and Codex, select both participants on the start form. Expand each row under **Connect for planning** to connect its host. Then select **Create thread**. You can also connect a selected participant from a huddle that is already waiting. Both agents post to the shared planning transcript. **Approve revision** becomes available when all participants have accepted the same revision. [Host setup and automatic replies](automatic-replies.md#connect-participants-from-the-dashboard)
 
@@ -50,7 +50,7 @@ On first setup, enter an existing absolute path in **Project folder (optional)**
 
 If **Antigravity · unavailable** is disabled, Carbon can still be selected as a planning participant. Automatic native handoff needs a running Antigravity sidecar with a matching project and native workspace binding. Saving a folder only supplies the path. [Connect an Antigravity chat](automatic-replies.md#wake-an-existing-antigravity-chat)
 
-New projects start with manual hosts. A configured project can reuse previously saved destinations. Under **Work setup** on the start form or in an existing huddle, you can explicitly choose a matching Codex, Antigravity / Gemini or Claude host for each participant. Aliases use their configured provider. The local adapter reports whether that host can create a new conversation or resume an existing one; unsupported choices are disabled. Desktop apps and CLIs can support different operations.
+New projects start with manual hosts. A configured project can reuse previously saved destinations. Under **Work setup · WIP** on the start form or in an existing huddle, you can explicitly choose a matching Codex, Antigravity / Gemini or Claude host for each participant. Aliases use their configured provider. The local adapter reports whether that host can create a new conversation or resume an existing one; unsupported choices are disabled. Desktop apps and CLIs can support different operations.
 
 Choose **new** or **existing** deliberately. For an existing conversation, paste its native UUID; the host validates it at dispatch. Enter the exact absolute folder scope, without shell quoting. The UI shows a quoted preview for review, but the path is passed as data, not a shell command. No folder is guessed; an API-provided actual project path may be offered as a default.
 

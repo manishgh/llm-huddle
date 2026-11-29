@@ -103,6 +103,8 @@ powershell -File .\add-to-path.ps1 -AddToPath -WhatIf
 
 Open a new terminal afterward; `llm-huddle serve --workspace /path/to/project` will work by name. The scripts preserve existing PATH entries and skip an already configured directory. For a direct `dotnet publish`, first copy the matching script from `tools/release-assets` into the published directory. [PATH profiles and removal](docs/binary-releases.md#optional-user-path)
 
+**WIP** means **work in progress**. Work setup and managed CLI sessions carry this label while live testing across hosts and operating systems is incomplete. [What WIP means and what has been tested](docs/host-setup.md#what-wip-means)
+
 ## Follow work after approval
 
 Choose **Connect chats** when you want to grant an assignment to two specific existing chats. The same workflow is available in `llm-huddle chats`. [Connect two chats](docs/connect-chats.md)

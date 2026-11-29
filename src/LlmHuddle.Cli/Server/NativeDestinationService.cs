@@ -19,7 +19,7 @@ internal interface INativeHostAdapter
     Task<NativeDispatchResult> DispatchAsync(NativeDispatchScope scope,NativeDestination destination,string instruction,CancellationToken ct);
 }
 internal sealed partial class NativeDestinationService(NativeDestinationStore destinations,PlanningHuddleStore plans,IRelayStore bus,
-    RelayWorkspaceConfig config,IEnumerable<INativeHostAdapter> adapters)
+    RelayWorkspaceConfig config,IEnumerable<INativeHostAdapter> adapters, IAntigravityDesktopLauncher? desktopLauncher=null, ProjectPlanningConnectionStore? planningConnections=null)
 {
     internal IReadOnlyList<NativeHostInfo> Hosts()=>adapters.Select(a=>a.Info).ToArray();
     internal IReadOnlyList<NativeDestination> List(string project,string huddle)
@@ -31,10 +31,15 @@ internal sealed partial class NativeDestinationService(NativeDestinationStore de
     }
     private NativeDestination ReadStatus(PlanningHuddle plan,NativeDestination d)
     {
-        if(!plan.WorkAuthorized||d.Status=="dispatching"||d.DispatchedRevision==plan.Revision||d.Mode=="new"&&d.DispatchedRevision is not null&&d.NativeId is null)return d;
+        if(!plan.WorkAuthorized||d.Status is "dispatching" or "uncertain"||d.DispatchedRevision==plan.Revision||d.Mode=="new"&&d.DispatchedRevision is not null&&d.NativeId is null)return d;
         try
         {
             var adapter=adapters.SingleOrDefault(a=>a.Info.Host==d.Host);
+            if(adapter is AntigravityDestinationHost recoveryHost)
+            {
+                try{recoveryHost.ValidateBinding(plan.ProjectId,plan.HuddleId,d.AgentId,d.Mode,d.NativeId,d.WorkspacePath);}
+                catch(InvalidOperationException){var desktop=DesktopStatus(plan,d);if(desktop.Status!=d.Status)return desktop;}
+            }
             if(adapter is null||!adapter.Info.Available)return d with {Status="waiting-for-host",Detail="This revision is approved; its selected native host is unavailable. No dispatch or reply is confirmed."};
             if(!Path.IsPathFullyQualified(d.WorkspacePath)||!Directory.Exists(d.WorkspacePath))return d with {Status="waiting-for-folder",Detail="This revision is approved; its selected project folder is unavailable. No dispatch or reply is confirmed."};
             if(adapter is AntigravityDestinationHost ag)ag.ValidateBinding(plan.ProjectId,plan.HuddleId,d.AgentId,d.Mode,d.Mode=="new"?null:d.NativeId,d.WorkspacePath);
@@ -47,11 +52,11 @@ internal sealed partial class NativeDestinationService(NativeDestinationStore de
     internal async Task<IReadOnlyList<NativeDestination>> ListAsync(string project,string huddle,CancellationToken ct)
     {
         var items=List(project,huddle);
-        if(!items.Any(d=>d.Status=="ready"))return items;
+        if(!items.Any(d=>d.Status=="ready"||d.RecoveryRevision is not null))return items;
         var registered=await bus.ListAgentsAsync(ct);
         var nodeRoot=config.ResolvedWorkspaceRoot??Environment.CurrentDirectory;
-        return items.Select(d=>d.Status=="ready"&&!registered.Any(r=>r.AgentId==d.AgentId&&r.Family==adapters.Single(a=>a.Info.Host==d.Host).Family&&SameFolder(r.WorkspaceRoot,nodeRoot))
-            ?d with {Status="waiting-for-binding",Detail="This revision is approved; matching participant family and node workspace registration is required before dispatch."}:d).ToArray();
+        return items.Select(d=>(d.Status=="ready"||d.RecoveryRevision is not null)&&!registered.Any(r=>r.AgentId==d.AgentId&&r.Family==adapters.Single(a=>a.Info.Host==d.Host).Family&&SameFolder(r.WorkspaceRoot,nodeRoot))
+            ?d with {Status="waiting-for-binding",Detail="This revision is approved; matching participant family and node workspace registration is required before dispatch.",RecoveryRevision=null}:d).ToArray();
     }
     internal async Task<NativeDestination> SelectAsync(string project,string huddle,string agent,string host,string mode,string? nativeId,string workspace,string requestId,CancellationToken ct,bool allowWorkspaceEdits=false,bool useForFutureHuddles=false)
     {
@@ -101,13 +106,16 @@ internal sealed partial class NativeDestinationService(NativeDestinationStore de
     private int _scanOffset;
     internal async Task RunOnce(CancellationToken ct,bool waitForCompletion=true)
     {
-        foreach(var (project,huddle) in destinations.Pending(Interlocked.Add(ref _scanOffset,256)-256))
+        var page=destinations.Pending(_scanOffset);
+        _scanOffset=page.Count<256||_scanOffset>int.MaxValue-256?0:_scanOffset+256;
+        foreach(var (project,huddle) in page)
         {
             var plan=plans.Get(project,huddle)?.Huddle;
             if(plan is null||plan.State!=PlanningHuddleState.Approved||!plan.AllAccepted)continue;
             foreach(var destination in destinations.List(project,huddle))
             {
                 if(destination.Status=="dispatching"||destination.DispatchedRevision==plan.Revision||destination.Mode=="new"&&destination.DispatchedRevision is not null&&destination.NativeId is null)continue;
+                try{await RecoverDesktop(plan,destination,ct);}catch(InvalidOperationException){lock(_wakeGate)_wakeStatus.Remove(WakeKey(plan,destination)); /* Authority changed; no desktop start. */ }
                 var key=project+":"+huddle+":"+destination.AgentId+":"+plan.Revision;
                 lock(_dispatchGate)
                 {
@@ -186,7 +194,7 @@ internal sealed class NativeDestinationRunner(NativeDestinationService service):
 }
 /// <summary>Official persistent CLI turn interfaces. Does not open or impersonate a desktop window.</summary>
 internal sealed class InstalledCliNativeAdapter(string host,string? executable,string sessionRoot,IReadOnlyList<string>? prefixArguments=null,
-    IReadOnlyList<CodexProgressGrant>? progressGrants=null):INativeHostAdapter
+    Func<string,string,string,bool>? allowsProgress=null):INativeHostAdapter
 {
     internal static string? ResolveInstalled(string command)
     {
@@ -233,9 +241,8 @@ internal sealed class InstalledCliNativeAdapter(string host,string? executable,s
         if(host=="codex")
         {
             var args=new List<string>{"exec","--sandbox",d.AllowWorkspaceEdits?"workspace-write":"read-only"};
-            if(scope is not null && scope.AgentId==d.AgentId && d.Host==host && progressGrants?.Any(grant=>
-                grant.ProjectId==scope.ProjectId && grant.AgentId==d.AgentId && Path.IsPathFullyQualified(grant.WorkspacePath) &&
-                NativeDestinationService.SameFolder(grant.WorkspacePath,d.WorkspacePath))==true)
+            if(scope is not null && scope.AgentId==d.AgentId && d.Host==host &&
+                allowsProgress?.Invoke(scope.ProjectId,d.AgentId,d.WorkspacePath)==true)
                 args.AddRange(["-c","mcp_servers.llm-huddle.tools.huddle_plan_discuss.approval_mode=\"approve\""]);
             if(d.NativeId is not null)args.AddRange(["resume",d.NativeId]);
             args.AddRange(["--json",instruction]);

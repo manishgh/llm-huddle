@@ -2,21 +2,11 @@
 
 ### Codex progress posts for a project
 
-To let a selected Codex participant post progress during approved work, add a grant to the Huddle server workspace’s `.llm-huddle/config.json` and restart the server. Use the project ID from its dashboard URL, the registered agent ID, and the absolute folder saved for the work destination.
-
-```json
-{
-  "codexProgressGrants": [
-    { "projectId": "<project-id>", "agentId": "codex", "workspacePath": "/absolute/path/to/project" }
-  ]
-}
-```
-
-On each matching work launch, Huddle passes a per-tool approval for `huddle_plan_discuss` to the Codex CLI. The selected folder and edit permissions still apply. The agent supplies the huddle ID and approved revision when posting. Remove the entry and restart the server to revoke it for future launches.
+Under **Project settings → Work chats for future threads**, expand Codex and enable progress for the displayed work folder. Huddle passes the `huddle_plan_discuss` tool approval to matching Codex work launches. [Dashboard walkthrough with screenshots](project-permissions.md#allow-codex-to-post-progress)
 
 ## Connect participants from the dashboard
 
-On **Start a huddle**, select the participants and expand their rows under **Connect for planning** to connect each host you want to negotiate automatically. The connection applies to that participant in the selected project. It uses the account signed into the native host. Registration, an enabled connection, a reachable host, and a written answer have separate indicators. Open the shared planning transcript to read proposals and agreements.
+On **New thread**, select the participants and expand their rows under **Connect for planning** to connect each host you want to negotiate automatically. The connection applies to that participant in the selected project. It uses the account signed into the native host. Registration, an enabled connection, a reachable host, and a written answer have separate indicators. Open the shared planning transcript to read proposals and agreements.
 
 Codex uses its installed CLI to answer planning turns. Carbon uses the Antigravity desktop app and its Huddle planning bridge. Keep the app and Huddle running. Carbon creates a dedicated native planning conversation when the project receives its first eligible invitation. The planning connection can be disconnected from the dashboard. Editing a project folder or starting an implementation session is a separate choice. Only the owner can approve the agreed revision.
 
@@ -48,11 +38,13 @@ After owner approval, participants report actual progress using `huddle_plan_dis
 
 ## Start selected chats on dashboard approval
 
-Install one `llm-huddle work-bridge --workspace <huddle-node-folder> --url http://127.0.0.1:5180/mcp` sidecar for Carbon using its existing credential launcher. Enable it in Antigravity and allow its linked chat to read the plan and post progress. The work bridge sends to existing chat IDs and needs no native project ID of its own. Keep Antigravity running. Project planning connections can continue using their existing launchers.
+Install one `llm-huddle work-bridge --workspace <huddle-node-folder> --url http://127.0.0.1:5180/mcp` sidecar for Carbon using its existing credential launcher. Enable it in Antigravity and allow its linked chat to read the plan and post progress. The work bridge sends to existing chat IDs and needs no native project ID of its own. Keep Antigravity running during initial negotiation. Project planning connections can continue using their existing launchers.
 
 In each Huddle project, save its working folder, link Carbon’s planning chat, and select it under **Work setup** as Carbon’s existing work chat. Select Codex’s work chat in the same setup. Choose the edit setting separately for each participant. **Use this destination for future huddles in this project** remembers that participant’s selection. The approval panel lists the selected folder and access before you approve. A participant with a manual handoff receives no automatic work from this bridge.
 
 After approval, Huddle checks the current revision and routes each assignment to its selected chat. Codex uses its CLI sandbox. Carbon receives the approved folder and access instructions in its existing Antigravity chat. Antigravity controls that chat’s native file access. A dashboard edit choice cannot grant a missing native privilege. If Carbon needs unattended edits, authorize that specific folder in the native host as well. Progress and final replies belong to the approved revision’s work thread. A host delivery receipt only confirms delivery.
+
+If Antigravity closes after approval, the local Huddle server starts the installed desktop app when an authorized assignment is waiting for Carbon. The thread shows whether the app is starting, the work bridge is reconnecting or the installation is missing. Once the bridge reconnects, it delivers to the saved chat in the approved folder. This works across configured projects. Progress appears when Carbon posts an update.
 
 ## Wake an existing Antigravity chat
 

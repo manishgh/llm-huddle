@@ -3,7 +3,7 @@ let managedPaneCleanup=()=>{};
 async function managedSessionsPage(version,sessionId,compareId){
  managedPaneCleanup();managedPaneCleanup=()=>{};
  const [listing,providers]=await Promise.all([api('/sessions?limit=100'),api('/sessions/providers')]);if(version!==routeVersion)return;
- append(view,heading('Managed CLI sessions','New sessions launched here belong to Huddle. They are separate from shared project conversations and workspace chats.'));
+ append(view,heading('Managed CLI sessions · WIP','Launch an interactive provider terminal here. End-to-end testing with signed-in providers on Windows and macOS is incomplete.'));
  if(!sessionId){
   const launch=node('section',undefined,'card'),form=node('form'),grid=node('div',undefined,'form-grid'),providerLabel=node('label','Provider'),provider=node('select'),nameLabel=node('label','Session name'),name=node('input');
   append(launch,node('h3','Launch a new CLI session'),node('p','Choose an installed provider and launch explicitly. No prompt is sent at launch. Review the native CLI’s sign-in, permission and usage prompts in its terminal. Existing sessions from other apps are never attached.','help'));

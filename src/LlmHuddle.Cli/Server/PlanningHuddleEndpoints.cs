@@ -26,7 +26,7 @@ internal static class PlanningHuddleEndpoints
 
 {
 
-    internal sealed record Start(string Goal, string[] AgentIds, string RequestId, decimal PlanningBudgetUsd=0);
+    internal sealed record Start(string Goal, string[] AgentIds, string RequestId, decimal PlanningBudgetUsd=0, bool RequireManualApproval=false);
 
     internal sealed record PlanDecision(string Decision, int ExpectedRevision, string? Reason, string RequestId);
 
@@ -151,7 +151,7 @@ internal static class PlanningHuddleEndpoints
 
                 return Results.BadRequest(new {error="Use a shorter goal for API planning (up to 8,000 UTF-8 bytes)."});
 
-            var result=store.Create(projectId,body.Goal!,body.AgentIds,body.RequestId,body.PlanningBudgetUsd,routes.ToDictionary(r=>r.AgentId,r=>r.Binding));
+            var result=store.Create(projectId,body.Goal!,body.AgentIds,body.RequestId,body.PlanningBudgetUsd,routes.ToDictionary(r=>r.AgentId,r=>r.Binding),requireManualApproval:body.RequireManualApproval);
 
             Log(ctx,"start"); return Results.Ok(result);
 

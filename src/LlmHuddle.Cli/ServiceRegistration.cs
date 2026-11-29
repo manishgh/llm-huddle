@@ -72,7 +72,7 @@ public static class ServiceRegistration
 
         services.AddSingleton(_ => new PlanningCallLedger(planningDatabase));
 
-        services.AddSingleton(_ => new NativeDestinationStore(Path.Combine(config.ResolvedWorkspaceRoot ?? Directory.GetCurrentDirectory(), ".llm-huddle", "native-destinations.db")));
+        services.AddSingleton(_ => new NativeDestinationStore(Path.Combine(config.ResolvedWorkspaceRoot ?? Directory.GetCurrentDirectory(), ".llm-huddle", "native-destinations.db"), configuredProgress: config.CodexProgressGrants));
         services.AddSingleton(_ => new HostProjectStore(Path.Combine(config.ResolvedWorkspaceRoot ?? Directory.GetCurrentDirectory(), ".llm-huddle", "native-destinations.db")));
         services.AddSingleton<ICodexDesktopLauncher,CodexDesktopLauncher>();
         services.AddSingleton<IHostProjectAdapter,CodexHostProjectAdapter>();
@@ -82,10 +82,10 @@ public static class ServiceRegistration
         services.AddSingleton(_ => new ProjectPlanningConnectionStore(Path.Combine(config.ResolvedWorkspaceRoot ?? Directory.GetCurrentDirectory(), ".llm-huddle", "project-planning.db")));
         services.AddSingleton<INativePlanningCaller,CodexPlanningCaller>();
 
-        services.AddSingleton<INativeHostAdapter>(_ => new InstalledCliNativeAdapter("codex", InstalledCliNativeAdapter.ResolveInstalled("codex"),
+        services.AddSingleton<INativeHostAdapter>(provider => new InstalledCliNativeAdapter("codex", InstalledCliNativeAdapter.ResolveInstalled("codex"),
 
             Path.Combine(Environment.GetEnvironmentVariable("CODEX_HOME") ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".codex"), "sessions"),
-            progressGrants: config.CodexProgressGrants));
+            allowsProgress: provider.GetRequiredService<NativeDestinationStore>().AllowsCodexProgress));
 
         services.AddSingleton<INativeHostAdapter>(_ => new InstalledCliNativeAdapter("claude", InstalledCliNativeAdapter.ResolveInstalled("claude"),
 
@@ -93,6 +93,7 @@ public static class ServiceRegistration
 
         services.AddSingleton<INativeHostAdapter>(_ => new AntigravityDestinationHost(config.ResolvedWorkspaceRoot ?? Directory.GetCurrentDirectory()));
 
+        services.AddSingleton<IAntigravityDesktopLauncher,AntigravityDesktopLauncher>();
         services.AddSingleton<NativeDestinationService>();
         services.AddSingleton<ProjectApprovalPolicyService>();
 

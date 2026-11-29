@@ -1,5 +1,7 @@
 # Running several agent CLIs in one project
 
+**Work in progress.** The interactive session manager in the dashboard and the `llm-huddle sessions` terminal interface have incomplete live-provider coverage. Automated checks cover terminal input, output, resizing and stopping. A Windows smoke test opened the installed Codex terminal. An end-to-end interactive task with each signed-in provider on both Windows and macOS is still unverified. [Recorded test coverage](getting-started.md)
+
 Start `llm-huddle serve` from the project directory and sign in to its dashboard. Open **CLI sessions** to see which configured providers are installed. Launch a provider, give the session a name and wait for its own prompt. You can launch the same provider twice, for example a Claude session named “Implementation” and another named “Tests”. They have separate terminal input, output and process state.
 
 Use the dashboard to switch sessions, view two terminals side by side, send keystrokes, or stop an individual process. The provider's own login and permission prompts appear in its terminal. Each process starts in the same project folder. Assign separate branches or worktrees when concurrent edits require isolation.

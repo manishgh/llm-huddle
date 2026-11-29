@@ -13,7 +13,7 @@ internal sealed partial class NativeDestinationService
         return adapter switch{InstalledCliNativeAdapter cli=>cli.ListChats(workspace),AntigravityDestinationHost ag=>ag.ListChats(project,"",agent,workspace),_=>[]};
     }
     internal void RevokeProjectWorkDestination(string project,string agent,string requestId)=>destinations.ClearProjectDefault(project,agent,requestId,()=>plans.InvalidateAutomaticApprovalsForProjectDefault(project,agent,null));
-    internal async Task<NativeDestination> SetProjectWorkDestinationAsync(string project,string agent,string host,string mode,string? nativeId,string workspace,string requestId,bool allowWorkspaceEdits,CancellationToken ct)
+    internal async Task<NativeDestination> SetProjectWorkDestinationAsync(string project,string agent,string host,string mode,string? nativeId,string workspace,string requestId,bool allowWorkspaceEdits,CancellationToken ct,bool validateOnly=false)
     {
         if(string.IsNullOrWhiteSpace(agent)||agent.StartsWith("api-",StringComparison.Ordinal))throw new ArgumentException("Choose a registered native participant.");
         var adapter=adapters.SingleOrDefault(item=>item.Info.Host==host)??throw new ArgumentException("Choose a supported native host.");
@@ -29,6 +29,7 @@ internal sealed partial class NativeDestinationService
         await VerifyParticipant(agent,adapter,config.ResolvedWorkspaceRoot??Environment.CurrentDirectory,ct);
         if(adapter is AntigravityDestinationHost ag)ag.ValidateBinding(project,"",agent,mode,nativeId,workspace,requireProjectBinding:true);
         else if(mode=="existing"&&!adapter.VerifyExisting(nativeId!,workspace))throw new InvalidOperationException("Native session or folder could not be verified. The previous destination was retained.");
+        if(validateOnly)return value;
         return destinations.SetProjectDestination(project,value,requestId,()=>plans.InvalidateAutomaticApprovalsForProjectDefault(project,agent,value));
     }
 }

@@ -45,7 +45,7 @@ internal sealed class ProjectApprovalPolicyService(PlanningHuddleStore plans,Nat
         {
             ct.ThrowIfCancellationRequested();
             if(policy.Participants.Any(p=>!Directory.Exists(p.WorkspacePath)||!registered.Any(r=>r.AgentId==p.AgentId&&r.Family==(p.Host switch{"codex"=>LlmHuddle.Core.Protocol.ModelFamily.CodexGpt,"claude"=>LlmHuddle.Core.Protocol.ModelFamily.Claude,"antigravity"=>LlmHuddle.Core.Protocol.ModelFamily.Gemini,_=>LlmHuddle.Core.Protocol.ModelFamily.Unknown})&&NativeDestinationService.SameFolder(r.WorkspaceRoot,node))))continue;
-            foreach(var h in plans.List(policy.ProjectId).Where(h=>h.AllAccepted&&!h.RequiresFreshApproval&&h.State is PlanningHuddleState.Planning or PlanningHuddleState.ChangesRequested))
+            foreach(var h in plans.List(policy.ProjectId).Where(h=>h.AllAccepted&&!h.RequireManualApproval&&!h.RequiresFreshApproval&&h.State is PlanningHuddleState.Planning or PlanningHuddleState.ChangesRequested))
             {
                 ct.ThrowIfCancellationRequested();
                 if(h.CreatedAtUtc<=policy.EffectiveFromUtc)continue;

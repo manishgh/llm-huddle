@@ -46,6 +46,28 @@ public sealed class ProjectApprovalPolicyTests:IDisposable
         var partial=plans.Create("p","Wait for all participants",["codex","claude"],Key());Assert.Null(plans.ApproveUnderPolicy("p",partial.HuddleId,partial.Revision,policy.PolicyId,policy.Version,Routes(),Routes()));
     }
     [Fact]
+    public void OneOffWorkSettingsRequireOwnerApprovalAcrossRetriesAndRevisions()
+    {
+        var clock = new Clock();
+        var plans = Plans(clock);
+        var policy = plans.SetApprovalPolicy("p", Environment.UserName, 0, true, Scopes(), Key());
+        clock.Now = clock.Now.AddSeconds(1);
+        var request = Key();
+        var huddle = plans.Create("p", "Review the draft", ["codex", "claude"], request, requireManualApproval: true);
+        Assert.Throws<InvalidOperationException>(() => plans.Create("p", "Review the draft", ["codex", "claude"], request));
+        foreach (var agent in new[] { "codex", "claude" })
+            huddle = plans.ProposeRole(agent, huddle.HuddleId, huddle.Revision, "Review", "Check the draft", Key());
+        huddle = plans.Accept("codex", huddle.HuddleId, huddle.Revision, Key());
+        Assert.True(huddle.AllAccepted);
+        Assert.Null(plans.ApproveUnderPolicy("p", huddle.HuddleId, huddle.Revision, policy.PolicyId, policy.Version, Routes(), Routes()));
+        huddle = plans.Approve("p", huddle.HuddleId, huddle.Revision, Key());
+        Assert.True(huddle.WorkAuthorized);
+        huddle = plans.RequestChanges("p", huddle.HuddleId, huddle.Revision, "Check the preview too", Key());
+        foreach (var agent in new[] { "codex", "claude" })
+            huddle = plans.Accept(agent, huddle.HuddleId, huddle.Revision, Key());
+        Assert.Null(plans.ApproveUnderPolicy("p", huddle.HuddleId, huddle.Revision, policy.PolicyId, policy.Version, Routes(), Routes()));
+    }
+    [Fact]
     public void ImmutableCreationCutoffPreventsRetroactiveApprovalAfterClockRollback()
     {
         var clock=new Clock();clock.Now=clock.Now.AddMinutes(1);var plans=Plans(clock);var older=Agreed(plans,"p");clock.Now=clock.Now.AddMinutes(-1);

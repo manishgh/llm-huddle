@@ -55,7 +55,7 @@ public static class CollaborationDashboard
     public static void Map(WebApplication app)
     {
         if (app.Services.GetService<IServiceProviderIsService>()?.IsService(typeof(IManagedSessionManager)) == true) ManagedSessionEndpoints.Map(app);
-        foreach (var asset in new[] { ("xterm.js", "application/javascript"), ("xterm.css", "text/css"), ("xterm-LICENSE.txt", "text/plain"), ("managed-sessions.js", "application/javascript"), ("dashboard.css", "text/css"), ("connected-chats.js", "application/javascript"), ("planning-huddles.js", "application/javascript"), ("workspace-refresh.js", "application/javascript"), ("native-projects.js", "application/javascript"), ("project-access.js", "application/javascript") })
+        foreach (var asset in new[] { ("xterm.js", "application/javascript"), ("xterm.css", "text/css"), ("xterm-LICENSE.txt", "text/plain"), ("managed-sessions.js", "application/javascript"), ("dashboard.css", "text/css"), ("connected-chats.js", "application/javascript"), ("planning-huddles.js", "application/javascript"), ("workspace-refresh.js", "application/javascript"), ("native-projects.js", "application/javascript"), ("project-access.js", "application/javascript"), ("project-folder-settings.js", "application/javascript") })
         {
             var (name, contentType) = asset;
             app.MapGet("/assets/" + name, () =>
@@ -97,11 +97,13 @@ public static class CollaborationDashboard
             return Page(projects.OrderByDescending(p => p.CreatedAtUtc).ThenBy(p => p.ProjectId).ToArray(), offset, limit);
         });
         api.MapGet("/projects/{projectId}/conversations", async (string projectId, ICollaborationService service,
-            int? offset, int? limit, CancellationToken ct) =>
+            int? offset, int? limit, bool? needsDecision, CancellationToken ct) =>
         {
             var conversations = await service.ListConversationsAsync(projectId, ct);
-            return Page(conversations.OrderByDescending(c => c.Invitation.UpdatedAtUtc).ThenBy(c => c.Invitation.InvitationId)
-                .Select(c => new { c.Project, c.Invitation, eventCount = c.Events.Count }).ToArray(), offset, limit);
+            return Page(conversations.Select(InboxItem)
+                .Where(i => needsDecision is null || (i.NeedsHumanApproval && i.RequesterMatchesOperator) == needsDecision)
+                .OrderByDescending(i => i.Invitation.UpdatedAtUtc).ThenBy(i => i.Invitation.InvitationId)
+                .Select(i => new { i.Project, i.Invitation, i.EventCount }).ToArray(), offset, limit);
         });
         api.MapGet("/conversations/{invitationId}", async (string invitationId, ICollaborationService service, CancellationToken ct) =>
         {
@@ -166,7 +168,7 @@ public static class CollaborationDashboard
 
     private const string Html = """
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>LLM Huddle · Local workspace</title><script>let dashboardSetupTicket='';if(location.hash.startsWith('#setup=')){const value=location.hash.slice(7);if(/^[A-Za-z0-9_-]{20,512}$/.test(value))dashboardSetupTicket=value;history.replaceState(null,'',location.pathname+location.search)}</script><link rel="stylesheet" href="/assets/xterm.css"><script src="/assets/xterm.js"></script><script src="/assets/managed-sessions.js"></script><script src="/assets/connected-chats.js"></script><script src="/assets/planning-huddles.js"></script><script src="/assets/workspace-refresh.js"></script><script src="/assets/native-projects.js"></script><script src="/assets/project-access.js"></script>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>LLM Huddle · Local workspace</title><script>let dashboardSetupTicket='';if(location.hash.startsWith('#setup=')){const value=location.hash.slice(7);if(/^[A-Za-z0-9_-]{20,512}$/.test(value))dashboardSetupTicket=value;history.replaceState(null,'',location.pathname+location.search)}</script><link rel="stylesheet" href="/assets/xterm.css"><script src="/assets/xterm.js"></script><script src="/assets/managed-sessions.js"></script><script src="/assets/connected-chats.js"></script><script src="/assets/planning-huddles.js"></script><script src="/assets/workspace-refresh.js"></script><script src="/assets/native-projects.js"></script><script src="/assets/project-access.js"></script><script src="/assets/project-folder-settings.js"></script>
 <link rel="stylesheet" href="/assets/dashboard.css"></head><body><a id="skip" class="skip" href="#main">Skip to conversation</a>
 <header><div class="brand"><span class="logo" aria-hidden="true">h</span><div><h1>LLM Huddle</h1><p>Local workspace</p></div></div><div class="header-actions"><button id="lock" hidden>Sign out</button></div></header>
 <div id="notice" class="notice" role="alert" aria-live="polite"></div>
@@ -191,9 +193,8 @@ llm-huddle set-dashboard-password --generate --workspace .</pre></details></deta
         <h2 id="nav-workspace-title" class="nav-heading">Workspace</h2>
         <div class="nav-actions">
           <a class="nav-link" href="#home"><strong>Home</strong></a>
-          <a id="nav-start-huddle" class="nav-link" href="#start-huddle"><strong>Start a huddle</strong></a>
-          <a class="nav-link inbox-nav" href="#inbox"><strong>Approvals</strong></a>
-          <a class="nav-link" href="#sessions"><strong>CLI sessions</strong></a>
+          <a id="nav-start-huddle" class="nav-link" href="#start-huddle"><strong>New thread</strong></a>
+          <a class="nav-link" href="#sessions"><strong>CLI sessions · WIP</strong></a>
         </div>
       </section>
       <section aria-labelledby="nav-projects-title">
@@ -244,7 +245,7 @@ async function overviewPage(version) {
   ]);
   if(version!==routeVersion)return;
   view.append(heading('Workspace overview','Open a project to see its agents and shared conversations.'));
-  const actions=node('div',undefined,'page-actions'),startHuddle=node('a','Start a huddle','button-link primary-link');startHuddle.href='#start-huddle';const newProject=node('a','New project','button-link');newProject.href='#new-project';append(actions,startHuddle,newProject);view.append(actions);
+  const actions=node('div',undefined,'page-actions'),startHuddle=node('a','New thread','button-link primary-link');startHuddle.href='#start-huddle';const newProject=node('a','New project','button-link');newProject.href='#new-project';append(actions,startHuddle,newProject);view.append(actions);
   const columns=node('div',undefined,'overview-columns');
   const projectSection=node('section'), projectList=node('div',undefined,'project-list');
   append(projectSection,node('h3','Projects'),projectList);
@@ -254,21 +255,20 @@ async function overviewPage(version) {
     (link,project)=>{link.href=fragment('project',project.projectId);link.children[0].textContent=project.kind+(project.branch?' · '+project.branch:'');link.children[1].textContent=project.name;link.children[2].textContent=project.description||'Open conversations'},
     'Projects appear here when a connected agent creates one.');moreProjectsHint.hidden=snapshot.nextOffset==null;return true};
   const attention=node('section',undefined,'inbox-preview'), pending=node('div');
-  append(attention,node('h3','Needs your approval'),pending);
+  append(attention,node('h3','Invitations awaiting your decision'),pending);
   for(const item of inbox.items) {
     const link=node('a',undefined,'pending-link');
     link.href=fragment('project',item.project.projectId,'conversation',item.invitation.invitationId);
     append(link,node('strong',item.project.name),node('span',agentName(item.invitation.inviterAgentId)+' + '+agentName(item.invitation.inviteeAgentId),'meta'));
     pending.append(link);
   }
-  if(!inbox.items.length)pending.append(node('p','No invitations are waiting for your decision.','muted'));
-  const history=node('a','Open approval inbox');
-  history.href='#inbox'; attention.append(history);
-  append(view,append(columns,projectSection,attention));
+  if(inbox.nextOffset!=null){const more=node('a','More pending invitations');more.href='#inbox';attention.append(more)}
+  if(inbox.items.length)append(view,append(columns,projectSection,attention));
+  else view.append(projectSection);
   updateProjects(projects);workspaceSubscribeProjects(updateProjects);
 }
 function gettingAround(){const guide=node('section',undefined,'grid');append(guide,append(node('div',undefined,'card guide'),node('h3','Read a shared transcript'),node('p','Choose a project in the sidebar, then open its conversation. The timeline records terms, comments, participant acceptance and human decisions.')),append(node('div',undefined,'card guide'),node('h3','Choose how agents may collaborate'),node('p','Approve once for the displayed revision, approve the pair for this project, or allow the pair across this workspace until revoked.'),node('p','Deny applies to one invitation. Revoke withdraws permission in the scope you select. Both participants must agree on the terms before work starts.','help')));return guide}
-async function inboxPage(version){append(view,heading('Approval inbox','Invitations from Carbon / Gemini, Codex / ChatGPT, Claude and your other connected agents.'));const filterLabel=node('label','Show'),filter=node('select');[['pending','Needs my approval'],['all','All invitations and permission history']].forEach(([value,text])=>{const option=node('option',text);option.value=value;filter.append(option)});filterLabel.append(filter);const list=node('div');append(view,filterLabel,list);let generation=0;async function load(offset,reset){const currentGeneration=reset?++generation:generation;if(reset)list.replaceChildren();const result=await api('/approval-inbox?offset='+offset+'&limit=20&pendingOnly='+(filter.value==='pending'));if(version!==routeVersion||currentGeneration!==generation)return;result.items.forEach(item=>{const i=item.invitation,p=item.project,card=node('section',undefined,'card');append(card,node('h3',i.inviterAgentId+' → '+i.inviteeAgentId),node('span',item.statusLabel,'tag'),node('p',i.terms.work),append(node('div',undefined,'grid'),field('Project',p.name+(p.branch?' · '+p.branch:'')),field('Human authorization',item.humanAuthorization),field('Participant agreement',item.participantAgreement),field('Requesting user (claimed)',i.requestedByUserId),field('Created by agent',p.creatorAgentId),field('Current terms','Revision '+i.revision+' · '+p.kind)));if(!item.requesterMatchesOperator)card.append(node('p','This invitation names another requesting user. You can read it here; only its matching local user can decide.','help'));const reference=hostReference(item.reportedHostChat);if(reference)card.append(reference);const action=node('a',item.needsHumanApproval&&item.requesterMatchesOperator?'Review terms & decide':'Read conversation & permissions');action.href=fragment('project',p.projectId,'conversation',i.invitationId);card.append(action);list.append(card)});if(!result.items.length&&offset===0)empty(list,filter.value==='pending'?'No invitations need your approval. Choose All invitations to see approved, waiting, denied or revoked conversations. Agents can send a new invitation when you ask them to collaborate.':'No invitations have been shared yet. Ask Carbon / Gemini, Codex / ChatGPT or Claude to create a project and invite another agent.');if(result.nextOffset!=null){const more=node('button','More invitations');more.onclick=()=>{more.remove();load(result.nextOffset,false).catch(e=>notice(e.message))};list.append(more)}}filter.onchange=()=>load(0,true).catch(e=>notice(e.message));await load(0,true);if(version===routeVersion)view.append(gettingAround())}
+async function inboxPage(version){append(view,heading('Project invitations','Review invitations from your agents. Open a project thread to approve its plan.'));const filterLabel=node('label','Show'),filter=node('select');[['pending','Needs my approval'],['all','All invitations and permission history']].forEach(([value,text])=>{const option=node('option',text);option.value=value;filter.append(option)});filterLabel.append(filter);const list=node('div');append(view,filterLabel,list);let generation=0;async function load(offset,reset){const currentGeneration=reset?++generation:generation;if(reset)list.replaceChildren();const result=await api('/approval-inbox?offset='+offset+'&limit=20&pendingOnly='+(filter.value==='pending'));if(version!==routeVersion||currentGeneration!==generation)return;result.items.forEach(item=>{const i=item.invitation,p=item.project,card=node('section',undefined,'card');append(card,node('h3',i.inviterAgentId+' → '+i.inviteeAgentId),node('span',item.statusLabel,'tag'),node('p',i.terms.work),append(node('div',undefined,'grid'),field('Project',p.name+(p.branch?' · '+p.branch:'')),field('Human authorization',item.humanAuthorization),field('Participant agreement',item.participantAgreement),field('Requesting user (claimed)',i.requestedByUserId),field('Created by agent',p.creatorAgentId),field('Current terms','Revision '+i.revision+' · '+p.kind)));if(!item.requesterMatchesOperator)card.append(node('p','This invitation names another requesting user. You can read it here; only its matching local user can decide.','help'));const reference=hostReference(item.reportedHostChat);if(reference)card.append(reference);const action=node('a',item.needsHumanApproval&&item.requesterMatchesOperator?'Review terms & decide':'Read conversation & permissions');action.href=fragment('project',p.projectId,'conversation',i.invitationId);card.append(action);list.append(card)});if(!result.items.length&&offset===0)empty(list,filter.value==='pending'?'No invitations need your approval. Choose All invitations to see approved, waiting, denied or revoked conversations. Agents can send a new invitation when you ask them to collaborate.':'No invitations have been shared yet. Ask Carbon / Gemini, Codex / ChatGPT or Claude to create a project and invite another agent.');if(result.nextOffset!=null){const more=node('button','More invitations');more.onclick=()=>{more.remove();load(result.nextOffset,false).catch(e=>notice(e.message))};list.append(more)}}filter.onchange=()=>load(0,true).catch(e=>notice(e.message));await load(0,true);if(version===routeVersion)view.append(gettingAround())}
 function heading(title,subtitle,refreshPage=renderRoute){const top=node('div',undefined,'section-top');const titles=node('div');append(titles,node('h2',title),node('p',subtitle,'muted'));top.append(titles);if(refreshPage){const refresh=node('button','Refresh');refresh.onclick=async()=>{try{await workspaceRefreshProjects(true);await refreshPage()}catch(error){notice(error.message)}};top.append(refresh)}return top}
 function hostReference(reference){if(!reference)return null;const n=node('div',undefined,'host');append(n,node('strong','Reported host reference (unverified)'),node('div',(reference.host||'Host')+' · '+(reference.chatId||'No chat ID')));if(reference.url){let url;try{url=new URL(reference.url)}catch{}if(url&&['https:','http:'].includes(url.protocol)){const a=node('a',reference.url);a.href=url.href;a.target='_blank';a.rel='noopener noreferrer';n.append(a)}else n.append(node('code',reference.url))}return n}
 function agentName(id) {
@@ -307,34 +307,43 @@ function eventCard(event,projectId,invitationId) {
   return article;
 }
 async function projectPage(projectId,version) {
-  const list=node('div',undefined,'list-section');
-  async function load(offset) {
-    const result=await api('/projects/'+encodeURIComponent(projectId)+'/conversations?offset='+offset+'&limit=20');
+  const base='/projects/'+encodeURIComponent(projectId);
+  const project=await api(base);
+  if(version!==routeVersion)return;
+  const top=heading(project.name,project.description||'');
+  const actions=node('div',undefined,'page-actions');
+  const start=node('a','New thread','button-link primary-link');
+  start.href=fragment('project',projectId,'start-huddle');
+  append(actions,start,top.children[1]);top.append(actions);
+  const pending=node('section'),history=node('details'),settings=node('div'),huddles=node('div');
+  pending.hidden=history.hidden=true;
+  append(view,node('p','Project','page-kind'),top,pending,settings,huddles,history);
+  renderProjectAccess(project,version,settings).catch(error=>notice(error.message));
+  renderProjectPlanningHuddles(projectId,version,huddles).catch(error=>notice(error.message));
+
+  async function loadInvitations(section,needsDecision,offset=0) {
+    const result=await api(base+'/conversations?offset='+offset+'&limit=20&needsDecision='+needsDecision);
     if(version!==routeVersion)return;
-    if(!offset) {
-      const project=await api('/projects/'+encodeURIComponent(projectId));
-      if(version!==routeVersion)return;
-      const link=Array.from($('projects').children).find(a=>a.getAttribute('href')===fragment('project',projectId));
-      const connections=node('div');
-      append(view,node('p','Project','page-kind'),heading(project?.name || link?.querySelector('strong')?.textContent || 'Project',project?.description || ''),connections,node('h3','Project invitations'),list);
-      renderProjectPlanningHuddles(projectId,version,connections).catch(error=>notice(error.message));
-      renderProjectAccess(project,version,connections).catch(error=>notice(error.message));
-      renderProjectHostWorkspace(project,version,connections).catch(error=>notice(error.message));
+    if(!result.items.length)return;
+    if(offset===0){
+      section.hidden=false;
+      section.append(needsDecision?node('h3','Invitations awaiting your decision'):node('summary','Invitation history'));
+      section.append(node('div',undefined,'list-section'));
     }
+    const list=section.children[1];
     for(const conversation of result.items) {
       const i=conversation.invitation, a=node('a',undefined,'conversation-row');
       a.href=fragment('project',projectId,'conversation',i.invitationId);
       append(a,append(node('div'),node('h3',agentName(i.inviterAgentId)+' + '+agentName(i.inviteeAgentId)),node('p',i.terms.work),node('small','Revision '+i.revision+' · '+conversation.eventCount+' events','meta')),stateTag(i));
       list.append(a);
     }
-    if(!result.items.length&&!offset) empty(list,'No invitations in this project.');
     if(result.nextOffset!=null) {
-      const more=node('button','More conversations');
-      more.onclick=()=>{more.remove();load(result.nextOffset).catch(e=>notice(e.message))};
+      const more=node('button','More invitations');
+      more.onclick=async()=>{more.disabled=true;try{await loadInvitations(section,needsDecision,result.nextOffset);more.remove()}catch(error){more.disabled=false;notice(error.message)}};
       list.append(more);
     }
   }
-  await load(0);
+  await Promise.all([loadInvitations(pending,true),loadInvitations(history,false)]);
 }
 function approvalPanel(project,invitation,approval){
  const panel=node('section',undefined,'card approval');append(panel,node('h3','Your collaboration decision'),node('p','A matching permission is shown above. Other standing permissions may also exist; the timeline records approval and revocation history.','help'),node('p','Review the current terms for revision '+invitation.revision+' before applying a decision. Your approval and the agents’ acceptance are separate.','help'));
@@ -387,7 +396,7 @@ $('nav-start-huddle').href=parts[0]==='project'&&parts[1]?fragment('project',par
 const selected=parts[0]==='project'&&parts[1]?fragment('project',parts[1]):parts[0]==='new-project'?'#new-project':parts[0]==='start-huddle'?'#start-huddle':parts[0]==='connect-chats'?'#connect-chats':parts[0]==='sessions'?'#sessions':parts[0]==='inbox'?'#inbox':'#home';
 for(const link of $('workspace').querySelectorAll('aside a.nav-link')){
   if(link.getAttribute('href')===selected)link.setAttribute('aria-current','page');else link.removeAttribute('aria-current');
-}if(parts[0]==='project'&&parts[1]){if(parts[2]==='start-huddle')await startPlanningHuddlePage(parts[1],version);else if(parts[2]==='huddle'&&parts[3]&&parts[4]==='work'&&parts[5])await planningWorkThreadPage(parts[1],parts[3],parts[5],version);else if(parts[2]==='huddle'&&parts[3])await planningHuddlePage(parts[1],parts[3],version);else if(parts[2]==='connect-chats')await connectChatsPage(parts[1],version);else if(parts[2]==='chat-connection'&&parts[3])await chatConnectionPage(parts[1],parts[3],version);else if(parts[2]==='conversation'&&parts[3])await conversationPage(parts[1],parts[3],parts[4]==='event'?parts[5]:null,version);else await projectPage(parts[1],version)}else if(parts[0]==='new-project')await newNativeProjectPage(version);else if(parts[0]==='start-huddle')await startPlanningHuddlePage(null,version);else if(parts[0]==='connect-chats')await connectedChatsProjectPickerPage(version);else if(parts[0]==='sessions')await managedSessionsPage(version,parts[1],parts[2]==='compare'?parts[3]:null);else if(parts[0]==='workspace'){location.replace('#home');return}else if(parts[0]==='inbox')await inboxPage(version);else await overviewPage(version)}catch(error){if(version===routeVersion)notice(error.message)}}
+}workspaceUpdateSidebar();if(parts[0]==='project'&&parts[1]){if(parts[2]==='start-huddle')await startPlanningHuddlePage(parts[1],version);else if(parts[2]==='huddle'&&parts[3]&&parts[4]==='work'&&parts[5])await planningWorkThreadPage(parts[1],parts[3],parts[5],version);else if(parts[2]==='huddle'&&parts[3])await planningHuddlePage(parts[1],parts[3],version);else if(parts[2]==='connect-chats')await connectChatsPage(parts[1],version);else if(parts[2]==='chat-connection'&&parts[3])await chatConnectionPage(parts[1],parts[3],version);else if(parts[2]==='conversation'&&parts[3])await conversationPage(parts[1],parts[3],parts[4]==='event'?parts[5]:null,version);else await projectPage(parts[1],version)}else if(parts[0]==='new-project')await newNativeProjectPage(version);else if(parts[0]==='start-huddle')await startPlanningHuddlePage(null,version);else if(parts[0]==='connect-chats')await connectedChatsProjectPickerPage(version);else if(parts[0]==='sessions')await managedSessionsPage(version,parts[1],parts[2]==='compare'?parts[3]:null);else if(parts[0]==='workspace'){location.replace('#home');return}else if(parts[0]==='inbox')await inboxPage(version);else await overviewPage(version)}catch(error){if(version===routeVersion)notice(error.message)}}
 window.addEventListener('hashchange',()=>renderRoute());
 if(dashboardSetupTicket)showOwnerSetup();else checkSetup();
 </script></body></html>

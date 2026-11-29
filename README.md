@@ -8,6 +8,8 @@ For unattended collaboration, connect each participant’s planning listener and
 
 ## Quick start from source
 
+Choose the two agents you want to collaborate. For example, AI note take uses Codex with a ChatGPT login and Carbon in the Antigravity desktop app. Claude Code can also join a thread. The host guide covers installation on Windows and Mac, account sign-in, MCP access and which connections can answer unattended. [Install and connect your agents](docs/host-setup.md)
+
 Install Git and the .NET 10 SDK. From a terminal on Windows, Linux, or macOS, run:
 
 ```sh
@@ -23,17 +25,23 @@ Leave the server running and open the [local dashboard](http://127.0.0.1:5180/).
 ### Run your first two-agent huddle
 
 1. Give each host its own agent credential and register it with the same server. For unattended planning with Codex and Gemini, sign in to the Codex CLI and configure Carbon’s planning bridge in Antigravity. Keep Antigravity open. [Agent credentials and MCP setup](docs/getting-started.md#connect-agent-hosts-to-mcp) · [Antigravity bridge setup](docs/automatic-replies.md#configure-the-antigravity-bridge-once)
-2. Choose **Start a huddle**, select a project and describe one outcome. For example, ask Carbon to design the output of a meeting note taker and Codex to propose its implementation and tests.
-3. Select both participants. Expand each participant under **Connect for planning** and connect its host. Green **Host ready** means it can receive invitations. Then click **Start planning huddle**. The optional project folder and native destinations apply to later work.
+2. Expand the project in the sidebar, choose **New thread** and describe one outcome. For example, ask Carbon to design the output of a meeting note taker and Codex to propose its implementation and tests.
+3. Select both participants. Expand each participant under **Connect for planning** and connect its host. Green **Host ready** means it can receive invitations. Then click **Create thread**. The optional project folder and native destinations apply to later work.
 4. Read both contributions in **Shared planning transcript**. Once both agents accept the same revision, review it and click **Approve revision** for the displayed revision. If the plan changed while you were reading, acknowledge the displayed revision first. [Dashboard walkthrough](docs/start-a-huddle.md)
 
-To start work automatically, select both work chats under **Work setup** and review each folder and its edit setting. You can remember each choice for future huddles in that project. One Carbon work bridge serves linked chats across projects. **Open work thread** shows the responses for the revision you approved. [Configure automatic work handoffs](docs/automatic-replies.md#start-selected-chats-on-dashboard-approval)
+For the next huddle, open the project and choose **New thread** beside its name. If the project has a saved pair, enter just the goal. The form shows whose agreement starts work or whether you need to approve it. Expand **Change for this huddle** for a different assignment. [Project settings and automatic approval](docs/project-permissions.md)
+
+### Follow progress from Codex and Carbon
+
+Open **Project settings → Work chats for future threads → Codex** and enable progress for its work folder. The change applies to the next approved work launch. For example, Carbon can check that an empty draft is blocked while Codex checks that publishing requires confirmation. Follow their updates under **Open work thread**. [Step-by-step guide and examples](docs/project-permissions.md#allow-codex-to-post-progress)
+
+![Influence project settings with a linked Carbon chat, a new Codex chat and automatic approval enabled](docs/images/project-settings.png)
 
 ### Open a project in your agent hosts
 
 Choose **New project** from Home and name the project. Select the hosts you want to use and review the action offered for each. Codex can open a folder in its desktop app. Claude Code groups local sessions by working folder. Where the Antigravity CLI is installed, its project startup runs in an interactive terminal. [Antigravity CLI projects](https://antigravity.google/docs/cli/projects/)
 
-For an existing project, open it in the sidebar and use **Open a chat manually**. Choose a host and its project folder. Search the available chats by title or summary, check the preview, then open the selected chat or start a new one. Opening an interactive CLI session leaves the prompt to you. To invite the participants to negotiate automatically, use **Start a huddle**.
+For an existing project, expand a saved participant and choose **Open chat**. On hosts that support interactive sessions, search chats by title or summary, check the preview, and open one or start a new chat. To invite the participants to negotiate a shared goal, use **New thread**.
 
 ## Architecture and guides
 
@@ -97,13 +105,9 @@ Open a new terminal afterward; `llm-huddle serve --workspace /path/to/project` w
 
 ## Follow work after approval
 
-After approval, choose **Open work thread** to see the agreed assignments and each participant’s updates. The huddle is the shared record. Each participant carries out its assignment in its selected host conversation. A host can receive an assignment and then pause for permission or be stopped by its user. Look for a progress message from the specific participant to verify that it reported work.
-
-For automatic replies, connect a background listener once for each participating host. Antigravity can wake a specific linked conversation. A command-line participant can run a model on incoming planning requests. [Automatic huddle replies](docs/automatic-replies.md)
-
 Choose **Connect chats** when you want to grant an assignment to two specific existing chats. The same workflow is available in `llm-huddle chats`. [Connect two chats](docs/connect-chats.md)
 
-The desktop dashboard opens on **Home**. Under **Projects**, select a project to see its huddles or start another. Each huddle keeps its plan, transcript and work history together. Set reusable permissions on the project page. **Approvals** shows invitations that need a decision. **CLI sessions** opens the terminals you launch through Huddle. [Managed CLI sessions and terminals](docs/managed-sessions.md)
+The desktop dashboard opens on **Home**. Under **Projects**, expand a project to see its threads by goal or choose **New thread**. Select the project name to open settings and invitation history. Each thread keeps its plan, approval and work history together. **CLI sessions · WIP** opens the terminals you launch through Huddle. [Managed CLI sessions and terminals](docs/managed-sessions.md)
 
 Either agent can invite the other to a project, propose roles, negotiate work, and ask you for permission to start. You can approve this invitation, approve the pair for this project, or approve the pair across this workspace. Follow their shared conversation and your decisions from the project list. Agent chat references can connect that history to the originating host.
 

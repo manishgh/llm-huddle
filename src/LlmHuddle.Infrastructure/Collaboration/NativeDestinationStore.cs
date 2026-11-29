@@ -3,7 +3,8 @@ using System.Text.Json;
 using Microsoft.Data.Sqlite;
 namespace LlmHuddle.Infrastructure.Collaboration;
 public sealed record NativeDestination(string AgentId, string Host, string Mode, string? NativeId, string WorkspacePath,
-    string Status, string Detail, string? OpenUrl = null, int? DispatchedRevision = null, bool AllowWorkspaceEdits = false);
+    string Status, string Detail, string? OpenUrl = null, int? DispatchedRevision = null, bool AllowWorkspaceEdits = false)
+{ [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] public int? RecoveryRevision {get;init;} }
 public sealed record NativeDelivery(string ProjectId,string HuddleId,string AgentId,string Host,int Revision,
     string Status,string Detail,string? NativeId,DateTimeOffset? ClaimedAtUtc,DateTimeOffset? CompletedAtUtc,
     bool ReplyRecorded,string? Reply,bool ReplyTruncated,string ReceiptId);
@@ -11,8 +12,9 @@ public sealed record NativeDelivery(string ProjectId,string HuddleId,string Agen
 public sealed partial class NativeDestinationStore
 {
     private readonly string _connection;
-    public NativeDestinationStore(string path,TimeProvider? clock=null)
+    public NativeDestinationStore(string path,TimeProvider? clock=null,IReadOnlyList<LlmHuddle.Core.Configuration.CodexProgressGrant>? configuredProgress=null)
     {
+        _configuredProgress=configuredProgress??[];
         _defaultClock=clock??TimeProvider.System;
         path = Path.GetFullPath(path); Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         _connection = new SqliteConnectionStringBuilder { DataSource=path, Pooling=false, DefaultTimeout=5 }.ToString();
@@ -28,6 +30,8 @@ public sealed partial class NativeDestinationStore
                 project TEXT NOT NULL,agent TEXT NOT NULL,created_ticks INTEGER NOT NULL,value TEXT,request TEXT UNIQUE NOT NULL,fingerprint TEXT NOT NULL);
             CREATE INDEX IF NOT EXISTS native_project_destination_lookup ON native_project_destination_versions(project,agent,created_ticks,sequence);
             CREATE TABLE IF NOT EXISTS project_working_folders(project TEXT PRIMARY KEY,workspace_path TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS codex_progress_permissions(project TEXT NOT NULL,agent TEXT NOT NULL,folder_key TEXT NOT NULL,
+                folder TEXT NOT NULL,enabled INTEGER NOT NULL,PRIMARY KEY(project,agent,folder_key));
             """; command.ExecuteNonQuery();
         if(!OperatingSystem.IsWindows()) File.SetUnixFileMode(path,UnixFileMode.UserRead|UnixFileMode.UserWrite);
     }

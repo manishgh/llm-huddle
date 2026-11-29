@@ -220,8 +220,8 @@ public sealed class CollaborationDashboardTests
         Assert.DoesNotContain("'Authorization':'Bearer '", html);
         Assert.DoesNotContain("Dashboard access key", html);
         Assert.DoesNotContain("dashboard-key-path", html);
-        Assert.Contains("Approval inbox", html);
-        Assert.Contains("Carbon / Gemini, Codex / ChatGPT, Claude", html);
+        Assert.Contains("Project invitations", html);
+        Assert.Contains("Open a project thread to approve its plan.", html);
         Assert.Contains("Nothing is approved until you press the approval button", html);
         Assert.Contains("/assets/xterm.js", html);
         Assert.Contains("/assets/managed-sessions.js", html);
@@ -245,7 +245,7 @@ public sealed class CollaborationDashboardTests
         Assert.Contains("I authorize only these two chats for this project and assignment.", connectedChatsScript);
         Assert.DoesNotContain("innerHTML", connectedChatsScript);
         var planningScript = await http.GetStringAsync("/assets/planning-huddles.js");
-        Assert.Contains("Start a huddle", planningScript);
+        Assert.Contains("New thread", planningScript);
         Assert.Contains("planningBudgetUsd", planningScript);
         Assert.Contains("expectedRevision", planningScript);
         Assert.DoesNotContain("innerHTML", planningScript);

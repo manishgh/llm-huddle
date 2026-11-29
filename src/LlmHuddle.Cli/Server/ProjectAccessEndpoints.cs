@@ -1,4 +1,5 @@
 using LlmHuddle.Core.Collaboration;
+using LlmHuddle.Infrastructure.Collaboration;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
@@ -10,6 +11,7 @@ internal static class ProjectAccessEndpoints
 {
     internal sealed record WorkDestination(string Host,string Mode,string? NativeId,string WorkspacePath,string RequestId,bool AllowWorkspaceEdits=false,bool AcknowledgeProjectScope=false);
     internal sealed record Revoke(string RequestId);
+    internal sealed record ProgressChange(string AgentId,string WorkspacePath,bool? Enabled);
     internal static void Map(WebApplication app)
     {
         var api=app.MapGroup("/api/operator/projects/{projectId}/work-destinations");
@@ -25,7 +27,12 @@ internal static class ProjectAccessEndpoints
             catch(InvalidOperationException error){return Results.Conflict(new{error=error.Message});}
             catch(KeyNotFoundException){return Results.NotFound();}
         });
-        api.MapGet("",(string projectId,NativeDestinationService service)=>Results.Ok(new{items=service.ProjectWorkDestinations(projectId)}));
+        api.MapGet("",(string projectId,NativeDestinationService service,NativeDestinationStore store)=>Results.Ok(new{
+            items=service.ProjectWorkDestinations(projectId),progressPermissions=store.ListCodexProgress(projectId)}));
+        api.MapPut("/progress/codex",(string projectId,ProgressChange change,NativeDestinationStore store)=>
+            change.Enabled is bool enabled
+                ? Results.Ok(store.SetCodexProgress(projectId,change.AgentId,change.WorkspacePath,enabled))
+                : Results.BadRequest(new{error="Choose whether to allow progress posts."}));
         api.MapGet("/chats",async(string projectId,string agentId,string host,string workspacePath,NativeDestinationService service,CancellationToken ct)=>Results.Ok(new{items=await service.ProjectWorkChatsAsync(projectId,agentId,host,workspacePath,ct)}));
         api.MapPut("/{agentId}",async(string projectId,string agentId,WorkDestination body,NativeDestinationService service,CancellationToken ct)=>
         {

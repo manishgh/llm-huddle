@@ -50,12 +50,27 @@ public sealed class ProjectAccessTests:IDisposable
         try{var projects=app.Services.GetRequiredService<ICollaborationService>();var owner=await projects.CreateProjectAsync(new("Owner",CollaborationProjectKind.Implementation,"Fixture",Environment.UserName,Key(),"codex"));var foreign=await projects.CreateProjectAsync(new("Foreign",CollaborationProjectKind.Implementation,"Fixture","someone-else",Key(),"codex"));var store=app.Services.GetRequiredService<NativeDestinationStore>();store.SetProjectDestination(owner.ProjectId,new("codex","codex","new",null,_root,"project-default","Fixture"),Key());
             var address=app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.Single();using var http=new HttpClient(new HttpClientHandler{CookieContainer=new CookieContainer()}){BaseAddress=new(address)};var route="/api/operator/projects/"+owner.ProjectId+"/work-destinations";
             Assert.Contains("renderProjectAccess",await http.GetStringAsync("/assets/project-access.js"));Assert.Equal(HttpStatusCode.Unauthorized,(await http.GetAsync(route)).StatusCode);http.DefaultRequestHeaders.Authorization=new("Bearer","fixture-agent");Assert.Equal(HttpStatusCode.Unauthorized,(await http.GetAsync(route)).StatusCode);http.DefaultRequestHeaders.Authorization=null;http.DefaultRequestHeaders.Add("Origin",address);Assert.Equal(HttpStatusCode.OK,(await http.PostAsJsonAsync("/api/dashboard/login",new{password="fixture private password 84739"})).StatusCode);
+            var progressRoute=route+"/progress/codex";
+            var progress=new {agentId="codex",workspacePath=_root,enabled=true};
+            using(var anonymous=new HttpClient{BaseAddress=new(address)})
+            {
+                anonymous.DefaultRequestHeaders.Add("Origin",address);
+                Assert.Equal(HttpStatusCode.Unauthorized,(await anonymous.PutAsJsonAsync(progressRoute,progress)).StatusCode);
+            }
+            Assert.Equal(HttpStatusCode.Forbidden,(await http.PutAsJsonAsync(progressRoute.Replace(owner.ProjectId,foreign.ProjectId),progress)).StatusCode);
+            Assert.False(Assert.Single((await http.GetFromJsonAsync<DestinationPage>(route))!.ProgressPermissions).Enabled);
+            Assert.Equal(HttpStatusCode.OK,(await http.PutAsJsonAsync(progressRoute,progress)).StatusCode);
+            Assert.True(store.AllowsCodexProgress(owner.ProjectId,"codex",_root));
+            Assert.Equal(HttpStatusCode.BadRequest,(await http.PutAsJsonAsync(progressRoute,new {agentId="codex",workspacePath="relative",enabled=true})).StatusCode);
+            Assert.True(Assert.Single((await http.GetFromJsonAsync<DestinationPage>(route))!.ProgressPermissions).Enabled);
+            Assert.Equal(HttpStatusCode.OK,(await http.PutAsJsonAsync(progressRoute,new {agentId="codex",workspacePath=_root,enabled=false})).StatusCode);
+            Assert.False(store.AllowsCodexProgress(owner.ProjectId,"codex",_root));
             Assert.Single((await http.GetFromJsonAsync<DestinationPage>(route))!.Items);Assert.Equal(HttpStatusCode.BadRequest,(await http.PutAsJsonAsync(route+"/codex",new{host="codex",mode="new",workspacePath=_root,requestId=Key()})).StatusCode);
             Assert.Equal(HttpStatusCode.BadRequest,(await http.PutAsJsonAsync(route+"/codex",new{host="codex",mode="new",workspacePath="relative",requestId=Key(),acknowledgeProjectScope=true})).StatusCode);Assert.Single(store.ListProjectDestinations(owner.ProjectId));
             var foreignRoute="/api/operator/projects/"+foreign.ProjectId+"/work-destinations";Assert.Equal(HttpStatusCode.Forbidden,(await http.GetAsync(foreignRoute)).StatusCode);Assert.Equal(HttpStatusCode.Forbidden,(await http.DeleteAsync(foreignRoute+"/codex")).StatusCode);
             Assert.Equal(HttpStatusCode.OK,(await http.SendAsync(new HttpRequestMessage(HttpMethod.Delete,route+"/codex"){Content=JsonContent.Create(new{requestId=Key()})})).StatusCode);Assert.Empty(store.ListProjectDestinations(owner.ProjectId));Assert.Empty(store.Pending());
         }finally{await app.StopAsync();}
     }
-    private sealed record DestinationPage(NativeDestination[] Items);
+    private sealed record DestinationPage(NativeDestination[] Items,CodexProgressPermission[] ProgressPermissions);
     public void Dispose(){if(!Directory.Exists(_root))return;foreach(var file in Directory.EnumerateFiles(_root,"*.db",SearchOption.AllDirectories)){using var connection=new Microsoft.Data.Sqlite.SqliteConnection(new Microsoft.Data.Sqlite.SqliteConnectionStringBuilder{DataSource=Path.GetFullPath(file),Mode=Microsoft.Data.Sqlite.SqliteOpenMode.ReadWriteCreate,Pooling=true,DefaultTimeout=5}.ToString());Microsoft.Data.Sqlite.SqliteConnection.ClearPool(connection);}Directory.Delete(_root,true);}
 }

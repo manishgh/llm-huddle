@@ -16,6 +16,24 @@ public sealed class ProjectWorkingFolderTests:IDisposable
     private readonly string _root=Path.Combine(Path.GetTempPath(),"huddle-working-folder-"+Guid.NewGuid().ToString("N"));
     private static string Key()=>Guid.NewGuid().ToString("N");
     [Fact]
+    public void FolderMoveIsAtomicDetectsStaleScopesAndPreservesHistory()
+    {
+        Directory.CreateDirectory(_root);var first=Path.Combine(_root,"first");var target=Path.Combine(_root,"target");Directory.CreateDirectory(first);Directory.CreateDirectory(target);
+        var store=new NativeDestinationStore(Path.Combine(_root,"folders.db"));
+        var original=new NativeDestination("codex","codex","new",null,first,"project-default","fixture");
+        store.SetProjectDestination("project",original,Key());store.SetProjectWorkingFolder("project",first);
+        var oldCutoff=DateTimeOffset.UtcNow;
+        var moved=original with{WorkspacePath=target};
+        Assert.Throws<InvalidOperationException>(()=>store.ChangeProjectWorkingFolder("project",first,target,[original],[moved],()=>throw new InvalidOperationException("fixture failure")));
+        Assert.Equal(first,store.GetProjectWorkingFolder("project"));Assert.Equal(first,store.ListProjectDestinations("project").Single().WorkspacePath);
+        Assert.Throws<InvalidOperationException>(()=>store.ChangeProjectWorkingFolder("project",first,target,[original with{AllowWorkspaceEdits=true}],[moved],()=>{}));
+        store.ChangeProjectWorkingFolder("project",first,target,[original],[moved],()=>{});
+        Assert.Equal(target,store.GetProjectWorkingFolder("project"));Assert.Equal(target,store.ListProjectDestinations("project").Single().WorkspacePath);
+        Assert.Equal(first,store.ProjectDefaults("project",["codex"],oldCutoff).Single().WorkspacePath);
+        Assert.Throws<InvalidOperationException>(()=>store.ChangeProjectWorkingFolder("project",first,first,[original],[original],()=>{}));
+        Assert.Empty(store.Pending());
+    }
+    [Fact]
     public async Task OwnerMetadataNormalizesPersistsAndClearsWithoutExposingOrGrantingWork()
     {
         var workspace=Path.Combine(_root,"node");var chosen=Path.Combine(_root,"Chosen project with spaces");Directory.CreateDirectory(workspace);Directory.CreateDirectory(chosen);
@@ -32,6 +50,7 @@ public sealed class ProjectWorkingFolderTests:IDisposable
                 using var http=Client(app);
                 var route="/api/operator/projects/"+projectId+"/working-folder";
                 Assert.Equal(HttpStatusCode.Unauthorized,(await http.GetAsync(route)).StatusCode);
+                Assert.Equal(HttpStatusCode.Unauthorized,(await http.GetAsync(route+"/directories")).StatusCode);
                 http.DefaultRequestHeaders.Add("Origin",http.BaseAddress!.GetLeftPart(UriPartial.Authority));
                 Assert.Equal(HttpStatusCode.Unauthorized,(await http.PutAsJsonAsync(route,new{workspacePath=chosen})).StatusCode);
                 Assert.Equal(HttpStatusCode.OK,(await http.PostAsJsonAsync("/api/dashboard/login",new{password="fixture only password 96834"})).StatusCode);
@@ -39,6 +58,9 @@ public sealed class ProjectWorkingFolderTests:IDisposable
                 var relativeSegments=Path.Combine(chosen,"..",Path.GetFileName(chosen))+Path.DirectorySeparatorChar;
                 var saved=await http.PutAsJsonAsync(route,new{workspacePath=relativeSegments});Assert.Equal(HttpStatusCode.OK,saved.StatusCode);
                 Assert.Equal(chosen,(await saved.Content.ReadFromJsonAsync<ProjectWorkingFolderEndpoints.WorkingFolder>())!.WorkspacePath);
+                Assert.Equal(HttpStatusCode.OK,(await http.GetAsync(route+"/directories?path="+Uri.EscapeDataString(_root))).StatusCode);
+                Assert.Equal(HttpStatusCode.Conflict,(await http.PutAsJsonAsync(route+"/change",new{workspacePath=chosen,expectedWorkspacePath=(string?)null,participants=Array.Empty<NativeDestination>(),expectedPolicyVersion=0})).StatusCode);
+                Assert.Equal(HttpStatusCode.OK,(await http.PutAsJsonAsync(route+"/change",new{workspacePath=chosen,expectedWorkspacePath=chosen,participants=Array.Empty<NativeDestination>(),expectedPolicyVersion=0})).StatusCode);
                 foreach(var bad in new[]{"relative-folder",Path.Combine(_root,"does-not-exist"),"https://example.com/work",new string('x',4097),"\\\\server\\share","//server/share"})
                 {
                     Assert.Equal(HttpStatusCode.BadRequest,(await http.PutAsJsonAsync(route,new{workspacePath=bad})).StatusCode);
@@ -48,6 +70,7 @@ public sealed class ProjectWorkingFolderTests:IDisposable
                 Assert.Equal(chosen,(await http.GetFromJsonAsync<ProjectWorkingFolderEndpoints.WorkingFolder>(route))!.WorkspacePath);
                 var foreignRoute="/api/operator/projects/"+foreign.ProjectId+"/working-folder";
                 Assert.Equal(HttpStatusCode.Forbidden,(await http.GetAsync(foreignRoute)).StatusCode);
+                Assert.Equal(HttpStatusCode.Forbidden,(await http.GetAsync(foreignRoute+"/directories")).StatusCode);
                 Assert.Equal(HttpStatusCode.Forbidden,(await http.PutAsJsonAsync(foreignRoute,new{workspacePath=chosen})).StatusCode);
                 Assert.Equal(HttpStatusCode.NotFound,(await http.GetAsync("/api/operator/projects/missing/working-folder")).StatusCode);
                 Assert.DoesNotContain(chosen,await http.GetStringAsync("/api/operator/projects"));

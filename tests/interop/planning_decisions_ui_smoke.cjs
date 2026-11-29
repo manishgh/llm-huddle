@@ -15,7 +15,7 @@ const poll=result=>result.timers.filter(fn=>fn.toString().includes('!stillCurren
  assert.equal(approve.hidden,true);assert.equal(approve.disabled,true);
  const feedback=named(result,'Request changes').parentElement,more=named(result,'More options').parentElement,budget=named(result,'Planning alerts').parentElement;
  assert.equal(Boolean(feedback.open),false);assert.equal(Boolean(more.open),false);assert.equal(budget.hidden,true);
- assert.equal(named(result,'Stop huddle').parentElement,more);assert.equal(named(result,'What should change?').parentElement,feedback);
+ assert.equal(named(result,'Stop thread').parentElement,more);assert.equal(named(result,'What should change?').parentElement,feedback);
  const reason=inside(result).find(n=>n.tagName==='textarea');feedback.open=true;reason.value='Keep this feedback while the plan changes.';
  for(const n of [approve,review,reason,...inside(result).filter(n=>n.tagName==='a'||n.tagName==='h3')])n.focus=()=>{result.context.document.activeElement=n};
  reason.focus();data.planning.huddle.allAccepted=true;data.planning.huddle.participants[1].acceptedRevision=2;await poll(result);
@@ -31,8 +31,8 @@ const poll=result=>result.timers.filter(fn=>fn.toString().includes('!stillCurren
  assert.equal(all(result).filter(n=>n.textContent==='Open work thread').length,1,'The prominent work link is not repeated in the rail');
  assert.equal(panel.getAttribute('aria-busy'),'false');assert.equal(named(result,'Revision 3').getAttribute('role'),'status');
  const closedData=fixture();closedData.planning.huddle.state='Stopped';const closed=await scenario('#project/one/huddle/plan',true,closedData);
- assert(named(closed,'Huddle stopped'));assert.equal(named(closed,'Back to project').hidden,false);assert.equal(named(closed,'More options').parentElement.hidden,true);assert.equal(named(closed,'Request changes').parentElement.hidden,true);
- await named(closed,'Stop huddle').onclick();assert.equal(posts(closed).length,0);
+ assert(named(closed,'Thread stopped'));assert.equal(named(closed,'Back to project').hidden,false);assert.equal(named(closed,'More options').parentElement.hidden,true);assert.equal(named(closed,'Request changes').parentElement.hidden,true);
+ await named(closed,'Stop thread').onclick();assert.equal(posts(closed).length,0);
  const paidData=fixture();paidData.planning.budget={limitUsd:1,reservedUsd:.25,calls:2,maxCalls:12,outputCap:512,notices:['The configured planner needs attention.']};const paid=await scenario('#project/one/huddle/plan',true,paidData);
  const paidBudget=named(paid,'API budget · 1 alert').parentElement;assert.equal(paidBudget.hidden,false);assert.equal(Boolean(paidBudget.open),false);assert(named(paid,'The configured planner needs attention.'));
  console.log('Passed scoped decision rail: state-first actions, stable feedback/focus, exact changed-revision review, no duplicate work link, disclosed stop and meaningful API alerts. No live decision or host call.');

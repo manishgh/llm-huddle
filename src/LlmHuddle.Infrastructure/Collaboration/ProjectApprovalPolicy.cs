@@ -84,7 +84,7 @@ public sealed partial class PlanningHuddleStore
     {
         ApprovalSchema(db,tx);var policy=Policy(db,tx,project);var h=Owner(db,tx,project,huddleId);
         if(policy is not {Enabled:true}||policy.PolicyId!=policyId||policy.Version!=policyVersion||policy.OwnerUserId!=Environment.UserName||h.Revision!=revision||
-            h.State is not (PlanningHuddleState.Planning or PlanningHuddleState.ChangesRequested)||h.PlanningExpiresAtUtc<=_clock.GetUtcNow()||!h.AllAccepted||h.RequiresFreshApproval||MovedWithoutManualApproval(db,tx,h)||
+            h.State is not (PlanningHuddleState.Planning or PlanningHuddleState.ChangesRequested)||h.PlanningExpiresAtUtc<=_clock.GetUtcNow()||!h.AllAccepted||h.RequireManualApproval||h.RequiresFreshApproval||MovedWithoutManualApproval(db,tx,h)||
             h.CreatedAtUtc<=policy.EffectiveFromUtc||Conversation(db,tx,h).Events.FirstOrDefault(e=>e.Kind=="huddle.created") is not {} creation||creation.Sequence<=policy.EffectiveAfterSequence||!SameApprovalParticipants(h,policy)||routing.Count!=policy.Participants.Count||
             !policy.Participants.All(scope=>routing.Any(d=>WithinApprovalScope(scope,d)))||currentDefaults is not null&&!policy.Participants.All(scope=>currentDefaults.Any(d=>WithinApprovalScope(scope,d))))return null;
         h=h with{State=PlanningHuddleState.Approved,UpdatedAtUtc=_clock.GetUtcNow()};Save(db,tx,h);

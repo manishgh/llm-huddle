@@ -1,8 +1,7 @@
 'use strict';
 
 function connectedProjectName(projectId) {
-  const link=Array.from($('projects').children).find(item=>item.getAttribute('href')===fragment('project',projectId));
-  return link?.querySelector('strong')?.textContent || 'This project';
+  return workspaceProjectItems.find(project=>project.projectId===projectId)?.name || 'This project';
 }
 function connectionIsRevoked(connection) { return connection.revoked===true || Boolean(connection.revokedAtUtc); }
 function registeredChatLabel(chat, ambiguous=false) {

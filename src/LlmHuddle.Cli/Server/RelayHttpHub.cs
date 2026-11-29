@@ -233,7 +233,7 @@ public static class RelayHttpHub
                     }
                 }
                 var dashboardAsset = ctx.Request.Method == "GET" && (path == "/assets/xterm.js" || path == "/assets/xterm.css" ||
-                    path == "/assets/xterm-LICENSE.txt" || path == "/assets/managed-sessions.js" || path == "/assets/dashboard.css" || path == "/assets/connected-chats.js" || path == "/assets/planning-huddles.js" || path == "/assets/workspace-refresh.js" || path == "/assets/native-projects.js" || path == "/assets/project-access.js");
+                    path == "/assets/xterm-LICENSE.txt" || path == "/assets/managed-sessions.js" || path == "/assets/dashboard.css" || path == "/assets/connected-chats.js" || path == "/assets/planning-huddles.js" || path == "/assets/workspace-refresh.js" || path == "/assets/native-projects.js" || path == "/assets/project-access.js" || path == "/assets/project-folder-settings.js");
                 var publicRoute = !operatorRoute && (path == "/.well-known/agent.json" || path == "/.well-known/agent-card.json" ||
                     path == "/" && IsPublicLandingAllowed() || dashboardRoute || dashboardAsset);
                 if (publicRoute) { await next(); return; }

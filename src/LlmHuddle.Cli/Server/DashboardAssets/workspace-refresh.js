@@ -14,14 +14,29 @@ function workspaceReconcileRows(container,items,keyOf,make,update,emptyMessage) 
   ordered.forEach((row,index)=>{if(container.children[index]!==row&&row!==focused)container.insertBefore(row,container.children[index]||null)});
   if(!ordered.length&&!container.children.length&&emptyMessage)empty(container,emptyMessage);
 }
-function workspaceUpdateSidebar() {
-  workspaceReconcileRows($('projects'),workspaceProjectItems,item=>item.projectId,
-    ()=>{const link=node('a',undefined,'nav-link');link.append(node('strong'));return link},
-    (link,project)=>{link.href=fragment('project',project.projectId);link.children[0].textContent=project.name;link.title=project.name+(project.branch?' · '+project.branch:'');const parts=location.hash.slice(1).split('/').map(decodeURIComponent);if(parts[0]==='project'&&parts[1]===project.projectId)link.setAttribute('aria-current','page');else link.removeAttribute('aria-current')},
-    'No projects yet. Projects created by your connected agents appear here.');
-  projectOffset=workspaceProjectNext;$('more-projects').hidden=workspaceProjectNext===null;
-  for(const listener of workspaceProjectSubscribers)if(listener(workspaceOverviewProjects())===false)workspaceProjectSubscribers.delete(listener);
+const workspaceThreadLists=new Map(),workspaceExpandedProjects=new Set();
+function workspaceThreadState(id){if(!workspaceThreadLists.has(id))workspaceThreadLists.set(id,{items:[],ready:false,flight:null});return workspaceThreadLists.get(id)}
+function workspaceThreadHeading(thread) {
+  const source = thread.title?.trim() || thread.summary?.trim() || thread.goal?.trim();
+  if (!source) return 'Untitled thread';
+  const line = source.split(/[\r\n]/, 1)[0].replace(/^#{1,6}\s+/, '').replace(/\s+/g, ' ');
+  const firstSentence = line.split(/(?<=[.!?])\s/, 1)[0];
+  const characters = Array.from(firstSentence);
+  if (characters.length <= 52) return firstSentence;
+  const subject = firstSentence.split(/\s+(?:that|which)\s+/i, 1)[0];
+  if (subject.length >= 12 && subject.length <= 52) return subject;
+  const prefix = characters.slice(0, 51).join('');
+  return (prefix.replace(/\s+\S*$/, '') || prefix) + '…';
 }
+function workspaceUpdateThreadRows(id,mount){const state=workspaceThreadState(id);workspaceReconcileRows(mount,state.items,item=>(item.huddle||item).huddleId,()=>node('a',undefined,'nav-link project-thread'),(link,item)=>{const h=item.huddle||item;link.href=fragment('project',id,'huddle',h.huddleId);link.textContent=workspaceThreadHeading(h);link.title=link.textContent;const parts=location.hash.slice(1).split('/').map(decodeURIComponent);if(parts[0]==='project'&&parts[1]===id&&parts[2]==='huddle'&&parts[3]===h.huddleId)link.setAttribute('aria-current','page');else link.removeAttribute('aria-current')},state.ready?'No threads yet.':'Loading threads…')}
+async function workspaceRefreshThreads(id){if(!signedIn||!workspaceIsVisible())return;const state=workspaceThreadState(id);if(state.flight)return state.flight;const epoch=workspaceProjectEpoch;state.flight=(async()=>{try{const result=await api('/projects/'+encodeURIComponent(id)+'/huddles');if(!signedIn||epoch!==workspaceProjectEpoch)return;state.items=result.items||[];state.ready=true;workspaceUpdateSidebar()}catch{/* Retain rows and retry next refresh. */}})().finally(()=>state.flight=null);return state.flight}
+function workspaceUpdateSidebar(){
+workspaceReconcileRows($('projects'),workspaceProjectItems,item=>item.projectId,
+()=>{const row=node('div',undefined,'project-nav-row'),head=node('div',undefined,'project-nav-head'),toggle=node('button',undefined,'project-disclosure'),link=node('a',undefined,'nav-link'),panel=node('div',undefined,'project-thread-panel'),label=node('h3','Threads','project-thread-heading'),start=node('a','+ New thread','nav-link project-new-thread'),list=node('div');toggle.type='button';link.append(node('strong'));append(head,toggle,link);append(panel,label,start,list);append(row,head,panel);return row},
+(row,project)=>{const head=row.children[0],toggle=head.children[0],link=head.children[1],panel=row.children[1],start=panel.children[1],list=panel.children[2],id=project.projectId,expanded=workspaceExpandedProjects.has(id);row.dataset.projectId=id;link.href=fragment('project',id);link.children[0].textContent=project.name;link.title='Open '+project.name+' project overview';panel.id='project-threads-'+id;panel.hidden=!expanded;toggle.textContent=expanded?'▾':'▸';toggle.setAttribute('aria-label',(expanded?'Collapse':'Expand')+' threads for '+project.name);toggle.setAttribute('aria-expanded',String(expanded));toggle.setAttribute('aria-controls',panel.id);toggle.onclick=async()=>{if(workspaceExpandedProjects.has(id))workspaceExpandedProjects.delete(id);else workspaceExpandedProjects.add(id);workspaceUpdateSidebar();if(workspaceExpandedProjects.has(id))await workspaceRefreshThreads(id)};start.href=fragment('project',id,'start-huddle');start.setAttribute('aria-label','New thread in '+project.name);const parts=location.hash.slice(1).split('/').map(decodeURIComponent);if(parts[0]==='project'&&parts[1]===id&&!parts[2])link.setAttribute('aria-current','page');else link.removeAttribute('aria-current');if(parts[0]==='project'&&parts[1]===id&&parts[2]==='start-huddle')start.setAttribute('aria-current','page');else start.removeAttribute('aria-current');if(expanded)workspaceUpdateThreadRows(id,list)},'No projects yet. Projects created by your connected agents appear here.');
+projectOffset=workspaceProjectNext;$('more-projects').hidden=workspaceProjectNext===null;$('nav-start-huddle').hidden=workspaceProjectItems.length>0;for(const listener of workspaceProjectSubscribers)if(listener(workspaceOverviewProjects())===false)workspaceProjectSubscribers.delete(listener)
+}
+async function workspaceRefreshVisibleThreads(){const ids=new Set(workspaceExpandedProjects),parts=location.hash.slice(1).split('/').map(decodeURIComponent);if(parts[0]==='project'&&parts[1])ids.add(parts[1]);await Promise.all(Array.from(ids,workspaceRefreshThreads))}
 function workspaceOverviewProjects(){return {items:workspaceProjectItems.slice(0,8),nextOffset:workspaceProjectItems.length>8||workspaceProjectNext!==null?8:null}}
 function workspaceSubscribeProjects(listener){workspaceProjectSubscribers.add(listener);return()=>workspaceProjectSubscribers.delete(listener)}
 function workspaceRefreshProjects(force=false) {
@@ -43,9 +58,9 @@ function workspaceRefreshProjects(force=false) {
 async function workspaceLoadProjects(offset){workspaceProjectsWanted=offset===0?30:Math.max(workspaceProjectsWanted,(offset||0)+30);await workspaceRefreshProjects(true)}
 function workspaceSetProjectListUpdater(updater){workspaceProjectListUpdater=updater;return()=>{if(workspaceProjectListUpdater===updater)workspaceProjectListUpdater=null}}
 function workspaceClearProjectListUpdater(){workspaceProjectListUpdater=null}
-async function workspaceRefreshTick(){if(!signedIn||!workspaceIsVisible())return;try{await workspaceRefreshProjects();if(signedIn&&workspaceIsVisible()&&workspaceProjectListUpdater)await workspaceProjectListUpdater()}catch{/* Keep existing content on transient failures. Authentication errors use api()'s sign-out path. */}finally{workspaceScheduleRefresh()}}
+async function workspaceRefreshTick(){if(!signedIn||!workspaceIsVisible())return;try{await workspaceRefreshProjects();await workspaceRefreshVisibleThreads();if(signedIn&&workspaceIsVisible()&&workspaceProjectListUpdater)await workspaceProjectListUpdater()}catch{/* Keep existing content on transient failures. Authentication errors use api()'s sign-out path. */}finally{workspaceScheduleRefresh()}}
 function workspaceScheduleRefresh(){if(workspaceRefreshTimer)clearTimeout(workspaceRefreshTimer);workspaceRefreshTimer=null;if(signedIn&&workspaceIsVisible())workspaceRefreshTimer=setTimeout(workspaceRefreshTick,5000)}
 function workspaceStartRefresh(){workspaceScheduleRefresh()}
-function workspaceStopRefresh(){if(workspaceRefreshTimer)clearTimeout(workspaceRefreshTimer);workspaceRefreshTimer=null;workspaceProjectEpoch++;workspaceProjectFlight=null;workspaceProjectItems=[];workspaceProjectsReady=false;workspaceProjectsWanted=30;workspaceProjectNext=null;workspaceProjectSubscribers.clear();workspaceClearProjectListUpdater()}
+function workspaceStopRefresh(){if(workspaceRefreshTimer)clearTimeout(workspaceRefreshTimer);workspaceRefreshTimer=null;workspaceProjectEpoch++;workspaceProjectFlight=null;workspaceProjectItems=[];workspaceProjectsReady=false;workspaceProjectsWanted=30;workspaceProjectNext=null;workspaceProjectSubscribers.clear();workspaceThreadLists.clear();workspaceExpandedProjects.clear();workspaceClearProjectListUpdater()}
 document.addEventListener?.('visibilitychange',()=>{if(!workspaceIsVisible()){if(workspaceRefreshTimer)clearTimeout(workspaceRefreshTimer);workspaceRefreshTimer=null}else if(signedIn)workspaceRefreshTick()});
 window.addEventListener('focus',()=>{if(signedIn&&workspaceIsVisible())workspaceRefreshTick()});

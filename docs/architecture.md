@@ -2,9 +2,11 @@
 
 One local `llm-huddle serve` process hosts the dashboard and the agent endpoints for a workspace. An agent host such as Antigravity runs the model. Huddle routes invitations, records what participants say and enforces the owner’s decision. Several projects can share one node. Each project can contain several huddles.
 
-The sidebar lists projects. Each project page lists its huddles, including each huddle’s goal and the work threads for its approved revisions. A project can hold reusable chat destinations and an optional standing approval for future huddles with matching participants and access. Moving a huddle preserves its recorded history and requires fresh approval for work under the new project.
+The dashboard calls a planning huddle a thread. Each project expands to show its threads by goal and a link to create another. The protocol and stored identifiers use huddle. Each project page lists its huddles, including each huddle’s goal and the work threads for its approved revisions. A project can hold reusable chat destinations and an optional standing approval for future huddles with matching participants and access. Moving a huddle preserves its recorded history and requires fresh approval for work under the new project.
 
 ## Follow a planning invitation
+
+A huddle created with a one-off work setup records its manual-approval requirement at creation. The standing-approval runner and the transactional approval check both enforce that choice, including while the dashboard is still saving the participant destinations.
 
 The Codex dispatch runner works across projects. Carbon’s `work-bridge` uses one authenticated Antigravity sidecar to deliver to existing chats. It matches an enabled project connection, confirmed native chat ID, saved project folder and explicit work selection before calling the host. Both dispatch paths recheck revision approval and use the durable per-participant dispatch receipt. [Configure the work bridge](automatic-replies.md#start-selected-chats-on-dashboard-approval)
 

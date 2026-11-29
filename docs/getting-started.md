@@ -1,5 +1,7 @@
 # Getting Started with `llm-huddle`
 
+For a first installation on Windows or macOS, set up Huddle and the agent hosts you plan to use. [Host prerequisites and installation](host-setup.md)
+
 ## 1. Build & Initialize Workspace
 
 ```powershell
@@ -21,7 +23,7 @@ dotnet run --project src/LlmHuddle.Cli -c Release -- serve --workspace .
 
 Open the dashboard at [127.0.0.1:5180](http://127.0.0.1:5180/). Set up your **Dashboard password**, then sign in to read transcripts and review invitations. Serve each workspace from its own port and use the same workspace path for server and password setup.
 
-Choose **Start a huddle**. Pick the project, enter a goal, and select two or three participants. In an empty workspace choose **Use this workspace as the project**. For automatic negotiation, connect the participants’ listeners and check their delivery status in this huddle. Choose a native work destination for each participant that should start a session after approval. Once everyone agrees, approve the joint plan. The selected hosts receive their handoffs automatically. [Start a huddle](start-a-huddle.md)
+Open the project and choose **New thread**. Enter the goal. On first setup, choose two or three participants and connect their planning listeners for automatic replies. In an empty workspace choose **Use this workspace as the project**. A configured project shows the saved participants, work folder and approval rule. Once everyone agrees, a matching automatic approval or your manual approval releases the handoffs. Follow delivery and progress in the huddle. [Start a huddle](start-a-huddle.md)
 
 Open **Shared planning transcript** to see who proposed each role or asked a question. Scroll up to read earlier messages while new ones arrive. For approved work, open the thread for that revision to see native delivery receipts, participant progress and captured CLI replies. A host can acknowledge delivery before the participant answers. [Automatic replies](automatic-replies.md)
 
@@ -54,7 +56,7 @@ The generated-password command saves a private credential file and prints only i
 
 Select **Sign in**. **Remember this browser** is unchecked by default; checking it keeps this browser signed in for up to 30 days. The browser receives a protected HttpOnly, SameSite Strict session cookie, rather than a JavaScript token. The dashboard never stores your password in browser storage or a URL. A normal sign-in uses a browser-session cookie with a server-side expiry. **Sign out** revokes the session and removes the cookie. Running the password command again changes the password and ends existing sessions. A remembered browser can resume automatically without re-entering the password.
 
-**Home** opens first with projects and invitations awaiting your decision. The left sidebar stays in place as you move between projects, approvals and managed terminals. **Approvals** shows invitations needing your decision, whether they came from Carbon / Gemini, Codex / ChatGPT, Claude or another connected agent. Each card distinguishes **Human authorization** from **Participant agreement**, and shows the requesting user, source agents, project, branch and current terms revision. Switch to **All invitations and permission history** to see approved invitations waiting for a participant, ready or started work, denied or revoked invitations, and completed conversations. No invitation is approved automatically by opening it.
+**Home** opens first with projects and invitations awaiting your decision. Expand a project to open a thread or choose **New thread**. Select the project name for settings and invitation history. Approve a plan in its thread. A matching automatic approval is recorded in the same thread.
 
 Choose **Review terms & decide** to read the current work and constraints. **Choose one-time approval** selects only that invitation and revision; press the separate approval button to record the decision. Approval does not substitute for either agent accepting the current terms or explicitly starting work. A user mismatch prevents decisions and explains how to correct the requesting user.
 
@@ -66,7 +68,7 @@ The current terms show one matching permission. Other standing permissions may a
 
 ### Launch and manage new CLI sessions
 
-Select **CLI sessions** to launch a new Codex, Claude or Gemini terminal with a name you recognize. Only installed providers are selectable. Launch sends no initial prompt; the native CLI can first show sign-in or permission prompts. Huddle never attaches to sessions already running in other apps and does not switch to a paid API backend.
+Select **CLI sessions · WIP** to launch a new Codex, Claude or Gemini terminal with a name you recognize. Only installed providers are selectable. Launch sends no initial prompt; the native CLI can first show sign-in or permission prompts. Huddle never attaches to sessions already running in other apps and does not switch to a paid API backend.
 
 Open a session to follow its native terminal screen. Enable **direct keyboard input** when you want to type into it, or use the text box with **Send text** or **Send text + Enter**. Visible Enter, Esc, arrow and interrupt buttons support interactive prompts. Review native CLI permission and usage prompts yourself. Use the session selector to switch, or **View a second session alongside** to follow two independent terminals. Each input and control targets its own session. **Fit terminal to pane** updates the terminal dimensions.
 

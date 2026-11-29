@@ -39,8 +39,8 @@ public sealed class NativeDestinationTests:IDisposable
     [InlineData("new", false)]
     public void ProgressPermissionMatchesApprovedCodexProjectAgentAndFolder(string mode,bool edits)
     {
-        var adapter=new InstalledCliNativeAdapter("codex","fixture",_root,
-            progressGrants:[new("project-one","participant",_root)]);
+        var store=new NativeDestinationStore(Db,configuredProgress:[new("project-one","participant",_root)]);
+        var adapter=new InstalledCliNativeAdapter("codex","fixture",_root,allowsProgress:store.AllowsCodexProgress);
         var d=new NativeDestination("participant","codex",mode,mode=="existing"?Key():null,_root,"pending","",AllowWorkspaceEdits:edits);
         var scope=new NativeDispatchScope("project-one","huddle","participant",1);
         const string setting="mcp_servers.llm-huddle.tools.huddle_plan_discuss.approval_mode=\"approve\"";
@@ -52,6 +52,13 @@ public sealed class NativeDestinationTests:IDisposable
         Assert.DoesNotContain(setting,adapter.Arguments(d with {AgentId="other"},"Work",scope with {AgentId="other"}));
         Assert.DoesNotContain(setting,adapter.Arguments(d with {WorkspacePath=Path.Combine(_root,"child")},"Work",scope));
         Assert.DoesNotContain(setting,adapter.Arguments(d,"Work"));
+        Assert.True(Assert.Single(store.ListCodexProgress("project-one")).Enabled);
+        store.SetCodexProgress("project-one","participant",_root,false);
+        Assert.DoesNotContain(setting,adapter.Arguments(d,"Work",scope));
+        var reopened=new NativeDestinationStore(Db,configuredProgress:[new("project-one","participant",_root)]);
+        Assert.False(Assert.Single(reopened.ListCodexProgress("project-one")).Enabled);
+        reopened.SetCodexProgress("project-one","participant",_root,true);
+        Assert.Contains(setting,adapter.Arguments(d,"Work",scope));
     }
 
     private sealed class Adapter:INativeHostAdapter

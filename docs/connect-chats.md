@@ -1,6 +1,6 @@
 # Connect two existing chats
 
-For a fresh conversation with Codex, Gemini or Claude, choose **Start a huddle** and select the participants by name. Use the steps below when access must belong to two specific native chats. [Start a huddle](start-a-huddle.md)
+For a fresh conversation with Codex, Gemini or Claude, choose **New thread** and select the participants by name. Use the steps below when access must belong to two specific native chats. [Start a huddle](start-a-huddle.md)
 
 Open **Connect chats** in the desktop dashboard and choose the project. The picker lists the chats enrolled with this Huddle node. You can choose a chat from a different branch or project hint. Your approval names the project where the two chats will collaborate.
 

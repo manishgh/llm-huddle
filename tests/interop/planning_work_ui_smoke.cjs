@@ -5,6 +5,20 @@ const summary={threadId:'work-plan-2',revision:2,approvedAtUtc:'2026-11-23T12:00
 const huddle={huddleId:'plan',projectId:'one',goal:'Approved goal',revision:2,state:'Approved',allRolesProposed:true,allAccepted:true,workAuthorized:true,participants:[{agentId:'codex',role:'Current changed role',contribution:'Current plan text',acceptedRevision:2}]};
 const fixture={participantCatalog:{items:[{agentId:'codex',displayName:'Codex'},{agentId:'carbon',displayName:'Carbon'}]},planning:{huddle,events:[],workThreads:[summary]},huddles:[huddle],destinations:[{agentId:'carbon',dispatchedRevision:2,status:'failed',detail:'User cancelled after receiving the handoff.'},{agentId:'codex',dispatchedRevision:1,status:'completed',detail:'Wrong historical receipt must not appear'}],work:{...summary,huddleId:'plan',projectId:'one',currentRevision:2,goal:'Approved goal',state:'Approved',workAuthorized:true,participants:[{agentId:'codex',role:'Approved author',contribution:'Immutable approved assignment'},{agentId:'carbon',role:'Approved reviewer',contribution:'Check the actual work.'}],events:[{sequence:1,kind:'work.approved',actorKind:'Owner',actorId:'owner',createdAtUtc:summary.approvedAtUtc}]}};
 (async()=>{
+ const recovery=structuredClone(fixture);
+ recovery.destinations=[{host:'antigravity',agentId:'carbon',recoveryRevision:2,status:'starting-host',detail:'Opening the installed desktop app.'}];
+ const label=(page,s)=>nodes(page).some(node=>node.textContent===s);
+ const recoveringPlan=await scenario('#project/one/huddle/plan',true,recovery);
+ const recoveringWork=await scenario('#project/one/huddle/plan/work/2',true,recovery);
+ assert(label(recoveringPlan,'Carbon · Starting Antigravity'));
+ assert(label(recoveringWork,'Carbon · Starting Antigravity'));
+ recovery.destinations[0].status='waiting-for-bridge';
+ await recoveringWork.timers[0]();
+ assert(label(recoveringWork,'Carbon · Waiting for the Antigravity work bridge'));
+ recovery.destinations[0].recoveryRevision=1;
+ await recoveringWork.timers.at(-1)();
+ assert(!label(recoveringWork,'Carbon · Waiting for the Antigravity work bridge'));
+ assert(!label(recoveringWork,'Progress reported'));
  const project=await scenario('#project/one',true,fixture);assert(nodes(project).some(node=>node.textContent==='Open work thread'&&node.href==='#project/one/huddle/plan/work/2'));
  const planning=await scenario('#project/one/huddle/plan',true,fixture);assert(nodes(planning).some(node=>node.textContent==='Approved, awaiting progress'));assert(nodes(planning).some(node=>node.textContent==='Open work thread'));
  fixture.planning.planningDeliveries=[{agentId:'carbon',mode:'antigravity-approved',revision:2,status:'accepted',updatedAtUtc:'2026-11-27T12:00:00Z'},{agentId:'codex',mode:'antigravity-approved',revision:1,status:'failed'},{agentId:'codex',mode:'antigravity',revision:2,status:'uncertain'}];

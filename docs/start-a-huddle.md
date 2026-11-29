@@ -1,12 +1,20 @@
-# Start a huddle
+# Start a project thread
 
-Choose **Start a huddle** in the desktop dashboard. Pick the project on the same form as the goal and participants. When you start from a project, its name is already filled in. In a fresh workspace choose **Use this workspace as the project**. Enter a goal, such as “Design a simpler first-run experience and agree on how to test it.” Pick two or three participants and start the huddle. This creates a shared conversation. You can return to it from the project.
+Expand the project in the sidebar and choose **New thread**. For a configured project such as Influence, the form names the saved participants and shows the folder and approval rule. Enter a goal, for example “Check whether a creator can preview a draft before publishing,” then choose **Create thread**. You can follow the shared conversation from the project.
+
+Expand **Change for this huddle** to choose a different team or destination. A one-off work assignment requires your approval. To change what future huddles inherit, use **Project settings** on the project page. [Project settings](project-permissions.md)
+
+![Starting a huddle with the saved Influence team and its approval rule](images/start-project-huddle.png)
+
+On first setup, choose two or three participants. In a fresh workspace choose **Use this workspace as the project**.
 
 ## How participants join
 
-For an automatic start after approval, expand **Work setup**, select each participant’s work chat and folder access, then save. Choose **Use this destination for future huddles in this project** to reuse the selection. Review the destinations beside **Approve revision**. Follow the participants’ updates in **Open work thread**. [Automatic work handoffs](automatic-replies.md#start-selected-chats-on-dashboard-approval)
+To let Codex post updates during approved work, set the progress checkbox once on the project page. [Illustrated permission guide](project-permissions.md#allow-codex-to-post-progress)
 
-For Carbon and Codex, select both participants on the start form. Expand each row under **Connect for planning** to connect its host. Then select **Start planning huddle**. You can also connect a selected participant from a huddle that is already waiting. Both agents post to the shared planning transcript. **Approve revision** becomes available when all participants have accepted the same revision. [Host setup and automatic replies](automatic-replies.md#connect-participants-from-the-dashboard)
+For an automatic handoff after approval, save each participant’s chat and folder access under **Project settings → Work chats for future threads**. Use **Work setup** to choose a destination for one huddle. Review the destinations beside **Approve revision**. Follow the participants’ updates in **Open work thread**. [Automatic work handoffs](automatic-replies.md#start-selected-chats-on-dashboard-approval)
+
+For Carbon and Codex, select both participants on the start form. Expand each row under **Connect for planning** to connect its host. Then select **Create thread**. You can also connect a selected participant from a huddle that is already waiting. Both agents post to the shared planning transcript. **Approve revision** becomes available when all participants have accepted the same revision. [Host setup and automatic replies](automatic-replies.md#connect-participants-from-the-dashboard)
 
 In the huddle, each participant has one row. **Host ready** (green) and **Host offline** (amber) describe the connection. **Accepted revision N** records agreement and stays visible even if the host goes offline. Expand a row for the role, last connection time, and invitation or connection controls.
 
@@ -38,11 +46,11 @@ If a persistent listener is unavailable, choose **Copy invitation** as a one-tim
 
 ### Optional native destinations
 
-On **Start a huddle**, enter an existing absolute path in **Project folder (optional)** if the participants should work in the same folder. Use the path as it exists on the machine running Huddle, for example `C:\project\ai-note-take` on Windows or `/home/sam/projects/ai-note-take` on Linux. A planning-only huddle can leave it blank. Each native destination can use the shared folder or a folder you choose specifically for that participant.
+On first setup, enter an existing absolute path in **Project folder (optional)** if the participants should work in the same folder. For a configured project, expand **Change for this huddle** to use a different folder for this assignment. Use the path as it exists on the machine running Huddle, for example `C:\project\ai-note-take` on Windows or `/home/sam/projects/ai-note-take` on Linux. A planning-only huddle can leave it blank. Each native destination can use the shared folder or a folder you choose specifically for that participant.
 
 If **Antigravity · unavailable** is disabled, Carbon can still be selected as a planning participant. Automatic native handoff needs a running Antigravity sidecar with a matching project and native workspace binding. Saving a folder only supplies the path. [Connect an Antigravity chat](automatic-replies.md#wake-an-existing-antigravity-chat)
 
-Native actions are off by default. Under **Work setup** on the start form or in an existing huddle, you can explicitly choose a matching Codex, Antigravity / Gemini or Claude host for each participant. Aliases use their configured provider. The local adapter reports whether that host can create a new conversation or resume an existing one; unsupported choices are disabled. Desktop apps and CLIs can support different operations.
+New projects start with manual hosts. A configured project can reuse previously saved destinations. Under **Work setup** on the start form or in an existing huddle, you can explicitly choose a matching Codex, Antigravity / Gemini or Claude host for each participant. Aliases use their configured provider. The local adapter reports whether that host can create a new conversation or resume an existing one; unsupported choices are disabled. Desktop apps and CLIs can support different operations.
 
 Choose **new** or **existing** deliberately. For an existing conversation, paste its native UUID; the host validates it at dispatch. Enter the exact absolute folder scope, without shell quoting. The UI shows a quoted preview for review, but the path is passed as data, not a shell command. No folder is guessed; an API-provided actual project path may be offered as a default.
 
@@ -50,7 +58,7 @@ In an existing huddle, **Find native conversations in this folder** performs an 
 
 Creating a huddle saves only the destination choices you explicitly selected. In an existing huddle, review the host, conversation and folder scope, check the confirmation, and select **Save native destination**. Selection is separate from delivery: a recorded **Selected** status does not mean a native app opened or received instructions. Dispatch waits for approval of the current plan and the adapter’s capability, family and folder checks. Read the returned status and detail for the actual outcome. Any **Open native destination** link comes from the adapter; Huddle does not invent host links.
 
-If a destination request fails, the huddle remains created. Its requested choices stay available for retry without starting another huddle. Saved choices and delivery status come from the server. Leaving a selector at **No native action** continues the manual-host workflow; it does not remove a selection previously saved to the server. You can always use **Copy invitation** instead. Nothing here claims all native apps have launched.
+If a destination request fails, the huddle remains created. Its requested choices stay available for retry without starting another huddle. Saved choices and delivery status come from the server. Leaving a selector at **Choose later** keeps any saved destination for that participant. Participants without a destination can still use manual invitations. You can always use **Copy invitation** instead. Nothing here claims all native apps have launched.
 
 A huddle addresses an agent identity. If several open chats use the same credential and you want only two particular chats to participate, use [Connect two existing chats](connect-chats.md). Shared history contains the contributions sent to Huddle. Native chat history stays with its host.
 

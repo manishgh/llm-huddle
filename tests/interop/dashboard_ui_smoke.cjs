@@ -8,6 +8,7 @@ const connectedChats=fs.readFileSync(path.join(__dirname,'../../src/LlmHuddle.Cl
 const planningHuddles=fs.readFileSync(path.join(__dirname,'../../src/LlmHuddle.Cli/Server/DashboardAssets/planning-huddles.js'),'utf8');
 const workspaceRefresh=fs.readFileSync(path.join(__dirname,'../../src/LlmHuddle.Cli/Server/DashboardAssets/workspace-refresh.js'),'utf8');
 const nativeProjects=fs.readFileSync(path.join(__dirname,'../../src/LlmHuddle.Cli/Server/DashboardAssets/native-projects.js'),'utf8');
+const projectFolder=fs.readFileSync(path.join(__dirname,'../../src/LlmHuddle.Cli/Server/DashboardAssets/project-folder-settings.js'),'utf8');
 const projectAccess=fs.readFileSync(path.join(__dirname,'../../src/LlmHuddle.Cli/Server/DashboardAssets/project-access.js'),'utf8');
 class Element{
  constructor(tag='div'){this.tagName=tag;this.children=[];this.hidden=false;this.value='';this.checked=false;this.textContent='';this.options=[];this.isConnected=true;this.dataset={};this.clientWidth=800;this.handlers={}}
@@ -71,6 +72,7 @@ async function scenario(hash,authenticated,fixture={}){
    else if(url.endsWith('/revoke')&&options.method==='POST'){if(fixture.connections?.[0])fixture.connections[0].revokedAtUtc='2026-11-23T10:00:00Z';body={revoked:true}}
    else if(url.includes('/chat-connections/')&&url.endsWith('/messages'))body={items:fixture.messages||[]};
    else if(url.endsWith('/chat-connections'))body={items:fixture.connections||[]};
+   else if(/\/projects\/[^/]+\/conversations\?/.test(url))body={items:fixture.invitations?.filter(i=>String(i.needsDecision)===new URL(url,'http://fixture').searchParams.get('needsDecision'))||[]};
    else if(url.startsWith('/api/operator/approval-inbox'))body={items:[]};
    else if(url.startsWith('/api/operator/conversations/test/events'))body={items:[{eventId:'msg',kind:'Comment',actorId:'carbon',revision:1,message:'I accept this assignment.'}]};
    else if(url==='/api/operator/conversations/test')body={
@@ -86,7 +88,7 @@ async function scenario(hash,authenticated,fixture={}){
    else body={opened:true};
    return{ok:true,status:200,json:async()=>JSON.parse(JSON.stringify(body))};}
  };
- vm.createContext(context);vm.runInContext(inline[0],context);vm.runInContext(sessions,context);vm.runInContext(connectedChats,context);vm.runInContext(planningHuddles,context);vm.runInContext(workspaceRefresh,context);vm.runInContext(nativeProjects,context);vm.runInContext(projectAccess,context);vm.runInContext(inline[1],context);
+ vm.createContext(context);vm.runInContext(inline[0],context);vm.runInContext(sessions,context);vm.runInContext(connectedChats,context);vm.runInContext(planningHuddles,context);vm.runInContext(workspaceRefresh,context);vm.runInContext(nativeProjects,context);vm.runInContext(projectFolder,context);vm.runInContext(projectAccess,context);vm.runInContext(inline[1],context);
  for(let n=0;n<30;n++)await new Promise(resolve=>setImmediate(resolve));
  return{elements,calls,terminals,location,context,timers};
 }
@@ -101,7 +103,7 @@ if(require.main===module)(async()=>{
  vm.runInContext('managedPaneCleanup()',dual.context);
  const home=await scenario('',true),homeNodes=home.elements.get('view').descendants();
  assert(homeNodes.some(el=>el.tagName==='h2'&&el.textContent==='Workspace overview'));
- assert(homeNodes.some(el=>el.textContent==='Needs your approval'));
+ assert(!homeNodes.some(el=>el.textContent==='Invitations awaiting your decision'));
  const conversation=await scenario('#project/one/conversation/test',true);
  const nodes=conversation.elements.get('view').descendants();
  assert(nodes.some(el=>el.textContent==='Ready to start'));

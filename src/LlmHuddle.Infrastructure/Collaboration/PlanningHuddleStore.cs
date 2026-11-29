@@ -22,6 +22,7 @@ public sealed record PlanningHuddle(string HuddleId, string ProjectId, string Go
     public bool AllAccepted => AllRolesProposed && Participants.All(p => p.AcceptedRevision == Revision);
     public bool WorkAuthorized => State == PlanningHuddleState.Approved;
     public bool RequiresFreshApproval {get;init;}
+    public bool RequireManualApproval {get;init;}
 }
 public sealed record PlanningHuddleEvent(long Sequence, string EventId, string HuddleId, int Revision,
     PlanningActorKind ActorKind, string ActorId, string Kind, string? Message, string? DataJson, DateTimeOffset CreatedAtUtc);
@@ -61,7 +62,8 @@ public sealed partial class PlanningHuddleStore
     }
 
     public PlanningHuddle Create(string projectId, string goal, IReadOnlyList<string> verifiedAgentIds, string requestId,
-        decimal planningBudgetUsd = 0, IReadOnlyDictionary<string, string>? modelProfiles = null, string? initiatingAgentId = null)
+        decimal planningBudgetUsd = 0, IReadOnlyDictionary<string, string>? modelProfiles = null, string? initiatingAgentId = null,
+        bool requireManualApproval = false)
     {
         Text(projectId, 256); Text(goal, 20000); ArgumentNullException.ThrowIfNull(verifiedAgentIds);
         var agents = verifiedAgentIds.Select(Agent).Order(StringComparer.Ordinal).ToArray();
@@ -83,6 +85,8 @@ public sealed partial class PlanningHuddleStore
         }
         object fingerprint=initiatingAgentId is null ? new { projectId, goal, agents, planningBudgetUsd, profiles } :
             new { projectId, goal, agents, planningBudgetUsd, profiles, initiatingAgentId };
+        // Keep the original fingerprint for retries of requests made before manual-only huddles.
+        if (requireManualApproval) fingerprint = new { creation = fingerprint, requireManualApproval };
         return Change(initiatingAgentId is null?"owner.create":"agent.create", requestId, fingerprint, (db, tx) =>
         {
             var existing = All(db, tx).Select(h => Expire(db, tx, h)).ToArray();
@@ -91,7 +95,8 @@ public sealed partial class PlanningHuddleStore
             var now = _clock.GetUtcNow();
             var huddle = new PlanningHuddle(NewId(), projectId, goal, 1, PlanningHuddleState.Planning,
                 agents.Select(id => new PlanningParticipant(id, null, null, null, 0, 0, null)).ToArray(), null, now, now, now.Add(_planningTtl),
-                planningBudgetUsd, new System.Collections.ObjectModel.ReadOnlyDictionary<string, string>(profiles));
+                planningBudgetUsd, new System.Collections.ObjectModel.ReadOnlyDictionary<string, string>(profiles))
+                { RequireManualApproval = requireManualApproval };
             Save(db, tx, huddle); huddle = Event(db, tx, huddle, initiatingAgentId is null?PlanningActorKind.Owner:PlanningActorKind.Agent,
                 initiatingAgentId??Environment.UserName, "huddle.created", null, PlanData(huddle));
             return huddle;

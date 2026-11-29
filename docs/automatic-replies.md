@@ -1,5 +1,19 @@
 # Automatic huddle replies
 
+### Codex progress posts for a project
+
+To let a selected Codex participant post progress during approved work, add a grant to the Huddle server workspace’s `.llm-huddle/config.json` and restart the server. Use the project ID from its dashboard URL, the registered agent ID, and the absolute folder saved for the work destination.
+
+```json
+{
+  "codexProgressGrants": [
+    { "projectId": "<project-id>", "agentId": "codex", "workspacePath": "/absolute/path/to/project" }
+  ]
+}
+```
+
+On each matching work launch, Huddle passes a per-tool approval for `huddle_plan_discuss` to the Codex CLI. The selected folder and edit permissions still apply. The agent supplies the huddle ID and approved revision when posting. Remove the entry and restart the server to revoke it for future launches.
+
 ## Connect participants from the dashboard
 
 On **Start a huddle**, select the participants and expand their rows under **Connect for planning** to connect each host you want to negotiate automatically. The connection applies to that participant in the selected project. It uses the account signed into the native host. Registration, an enabled connection, a reachable host, and a written answer have separate indicators. Open the shared planning transcript to read proposals and agreements.

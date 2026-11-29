@@ -84,7 +84,8 @@ public static class ServiceRegistration
 
         services.AddSingleton<INativeHostAdapter>(_ => new InstalledCliNativeAdapter("codex", InstalledCliNativeAdapter.ResolveInstalled("codex"),
 
-            Path.Combine(Environment.GetEnvironmentVariable("CODEX_HOME") ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".codex"), "sessions")));
+            Path.Combine(Environment.GetEnvironmentVariable("CODEX_HOME") ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".codex"), "sessions"),
+            progressGrants: config.CodexProgressGrants));
 
         services.AddSingleton<INativeHostAdapter>(_ => new InstalledCliNativeAdapter("claude", InstalledCliNativeAdapter.ResolveInstalled("claude"),
 

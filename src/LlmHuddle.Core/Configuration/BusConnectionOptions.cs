@@ -220,8 +220,11 @@ public sealed class ModelBackendProfile
     public decimal OutputUsdPerMillion { get; init; } = 15.00m;
 }
 
+public sealed record CodexProgressGrant(string ProjectId, string AgentId, string WorkspacePath);
+
 public sealed class RelayWorkspaceConfig
 {
+    public List<CodexProgressGrant> CodexProgressGrants { get; set; } = [];
     public LlmHuddle.Core.Caching.ReviewContextPolicy ReviewContextPolicy { get; set; } = new();
     public string BusUri { get; set; } = $"sqlite://{BusConnectionOptions.DefaultRelativeSqlitePath}";
     // Set the same logical ID only for workspaces permitted to share read-only inference results.

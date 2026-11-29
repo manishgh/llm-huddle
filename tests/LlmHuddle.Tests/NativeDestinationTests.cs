@@ -34,6 +34,26 @@ public sealed class NativeDestinationTests:IDisposable
 
     private NativeDestinationStore Store()=>new(Db);
 
+    [Theory]
+    [InlineData("existing", true)]
+    [InlineData("new", false)]
+    public void ProgressPermissionMatchesApprovedCodexProjectAgentAndFolder(string mode,bool edits)
+    {
+        var adapter=new InstalledCliNativeAdapter("codex","fixture",_root,
+            progressGrants:[new("project-one","participant",_root)]);
+        var d=new NativeDestination("participant","codex",mode,mode=="existing"?Key():null,_root,"pending","",AllowWorkspaceEdits:edits);
+        var scope=new NativeDispatchScope("project-one","huddle","participant",1);
+        const string setting="mcp_servers.llm-huddle.tools.huddle_plan_discuss.approval_mode=\"approve\"";
+        var args=adapter.Arguments(d,"Work",scope);
+        Assert.Contains(setting,args);
+        Assert.Contains(edits?"workspace-write":"read-only",args);
+        Assert.DoesNotContain("--trust",args);
+        Assert.DoesNotContain(setting,adapter.Arguments(d,"Work",scope with {ProjectId="other"}));
+        Assert.DoesNotContain(setting,adapter.Arguments(d with {AgentId="other"},"Work",scope with {AgentId="other"}));
+        Assert.DoesNotContain(setting,adapter.Arguments(d with {WorkspacePath=Path.Combine(_root,"child")},"Work",scope));
+        Assert.DoesNotContain(setting,adapter.Arguments(d,"Work"));
+    }
+
     private sealed class Adapter:INativeHostAdapter
 
     {

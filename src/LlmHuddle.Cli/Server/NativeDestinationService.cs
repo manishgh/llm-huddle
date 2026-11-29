@@ -185,7 +185,8 @@ internal sealed class NativeDestinationRunner(NativeDestinationService service):
     }
 }
 /// <summary>Official persistent CLI turn interfaces. Does not open or impersonate a desktop window.</summary>
-internal sealed class InstalledCliNativeAdapter(string host,string? executable,string sessionRoot,IReadOnlyList<string>? prefixArguments=null):INativeHostAdapter
+internal sealed class InstalledCliNativeAdapter(string host,string? executable,string sessionRoot,IReadOnlyList<string>? prefixArguments=null,
+    IReadOnlyList<CodexProgressGrant>? progressGrants=null):INativeHostAdapter
 {
     internal static string? ResolveInstalled(string command)
     {
@@ -227,9 +228,19 @@ internal sealed class InstalledCliNativeAdapter(string host,string? executable,s
             if(choice is not null)yield return choice;
         }
     }
-    internal IReadOnlyList<string> Arguments(NativeDestination d,string instruction)
+    internal IReadOnlyList<string> Arguments(NativeDestination d,string instruction,NativeDispatchScope? scope=null)
     {
-        if(host=="codex")return d.NativeId is null?["exec","--sandbox",d.AllowWorkspaceEdits?"workspace-write":"read-only","--json",instruction]:["exec","--sandbox",d.AllowWorkspaceEdits?"workspace-write":"read-only","resume",d.NativeId,"--json",instruction];
+        if(host=="codex")
+        {
+            var args=new List<string>{"exec","--sandbox",d.AllowWorkspaceEdits?"workspace-write":"read-only"};
+            if(scope is not null && scope.AgentId==d.AgentId && d.Host==host && progressGrants?.Any(grant=>
+                grant.ProjectId==scope.ProjectId && grant.AgentId==d.AgentId && Path.IsPathFullyQualified(grant.WorkspacePath) &&
+                NativeDestinationService.SameFolder(grant.WorkspacePath,d.WorkspacePath))==true)
+                args.AddRange(["-c","mcp_servers.llm-huddle.tools.huddle_plan_discuss.approval_mode=\"approve\""]);
+            if(d.NativeId is not null)args.AddRange(["resume",d.NativeId]);
+            args.AddRange(["--json",instruction]);
+            return args;
+        }
         return d.NativeId is null?["--permission-mode",d.AllowWorkspaceEdits?"default":"plan","--print","--output-format","stream-json","--verbose","--session-id",Guid.NewGuid().ToString("D"),instruction]:["--permission-mode",d.AllowWorkspaceEdits?"default":"plan","--print","--output-format","stream-json","--verbose","--resume",d.NativeId,instruction];
     }
     public async Task<NativeDispatchResult> DispatchAsync(NativeDispatchScope scope,NativeDestination d,string instruction,CancellationToken ct)
@@ -238,7 +249,7 @@ internal sealed class InstalledCliNativeAdapter(string host,string? executable,s
         using var timeout=CancellationTokenSource.CreateLinkedTokenSource(ct);timeout.CancelAfter(TimeSpan.FromMinutes(15));
         var start=new ProcessStartInfo(executable){WorkingDirectory=d.WorkspacePath,UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,RedirectStandardError=true,RedirectStandardInput=true};
         foreach(var arg in prefixArguments??[])start.ArgumentList.Add(arg);
-        var arguments=Arguments(d,instruction);
+        var arguments=Arguments(d,instruction,scope);
         foreach(var arg in arguments)start.ArgumentList.Add(arg);
         var allowed=new HashSet<string>(["PATH","SystemRoot","WINDIR","COMSPEC","PATHEXT","TEMP","TMP","TMPDIR","HOME","USERPROFILE","APPDATA","LOCALAPPDATA",
             "XDG_CONFIG_HOME","XDG_DATA_HOME","XDG_CACHE_HOME","LANG","LC_ALL","LC_CTYPE","USER","LOGNAME","CODEX_HOME","CLAUDE_CONFIG_DIR"],StringComparer.OrdinalIgnoreCase);

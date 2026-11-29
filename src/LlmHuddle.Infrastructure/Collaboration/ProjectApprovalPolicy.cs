@@ -109,7 +109,8 @@ public sealed partial class PlanningHuddleStore
     }
     public void InvalidateAutomaticApprovalForRoute(string project,string huddleId,NativeDestination route)=>Transaction((db,tx)=>
     {
-        ApprovalSchema(db,tx);var h=Owner(db,tx,project,huddleId);if(!h.WorkAuthorized||AutomaticApproval(db,tx,h) is null)return false;
+        ApprovalSchema(db,tx);var h=Expire(db,tx,Owner(db,tx,project,huddleId));RequireOpen(h);
+        if(!h.WorkAuthorized||AutomaticApproval(db,tx,h) is null)return false;
         var policy=Policy(db,tx,project);
         if(policy is not {Enabled:true}||!policy.Participants.Any(s=>WithinApprovalScope(s,route)))InvalidateAutomatic(db,tx,h,"A work destination moved outside its standing approval scope. Fresh manual approval is required.");return true;
     });

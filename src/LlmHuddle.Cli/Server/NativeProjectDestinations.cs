@@ -24,12 +24,6 @@ internal sealed partial class NativeDestinationService
         var plan=plans.Get(project,huddle)?.Huddle??throw new KeyNotFoundException();
         return destinations.CurrentProjectDefaults(project,plan.Participants.Select(p=>p.AgentId).ToArray());
     }
-    internal void ClearProjectDefault(string project,string huddle,string agent,string requestId)
-    {
-        var plan=plans.Get(project,huddle)?.Huddle??throw new KeyNotFoundException();
-        if(!plan.Participants.Any(p=>p.AgentId==agent))throw new KeyNotFoundException();
-        destinations.ClearProjectDefault(project,agent,requestId,()=>plans.InvalidateAutomaticApprovalsForProjectDefault(project,agent,null));
-    }
     internal PlanningHuddle ApproveWithDefaults(string project,string huddle,int expectedRevision,string requestId)
     {
         var plan=plans.Get(project,huddle)?.Huddle??throw new KeyNotFoundException();

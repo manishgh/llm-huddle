@@ -10,7 +10,37 @@ const named=(result,text)=>inside(result).find(n=>n.textContent===text);
 const poll=result=>result.timers.filter(fn=>fn.toString().includes('!stillCurrent()')).at(-1)();
 (async()=>{
  const data=fixture(),result=await scenario('#project/one/huddle/plan',true,data),panel=rail(result);
- assert(named(result,'Waiting for agreement'));assert(named(result,'Revision 2'));
+ const summary=page=>all(page).find(n=>n.className==='plan-decision-summary').textContent;
+ assert.equal(summary(result),'Codex agreed. No approval recorded.');
+ assert(all(result).some(n=>n.tagName==='h3'&&n.textContent==='Conversation'));
+ const approvalHistory=all(result).find(n=>n.tagName==='summary'&&n.textContent==='Approval history').parentElement;
+ assert(!approvalHistory.open);
+ data.planning.events.push({kind:'planning.discussion',actorKind:'Agent',actorId:'codex',revision:2,message:'Still planning.'});
+ await poll(result);
+ assert(approvalHistory.hidden);
+ const expired=fixture();expired.planning.huddle.state='Expired';
+ expired.planning.huddle.participants.forEach(p=>p.acceptedRevision=2);
+ expired.planning.events=[
+   {kind:'work.approved',revision:1,actorKind:'Owner'},
+   {kind:'work.progress',revision:1,actorKind:'Agent',actorId:'codex',message:'Checked the preview.'},
+   {kind:'planning.expired',revision:2,actorKind:'System',message:'Internal timer fired'}
+ ];
+ const expiredPage=await scenario('#project/one/huddle/plan',true,expired);
+ assert.equal(summary(expiredPage),'Codex and Carbon agreed. Approval expired.');
+ const chat=all(expiredPage).find(n=>n.getAttribute('aria-label')==='Conversation');
+ assert(chat.descendants().some(n=>n.textContent==='Checked the preview.'));
+ assert(chat.descendants().some(n=>n.textContent==='Progress · version 1'));
+ assert(!chat.descendants().some(n=>n.textContent==='Internal timer fired'));
+ assert(rail(expiredPage).hidden);
+ assert(all(expiredPage).find(n=>n.className==='planning-native-destinations').hidden);
+ assert.equal(posts(expiredPage).length,0);
+ for(const [source,expected] of [['manual-owner','You approved this plan.'],['project-standing-policy','Automatically approved by project settings.']]){
+   const approved=fixture();Object.assign(approved.planning.huddle,{state:'Approved',workAuthorized:true});
+   approved.planning.huddle.participants.forEach(p=>p.acceptedRevision=2);
+   approved.planning.events=[{kind:'work.approved',revision:2,actorKind:'Owner',dataJson:JSON.stringify({approvalSource:source})}];
+   assert.equal(summary(await scenario('#project/one/huddle/plan',true,approved)),'Codex and Carbon agreed. '+expected);
+ }
+ assert(all(result).some(n=>n.tagName==='h3'&&n.textContent==='Plan'));
  const approve=named(result,'Approve revision 2'),review=named(result,'I reviewed revision 2');
  assert.equal(approve.hidden,true);assert.equal(approve.disabled,true);
  const feedback=named(result,'Request changes').parentElement,more=named(result,'More options').parentElement,budget=named(result,'Planning alerts').parentElement;
@@ -19,6 +49,8 @@ const poll=result=>result.timers.filter(fn=>fn.toString().includes('!stillCurren
  const reason=inside(result).find(n=>n.tagName==='textarea');feedback.open=true;reason.value='Keep this feedback while the plan changes.';
  for(const n of [approve,review,reason,...inside(result).filter(n=>n.tagName==='a'||n.tagName==='h3')])n.focus=()=>{result.context.document.activeElement=n};
  reason.focus();data.planning.huddle.allAccepted=true;data.planning.huddle.participants[1].acceptedRevision=2;await poll(result);
+ assert.equal(summary(result),'Codex and Carbon agreed. Awaiting approval.');
+ assert(!approvalHistory.open);
  assert.equal(named(result,'Approve revision 2'),approve);assert.equal(approve.hidden,false);assert.equal(approve.disabled,false);
  assert.equal(reason.value,'Keep this feedback while the plan changes.');assert.equal(feedback.open,true);assert.equal(result.context.document.activeElement,reason);assert.equal(posts(result).length,0);
  data.planning.huddle.revision=3;data.planning.huddle.participants.forEach(p=>p.acceptedRevision=3);await poll(result);
@@ -27,11 +59,12 @@ const poll=result=>result.timers.filter(fn=>fn.toString().includes('!stillCurren
  review.focus();await review.onclick();assert.equal(approve.hidden,false);assert.equal(result.context.document.activeElement,approve);
  data.planning.workThreads=[{revision:3,active:true,approvedAtUtc:'2026-11-27T12:00:00Z',progressCount:0}];
  await Promise.all([approve.onclick(),approve.onclick()]);assert.equal(posts(result).length,1);assert.equal(JSON.parse(posts(result)[0].options.body).expectedRevision,3);assert.equal(JSON.parse(posts(result)[0].options.body).decision,'Approve');
- assert(named(result,'Plan approved'));assert(named(result,'Revision 3'));assert.equal(named(result,'Follow replies and progress in the work thread.').hidden,true);assert.equal(approve.hidden,true);assert.equal(feedback.open,false);assert.equal(Boolean(more.open),false);
- assert.equal(all(result).filter(n=>n.textContent==='Open work thread').length,1,'The prominent work link is not repeated in the rail');
- assert.equal(panel.getAttribute('aria-busy'),'false');assert.equal(named(result,'Revision 3').getAttribute('role'),'status');
+ assert(summary(result).includes('approved'));assert.equal(approve.hidden,true);assert.equal(feedback.open,false);assert.equal(Boolean(more.open),false);
+ assert.equal(all(result).filter(n=>n.tagName==='summary'&&n.textContent.endsWith(' · 0 progress updates')).length,1,'The prominent work link is not repeated in the rail');
+ assert(!approvalHistory.hidden);
+ assert.equal(panel.getAttribute('aria-busy'),'false');assert.equal(all(result).find(n=>n.className==='plan-decision-summary').getAttribute('role'),'status');
  const closedData=fixture();closedData.planning.huddle.state='Stopped';const closed=await scenario('#project/one/huddle/plan',true,closedData);
- assert(named(closed,'Thread stopped'));assert.equal(named(closed,'Back to project').hidden,false);assert.equal(named(closed,'More options').parentElement.hidden,true);assert.equal(named(closed,'Request changes').parentElement.hidden,true);
+ assert(summary(closed).includes('Thread stopped before approval.'));assert.equal(rail(closed).hidden,true);assert.equal(named(closed,'More options').parentElement.hidden,true);assert.equal(named(closed,'Request changes').parentElement.hidden,true);
  await named(closed,'Stop thread').onclick();assert.equal(posts(closed).length,0);
  const paidData=fixture();paidData.planning.budget={limitUsd:1,reservedUsd:.25,calls:2,maxCalls:12,outputCap:512,notices:['The configured planner needs attention.']};const paid=await scenario('#project/one/huddle/plan',true,paidData);
  const paidBudget=named(paid,'API budget · 1 alert').parentElement;assert.equal(paidBudget.hidden,false);assert.equal(Boolean(paidBudget.open),false);assert(named(paid,'The configured planner needs attention.'));

@@ -8,19 +8,32 @@ function planningNativeHostId(participant) {
   const id=(participant.managedProviderId||participant.agentId||'').toLowerCase();
   return id.includes('codex')?'codex':id.includes('gemini')||id.includes('carbon')||id.includes('antigravity')?'antigravity':id.includes('claude')?'claude':null;
 }
+function threadName(id, label) {
+  return id === 'carbon' && (!label || /^(?:gemini · )?carbon$/i.test(label)) ? 'Carbon' : label || id;
+}
+
+function threadExcerpt(text, limit) {
+  const line = (text || '').trim().split(/\r?\n/, 1)[0].replace(/^#{1,6}\s+/, '');
+  const sentence = line.split(/(?<=[.!?])\s+/, 1)[0];
+  if (sentence.length <= limit) return sentence;
+  const prefix = sentence.slice(0, limit - 1);
+  return (prefix.replace(/\s+\S*$/, '') || prefix) + '…';
+}
+
 function planningConnectionsPanel(projectId,participants,version,autoPoll=false,huddleId=null) {
   const element=node('section',undefined,'planning-connections'+(huddleId?' planning-participants-unified':'')),list=node('div'),note=node('p',undefined,'help'),emptyNote=node('p','Select a native participant above to connect its planning host.','help'),rows=new Map();let flight=null,timer=null,mutation=0,pendingWrites=0,snapshot=null,project=null;
   append(element,node('h3',huddleId?'Participants':'Connect for planning'),note,list,emptyNote);
   const current=()=>signedIn&&version===routeVersion&&element.isConnected;
   const candidates=huddleId?participants:participants.filter(item=>!item.metered&&['codex','antigravity'].includes(planningNativeHostId(item)));
-  for(const info of candidates){const name=info.displayName||info.agentId,managed=!info.metered&&['codex','antigravity'].includes(planningNativeHostId(info)),row=node('details',undefined,'planning-participant-row'),summary=node('summary'),status=node('span','Checking connection…','planning-readiness'),agreement=node('span',undefined,'planning-agreement'),content=node('div',undefined,'planning-participant-detail'),role=node('p',undefined,'help'),detail=node('p',undefined,'help'),scope=node('p',undefined,'meta'),heartbeat=node('p',undefined,'meta'),receiptText=node('p',undefined,'help'),history=node('p',undefined,'meta'),earlier=node('p',undefined,'help'),remaining=node('p',undefined,'meta'),error=node('p',undefined,'help'),actions=node('div',undefined,'planning-participant-actions'),connect=node('button','Connect '+name+' for planning'),disconnect=node('button','Disconnect '+name),manual=node('details'),invitation=node('pre'),copy=node('button','Copy invitation'),metadata=node('details'),nativeId=node('code');let record=null,busy=false;
-    row.dataset.agentId=info.agentId;status.setAttribute('role','status');agreement.hidden=!huddleId;connect.type=disconnect.type=copy.type='button';connect.disabled=true;disconnect.hidden=true;append(summary,append(node('span',undefined,'planning-participant-summary'),node('strong',name),status,agreement));append(metadata,node('summary','Connection ID'),nativeId);metadata.hidden=true;append(manual,node('summary','Invitation text'),invitation);manual.hidden=true;
+  for(const info of candidates){const name=huddleId?threadName(info.agentId,info.displayName):info.displayName||info.agentId,managed=!info.metered&&['codex','antigravity'].includes(planningNativeHostId(info)),row=node('details',undefined,'planning-participant-row'),summary=node('summary'),status=node('span','Checking connection…','planning-readiness'),agreement=node('span',undefined,'planning-agreement'),content=node('div',undefined,'planning-participant-detail'),role=node('p',undefined,'help'),detail=node('p',undefined,'help'),scope=node('p',undefined,'meta'),heartbeat=node('p',undefined,'meta'),receiptText=node('p',undefined,'help'),history=node('p',undefined,'meta'),earlier=node('p',undefined,'help'),remaining=node('p',undefined,'meta'),error=node('p',undefined,'help'),actions=node('div',undefined,'planning-participant-actions'),connect=node('button','Connect '+name+' for planning'),disconnect=node('button','Disconnect '+name),manual=node('details'),invitation=node('pre'),copy=node('button','Copy invitation'),metadata=node('details'),nativeId=node('code');let record=null,busy=false;
+    row.dataset.agentId=info.agentId;status.setAttribute('role','status');agreement.hidden=!huddleId;connect.type=disconnect.type=copy.type='button';connect.disabled=true;disconnect.hidden=true;append(summary,append(node('span',undefined,'planning-participant-summary'),node('strong',name),...(huddleId?[]:[status,agreement])));append(metadata,node('summary','Connection ID'),nativeId);metadata.hidden=true;append(manual,node('summary','Invitation text'),invitation);manual.hidden=true;
+    if(huddleId)append(content,node('strong',info.displayName||name),status,agreement);
     append(content,role,detail,receiptText,history,earlier,remaining);if(managed){content.append(node('p','Uses your signed-in '+name+' account for this project’s planning. Host billing applies. Work needs your approval.','help'));append(content,scope,heartbeat,error);append(actions,connect,disconnect)}else content.append(node('p',info.metered?'API planning uses your approved budget.':'Manual host: copy the invitation into its chat.','help'));
     if(huddleId&&!info.metered)actions.append(copy);append(content,actions,metadata,manual);append(row,summary,content);list.append(row);
-    const render=value=>{record=value||null;const enabled=Boolean(record?.enabled),h=snapshot?.huddle,participant=h?.participants.find(item=>item.agentId===info.agentId),terminal=h&&['Stopped','Expired','Revoked'].includes(h.state),route=h?planningScopedRoute(snapshot,projectId,huddleId,info.agentId):null,ready=!terminal&&(record?.ready===true||route?.ready===true);connect.hidden=enabled;disconnect.hidden=!enabled;connect.disabled=disconnect.disabled=busy;
+    const render=value=>{record=value||null;const enabled=Boolean(record?.enabled),h=snapshot?.huddle,participant=h?.participants.find(item=>item.agentId===info.agentId),terminal=h&&['Stopped','Expired','Revoked'].includes(h.state),route=h?planningScopedRoute(snapshot,projectId,huddleId,info.agentId):null,ready=!terminal&&(record?.ready===true||route?.ready===true);actions.hidden=Boolean(terminal);connect.hidden=enabled||Boolean(terminal);disconnect.hidden=!enabled||Boolean(terminal);connect.disabled=disconnect.disabled=busy;
       status.textContent=terminal?(h.state==='Expired'?'Planning expired':'Thread stopped'):info.metered?'Automatic API planning':ready?'Host ready':record?.status==='uncertain'?'Connection uncertain':record?.status==='failed'?'Connection failed':record?.status==='creating'?'Creating chat':enabled&&['idle','connected','offline'].includes(record.status)?'Host offline':enabled?'Waiting for host':managed?'Not connected':'Waiting for host';status.dataset.tone=ready?'ready':terminal||info.metered?'neutral':'waiting';
       detail.textContent=['failed','uncertain'].includes(record?.status)?record.detail||'Check the host before continuing.':'';scope.textContent=record?.workspacePath?'Folder: '+record.workspacePath:'';heartbeat.textContent=record?.lastHeartbeatUtc?'Last seen: '+date(record.lastHeartbeatUtc):'';metadata.hidden=!record?.connectionId&&!record?.nativeId;nativeId.textContent=record?.connectionId||record?.nativeId||'';
-      role.hidden=!h;role.textContent=participant?.role?'Proposed role: '+participant.role:'No role proposed yet';const accepted=participant?.acceptedRevision===h?.revision&&Boolean(h),hasReply=Boolean(participant?.role||participant?.contribution||participant?.discussionCount);agreement.textContent=accepted?'Accepted revision '+h.revision:hasReply?'Replied · agreement pending':'Awaiting reply';agreement.dataset.tone=accepted?'accepted':'neutral';const receipt=h&&route?.lastDelivery&&route.lastDelivery.revision===h.revision&&route.lastDelivery.mode!=='antigravity-approved'?route.lastDelivery:null;receiptText.hidden=!receipt;receiptText.textContent=receipt?planningDeliveryLabel(receipt):'';history.textContent=terminal?'This huddle is closed.':participant?.lastActiveUtc?'Last reply: '+date(participant.lastActiveUtc):'';earlier.textContent=participant?.acceptedRevision!=null&&!accepted?'Accepted an earlier revision; current revision '+h.revision+' still needs acceptance.':'';remaining.textContent=Number.isFinite(participant?.remainingContributions)?participant.remainingContributions+' participant contributions remaining':'';manual.hidden=!h||info.metered;if(h&&project&&participant)invitation.textContent=planningInvitation(project,h,participant);
+      role.hidden=!h;role.textContent=participant?.role?'Proposed role: '+participant.role:'No role proposed yet';const accepted=participant?.acceptedRevision===h?.revision&&Boolean(h),hasReply=Boolean(participant?.role||participant?.contribution||participant?.discussionCount);agreement.textContent=accepted?'Accepted revision '+h.revision:hasReply?'Replied · agreement pending':'Awaiting reply';agreement.dataset.tone=accepted?'accepted':'neutral';const receipt=h&&route?.lastDelivery&&route.lastDelivery.revision===h.revision&&route.lastDelivery.mode!=='antigravity-approved'?route.lastDelivery:null;receiptText.hidden=!receipt;receiptText.textContent=receipt?planningDeliveryLabel(receipt):'';history.textContent=terminal?'This huddle is closed.':participant?.lastActiveUtc?'Last reply: '+date(participant.lastActiveUtc):'';earlier.textContent=participant?.acceptedRevision!=null&&!accepted?'Accepted an earlier revision; current revision '+h.revision+' still needs acceptance.':'';remaining.textContent=Number.isFinite(participant?.remainingContributions)?participant.remainingContributions+' participant contributions remaining':'';manual.hidden=!h||info.metered||terminal;if(h&&project&&participant)invitation.textContent=planningInvitation(project,h,participant);
     };
     async function decide(enabled){if(busy)return;busy=true;pendingWrites++;mutation++;connect.disabled=disconnect.disabled=true;error.textContent='';try{const value=await api('/projects/'+encodeURIComponent(projectId)+'/planning-connections/'+encodeURIComponent(info.agentId),{method:'PUT',body:JSON.stringify({enabled})});if(current())render(value)}catch(failure){if(current())error.textContent=failure.message}finally{busy=false;pendingWrites--;mutation++;if(current())render(record)}}
     connect.onclick=()=>decide(true);disconnect.onclick=()=>decide(false);copy.onclick=async()=>{if(!snapshot||!project)return;try{await navigator.clipboard.writeText(planningInvitation(project,snapshot.huddle,snapshot.huddle.participants.find(item=>item.agentId===info.agentId)));notice('Invitation copied for '+name+'. Copying does not deliver it.')}catch{notice('Open Invitation text and copy it manually.')}};rows.set(info.agentId,{row,render,getRecord:()=>record});render(null);
@@ -107,14 +120,13 @@ async function renderProjectPlanningHuddles(projectId,version,mount) {
   const list=node('div',undefined,'list-section');append(section,top,list,existing);mount.append(section);let inFlight=null;
   const current=()=>signedIn&&version===routeVersion&&section.isConnected;
   async function refresh(){if(!current()||!workspaceIsVisible())return;if(inFlight)return inFlight;
-    inFlight=(async()=>{const result=await api('/projects/'+encodeURIComponent(projectId)+'/huddles');if(!current())return;const changed=[];
+    inFlight=(async()=>{const result=await api('/projects/'+encodeURIComponent(projectId)+'/huddles');if(!current())return;
       title.textContent=result.items.length===1?'1 thread':result.items.length+' threads';
-      workspaceReconcileRows(list,result.items,item=>(item.huddle||item).huddleId,()=>{const row=node('section',undefined,'planning-project-row'),link=node('a',undefined,'conversation-row'),text=node('div'),work=node('div',undefined,'planning-project-work');append(text,node('h3'),node('small',undefined,'meta'));append(link,text,node('span',undefined,'tag'));append(row,link,work);return row},
+      workspaceReconcileRows(list,result.items,item=>(item.huddle||item).huddleId,()=>{const row=node('section',undefined,'planning-project-row'),link=node('a',undefined,'conversation-row'),text=node('div');append(text,node('h3'),node('small',undefined,'meta'));append(link,text,node('span',undefined,'tag'));append(row,link);return row},
         (row,item)=>{const h=item.huddle||item,link=row.children[0];link.href=fragment('project',projectId,'huddle',h.huddleId);link.children[0].children[0].textContent=workspaceThreadHeading(h);
           const names=(h.participants||h.agentIds||[]).map(p=>typeof p==='string'?p:p.displayName||p.agentId).filter(Boolean).map(id=>({codex:'Codex',carbon:'Carbon',claude:'Claude',gemini:'Gemini'})[id]||id);
-          link.children[0].children[1].textContent=['Revision '+h.revision,...names].join(' · ');link.children[1].textContent=planningStateLabel(h.state);const signature=JSON.stringify(h);if(signature!==row._planningSignature){row._planningSignature=signature;changed.push({h,work:row.children[1]})}},
+          link.children[0].children[1].textContent=names.join(' · ');link.children[1].textContent=planningStateLabel(h.state);},
         'No threads yet. Create one to bring participants together around a goal.');
-      let index=0;await Promise.all(Array.from({length:Math.min(4,changed.length)},async()=>{while(index<changed.length&&current()){const {h,work}=changed[index++];try{const detail=await api('/projects/'+encodeURIComponent(projectId)+'/huddles/'+encodeURIComponent(h.huddleId));if(current())renderPlanningWorkLinks(projectId,h.huddleId,detail.workThreads||[],work)}catch{/* Keep existing work links on transient failures. */}}}));
     })().finally(()=>inFlight=null);return inFlight;
   }
   workspaceSetProjectListUpdater(refresh);try{await refresh()}catch(error){if(current()&&!list.children.length)empty(list,error.message)}
@@ -280,15 +292,6 @@ async function startPlanningHuddlePage(initialProjectId,version) {
 }
 function planningStateLabel(state){return ({Planning:'Negotiating the plan',Approved:'Plan approved',Stopped:'Thread stopped',Expired:'Planning window expired',Revoked:'Permission revoked',ChangesRequested:'Changes requested'})[state]||state||'Planning'}
 
-function renderPlanningWorkLinks(projectId,huddleId,threads,mount) {
-  workspaceReconcileRows(mount,[...threads].sort((a,b)=>b.revision-a.revision),thread=>thread.revision,
-    ()=>append(node('div',undefined,'planning-work-link'),append(node('div'),node('strong'),node('div',undefined,'meta')),node('a','Open work thread','button-link')),
-    (row,thread)=>{const link=row.children[1];link.href=fragment('project',projectId,'huddle',huddleId,'work',String(thread.revision));
-    const count=Number.isFinite(thread.progressCount)?thread.progressCount:null;
-    const status=count>0?(thread.active?'':'Historical · ')+count+' recorded progress update'+(count===1?'':'s'):thread.active?'Approved, awaiting progress':'Historical approval · no progress recorded';
-    row.children[0].children[0].textContent=status;row.children[0].children[1].textContent='Approved revision '+thread.revision+(thread.approvedAtUtc?' · '+date(thread.approvedAtUtc):'');});
-}
-
 function planningHandoffNotice(nameFor) {
   const element = node('div', undefined, 'planning-handoff-notice');
   element.setAttribute('role', 'status');
@@ -320,78 +323,145 @@ function planningHandoffNotice(nameFor) {
   return {element, render};
 }
 
-async function planningWorkThreadPage(projectId,huddleId,revision,version) {
-  if(!/^\d+$/.test(String(revision)))throw new Error('Choose an approved work-thread revision.');
-  planningRefreshCleanup();planningRefreshCleanup=()=>{};
-  const [project,catalog,initial,initialDestinations]=await Promise.all([api('/projects/'+encodeURIComponent(projectId)),api('/planning-participants'),api('/projects/'+encodeURIComponent(projectId)+'/huddles/'+encodeURIComponent(huddleId)+'/work/'+revision),api('/projects/'+encodeURIComponent(projectId)+'/huddles/'+encodeURIComponent(huddleId)+'/destinations').catch(()=>({items:[]}))]);if(version!==routeVersion)return;
-  const names=new Map(catalog.items.map(item=>[item.agentId,item.displayName||item.agentId])),back=node('a','← Back to thread','breadcrumb');back.href=fragment('project',projectId,'huddle',huddleId);
-  append(view,back,heading('Work thread',project.name+' · approved revision '+revision));
-  const nativeReceipts=node('section',undefined,'planning-native-receipts');
-  const summary=node('section',undefined,'planning-work-summary'),roles=node('section',undefined,'planning-joint-plan'),first=node('section',undefined,'planning-first-progress'),timeline=node('div',undefined,'timeline');
-  const handoff=planningHandoffNotice(id=>names.get(id)||id);
-  append(view,summary,handoff.element,roles,nativeReceipts,first,node('h3','Work chronology'),timeline);
-  async function refreshNativeReceipts(){try{const base='/projects/'+encodeURIComponent(projectId)+'/huddles/'+encodeURIComponent(huddleId),[result,detail]=await Promise.all([api(base+'/deliveries'),api(base).catch(()=>({}))]);if(!current())return;nativeReceipts.replaceChildren();for(const receipt of (result.items||[]).filter(item=>item.revision===Number(revision))){const row=node('section',undefined,'planning-destination-status');append(row,node('strong',names.get(receipt.agentId)||receipt.agentId),node('p','Native delivery: '+receipt.status+(receipt.detail?' · '+receipt.detail:''),'help'),node('p',receipt.replyRecorded?'Actual native reply recorded in this revision’s chronology.':'No actual native reply recorded. A host receipt is not an agent response or progress report.','meta'));nativeReceipts.append(row)}for(const receipt of (detail.planningDeliveries||[]).filter(item=>item.mode==='antigravity-approved'&&item.revision===Number(revision))){const row=node('section',undefined,'planning-destination-status');append(row,node('strong',names.get(receipt.agentId)||receipt.agentId),node('p','Approval handoff: '+receipt.status,'help'),node('p','Legacy approval wake receipt · revision '+receipt.revision+(receipt.updatedAtUtc?' · '+date(receipt.updatedAtUtc):''),'meta'),node('p','This records a host command receipt, not a planning invitation, agent reply or progress report.','help'));nativeReceipts.append(row)}}catch{/* Leave prior receipt information visible on transient errors. */}}
-  let stopped=false,timer=null,last='';const current=()=>!stopped&&signedIn&&version===routeVersion&&summary.isConnected;
-  function render(thread,destinations=[]){const serialized=JSON.stringify({thread,destinations});if(serialized===last)return;last=serialized;const progress=thread.events.filter(event=>event.kind==='work.progress'&&event.actorKind==='Agent'&&thread.participants.some(participant=>participant.agentId===event.actorId)),active=thread.active??thread.workAuthorized;
-    handoff.render(destinations,active ? thread.revision : null);
-    const title=active?(progress.length?'Progress recorded':'Approved, awaiting progress'):thread.state==='Stopped'?'Stopped · historical work thread':thread.currentRevision>thread.revision?'Historical work · superseded by revision '+thread.currentRevision:'Historical approved work';
-    summary.replaceChildren(node('h3',title),node('p',thread.goal,'assignment-text'),node('p',(thread.approvalSource==='project-standing-policy'?'Automatically approved under project permissions on ':'Approval recorded ')+date(thread.approvedAtUtc)+' for revision '+thread.revision+'.','meta'),node('p',new Set(progress.map(event=>event.actorId)).size+' of '+thread.participants.length+' participants reported progress for this revision.','help'),node('p',active?'Approval is permission. Native apps may still be waiting, and no progress is implied until that participant posts an update.':'This approval is historical. It does not authorize work under the current huddle state or a different revision.','help'));
-    roles.replaceChildren(node('h3','Approved role assignments'));
-    for(const participant of thread.participants){const reported=progress.filter(event=>event.actorId===participant.agentId),nativeReplied=thread.events.some(event=>event.kind==='work.native_reply'&&event.actorKind==='Agent'&&event.actorId===participant.agentId),row=node('section',undefined,'planning-plan-contribution'),badge=node('span',reported.length?'Progress reported':nativeReplied?'Native reply recorded':active?'Awaiting first update':'No progress recorded','tag');badge.setAttribute('data-tone',reported.length?'positive':'attention');append(row,node('h4',(names.get(participant.agentId)||participant.agentId)+(participant.role?' · '+participant.role:'')),badge,node('p',participant.contribution||'No approved contribution was recorded.'));const receipt=destinations.find(item=>item.agentId===participant.agentId&&item.dispatchedRevision===thread.revision);if(receipt)append(row,node('p','Native destination receipt: '+receipt.status+(receipt.detail?' · '+receipt.detail:''),'help'),node('p','A native receipt is not a progress report. No other participant’s update implies this participant started.','meta'));if(reported.length)row.append(node('p','Latest recorded update: '+date(reported[reported.length-1].createdAtUtc),'meta'));roles.append(row)}
-    first.replaceChildren();if(progress.length){const event=progress[0];append(first,node('span','First recorded progress','field-label'),node('strong',names.get(event.actorId)||event.actorId),node('p',event.message||'','planning-progress-text'),node('p',date(event.createdAtUtc),'meta'))}else empty(first,active?'No progress has been reported yet. The approved participants can post updates through Huddle; this page does not start their native apps.':'No progress was recorded for this approved revision.');
-    timeline.replaceChildren();for(const event of thread.events){const article=node('article',undefined,'event'),label=event.kind==='work.native_reply'?'Native agent reply':event.kind==='work.progress'?'Progress update':['work.approved','plan.approved'].includes(event.kind)?'Plan approved':event.kind.replace(/[._-]/g,' ');append(article,append(node('div',undefined,'event-head'),node('strong',label),node('span',date(event.createdAtUtc),'meta')),node('div',names.get(event.actorId)||event.actorId,'meta'));if(event.message)article.append(node('p',event.message));if(event.dataJson){const details=node('details');append(details,node('summary','Recorded event details'),node('pre',event.dataJson));article.append(details)}timeline.append(article)}
+function planningApprovalRecord(revision,base,names,context,transcript,updateUrl) {
+  const row=node('details',undefined,'thread-work-record'),content=node('div');
+  const approval=node('summary');
+  append(row,approval,content);
+  row.updateSummary=record=>{
+    const by=record.approvedBy?' by '+record.approvedBy:'';
+    const policy=record.approvalSource==='project-standing-policy'?' through project settings':'';
+    const count=record.progressCount;
+    approval.textContent='Approved'+by+policy+' · '+date(record.approvedAtUtc)+' · '+count+' progress update'+(count===1?'':'s');
+  };
+  const name=id=>threadName(id,names.get(id)?.displayName);
+  let flight=null,last='',showReceipts=false;
+  async function refresh(){
+    if(!row.open||!row.parentElement?.parentElement?.open||!context().current)return;
+    if(flight)return flight;
+    flight=(async()=>{
+      try{
+        if(!content.children.length)content.append(node('p','Loading approval and progress…','meta'));
+        const [record,receipts]=await Promise.all([api(base+'/work/'+revision),api(base+'/deliveries').catch(()=>null)]);
+        if(!row.open||!context().current||!row.isConnected)return;
+        const {snapshot,destinations}=context();
+        const deliveries=(receipts?.items||[]).filter(r=>r.revision===revision);
+        const wakes=(snapshot.planningDeliveries||[]).filter(r=>r.mode==='antigravity-approved'&&r.revision===revision);
+        const routes=destinations.filter(r=>r.dispatchedRevision===revision);
+        const key=JSON.stringify([record,deliveries,wakes,routes,Boolean(receipts)]);
+        if(key===last)return;
+        content.replaceChildren(node('p','Approved plan · version '+revision,'meta'),node('strong',record.goal));
+        if(record.ownerFeedback)content.append(field('Requested changes',record.ownerFeedback));
+        for(const p of record.participants)
+          content.append(append(node('p',undefined,'thread-assignment'),node('strong',name(p.agentId)),node('span',[p.role,p.contribution].filter(Boolean).join(' · '))));
+        if(record.events.some(e=>e.kind==='work.progress')){
+          const jump=node('a','Jump to first update');jump.href=updateUrl;
+          jump.onclick=event=>{
+            if(event.ctrlKey||event.metaKey||event.shiftKey||event.altKey)return;
+            if(transcript.jumpToUpdate(revision))event.preventDefault();
+          };
+          content.append(jump);
+        }
+        if(deliveries.length||wakes.length||routes.length||!receipts){
+          const host=node('details');host.open=showReceipts;
+          host.ontoggle=()=>{if(host.isConnected)showReceipts=host.open};
+          host.append(node('summary','Delivery details'));
+          for(const r of deliveries)host.append(node('p',name(r.agentId)+' · Native delivery: '+r.status+(r.detail?' · '+r.detail:'')));
+          for(const r of wakes)host.append(node('p',name(r.agentId)+' · Approval handoff: '+r.status));
+          for(const r of routes)host.append(node('p',name(r.agentId)+' · Native destination: '+r.status+(r.detail?' · '+r.detail:'')));
+          if(!receipts)host.append(node('p','Delivery history is unavailable.','meta'));
+          content.append(host);
+        }
+        last=key;
+      }catch(error){
+        last='';
+        const retry=node('button','Retry');retry.type='button';retry.onclick=refresh;
+        content.replaceChildren(node('p',error.message,'help'),retry);
+      }
+    })().finally(()=>flight=null);
+    return flight;
   }
-  async function poll(){if(!current())return;try{const [thread,destinations]=await Promise.all([api('/projects/'+encodeURIComponent(projectId)+'/huddles/'+encodeURIComponent(huddleId)+'/work/'+revision),api('/projects/'+encodeURIComponent(projectId)+'/huddles/'+encodeURIComponent(huddleId)+'/destinations').catch(()=>({items:[]}))]);if(current()){render(thread,destinations.items);await refreshNativeReceipts();if(thread.active??thread.workAuthorized)timer=setTimeout(poll,2000)}}catch(error){if(current())notice(error.message)}}
-  planningRefreshCleanup=()=>{stopped=true;if(timer)clearTimeout(timer)};render(initial,initialDestinations.items);await refreshNativeReceipts();if(initial.active??initial.workAuthorized)timer=setTimeout(poll,2000);
+  row.ontoggle=refresh;
+  row.refreshRecord=refresh;
+  return row;
 }
 
 function planningInvitation(project,huddle,participant) {
   return 'Join this Huddle planning thread using huddle_plan_read with the Huddle ID below. Read the current shared plan and discussion before replying. Use huddle_plan_discuss to discuss, huddle_plan_role to propose your role and contribution against the current expectedRevision, and huddle_plan_accept to accept that exact revision. Re-read after every revision change. Discuss with the other participants, propose your own role and contribution, and explicitly accept the exact current revision only when you agree. Do not claim a reply was delivered until it is recorded, and do not begin work before the owner approves the joint plan.\n\nProject: '+project.name+'\nProject ID: '+project.projectId+'\nHuddle ID: '+huddle.huddleId+'\nYour agent ID: '+participant.agentId+'\nCurrent revision: '+huddle.revision+'\nGoal: '+huddle.goal;
 }
+function planningEventData(event) {
+  try { return JSON.parse(event.dataJson || 'null'); } catch { return null; }
+}
+function planDecisionSummary(huddle, events, names) {
+  const agreed = huddle.participants
+    .filter(p => p.acceptedRevision === huddle.revision)
+    .map(p => threadName(p.agentId, names.get(p.agentId)?.displayName));
+  const agreement = agreed.length
+    ? new Intl.ListFormat('en').format(agreed) + ' agreed.'
+    : 'No agreements recorded.';
+  const approval = events.find(e => e.kind === 'work.approved' && e.revision === huddle.revision);
+  let decision;
+  if (approval) {
+    const source = planningEventData(approval)?.approvalSource;
+    decision = source === 'project-standing-policy' ? 'Automatically approved by project settings.'
+      : approval.actorKind === 'Owner' ? 'You approved this plan.' : 'Plan approved.';
+    if (!huddle.workAuthorized) decision += ' Work authorization ended.';
+  } else if (huddle.state === 'Expired') decision = 'Approval expired.';
+  else if (huddle.state === 'Stopped') decision = 'Thread stopped before approval.';
+  else if (huddle.state === 'Revoked') decision = 'Approval revoked.';
+  else if (huddle.workAuthorized) decision = 'Plan approved.';
+  else if (huddle.allAccepted) decision = 'Awaiting approval.';
+  else if (huddle.state === 'ChangesRequested') decision = 'You requested changes.';
+  else decision = 'No approval recorded.';
+  return agreement + ' ' + decision;
+}
 function planningTranscript(names) {
   const box=node('div',undefined,'planning-shared-transcript');
-  box.tabIndex=0;box.setAttribute('role','region');box.setAttribute('aria-label','Shared planning transcript');
+  box.tabIndex=0;box.setAttribute('role','region');box.setAttribute('aria-label','Conversation');
   const jump=node('button','New messages ↓','planning-transcript-jump');
   jump.type='button';jump.hidden=true;
   const details=node('details',undefined,'planning-transcript-details'),raw=node('pre');
-  append(details,node('summary','Activity details'),raw);
-  const clock=new Intl.DateTimeFormat(undefined,{hour:'2-digit',minute:'2-digit',second:'2-digit'});
+  const technical=node('details');append(technical,node('summary','Technical events'),raw);
+  append(details,node('summary','Approval history'),technical);
+  const clock=new Intl.DateTimeFormat(undefined,{hour:'2-digit',minute:'2-digit'});
   const atBottom=()=>box.scrollHeight-box.clientHeight-box.scrollTop<=4;
-  let shown=[],unread=0;
-  function clearUnread(){unread=0;jump.hidden=true}
-  function showLatest(){box.scrollTop=box.scrollHeight;clearUnread()}
-  jump.onclick=()=>{showLatest();box.focus()};
-  box.onscroll=()=>{if(atBottom())clearUnread()};
-  function activity(){raw.textContent=details.open?shown.map(e=>[date(e.createdAtUtc),e.actorId,e.kind,'rev '+e.revision,e.dataJson].filter(Boolean).join('  ')).join('\n'):''}
-  details.ontoggle=activity;
-  function eventText(e){
-    if(e.kind==='plan.changes_requested')return 'Requested changes: '+(e.message||'');
-    if(e.message)return e.message;
-    let data;
-    if(e.dataJson){try{data=JSON.parse(e.dataJson)}catch{}}
-    const role=data?.roles?.find(p=>p.agentId===e.actorId);
-    switch(e.kind){
-      case 'huddle.created':return 'Started the huddle.';
-      case 'plan.role_proposed':return role?.role?'Proposed '+role.role+(role.contribution?' — '+role.contribution:''):'Proposed a role for revision '+e.revision+'.';
-      case 'plan.role_suggested':return 'Suggested '+(data?.role||'a role')+' for '+(names.get(data?.peerAgentId)?.displayName||data?.peerAgentId||'a participant')+'.';
-      case 'plan.accepted':return 'Accepted revision '+e.revision+'.';
-      case 'work.approved':return data?.approvalSource==='project-standing-policy'?'Project permission automatically approved revision '+e.revision+'.':'Approved revision '+e.revision+'.';
-      case 'huddle.stopped':return 'Stopped the huddle.';
-      case 'planning.expired':return 'Planning window expired.';
-      default:return e.kind.replace(/[._-]/g,' ')+' · revision '+e.revision;
-    }
+  const records=node('div');details.insertBefore(records,technical);
+  let shown=[],history=[],unread=0,followLatest=true;
+  const isWork=e=>e.kind==='work.progress'||e.kind==='work.native_reply';
+  function messageText(event){
+    if(event.kind==='plan.role_proposed')return event.message||planningEventData(event)?.roles?.find(p=>p.agentId===event.actorId)?.contribution;
+    if(event.actorKind==='Agent'||isWork(event)||['agent.discuss','planning.discussion','plan.changes_requested'].includes(event.kind))return event.message;
   }
+  function clearUnread(){unread=0;jump.hidden=true}
+  function showLatest(){clearUnread();box.scrollTop=box.scrollHeight;followLatest=true}
+  jump.onclick=()=>{showLatest();box.focus()};
+  box.onscroll=()=>{followLatest=atBottom();if(followLatest)clearUnread()};
+  const resize=typeof ResizeObserver==='undefined'?null:new ResizeObserver(()=>{
+    if(followLatest)showLatest();
+  });
+  resize?.observe(box);
+  function activity(){raw.textContent=details.open&&technical.open?history.map(e=>[date(e.createdAtUtc),e.actorId,e.kind,'version '+e.revision].join('  ')).join('\n'):''}
+  technical.ontoggle=activity;
+  details.ontoggle=()=>{activity();if(details.open)for(const record of records.children)record.refreshRecord()};
   function row(e){
     const stamp=new Date(e.createdAtUtc),valid=Number.isFinite(stamp.getTime());
     const time=node('time',valid?clock.format(stamp):'');
     if(valid){time.dateTime=stamp.toISOString();time.title=date(e.createdAtUtc)}
-    return append(node('div',undefined,'planning-transcript-line'),time,node('strong',names.get(e.actorId)?.displayName||e.actorId),node('span',eventText(e)));
+    const message=node('span',messageText(e));
+    if(isWork(e)){
+      const label=node('small',(e.kind==='work.progress'?'Progress':'Work reply')+' · version '+e.revision,'thread-event-version');
+      message.replaceChildren(label,node('span',e.message));
+    }
+    return append(node('div',undefined,'planning-transcript-line'),time,node('strong',threadName(e.actorId,names.get(e.actorId)?.displayName)),message);
   }
   function render(events){
+    history=events;
+    events=events.filter(messageText);
     // The server returns immutable events in sequence order. Append to preserve text selections and scroll position.
     const key=e=>e.eventId??e.sequence??JSON.stringify(e);
     let offset=shown.length;
     const following=!offset||atBottom(),previousTop=box.scrollTop;
+    details.hidden=records.children.length===0;
+    if(details.open)activity();
     if(!offset||events.length<offset||shown.some((e,i)=>key(e)!==key(events[i]))){
       box.replaceChildren();offset=0;clearUnread();
     }
@@ -400,42 +470,67 @@ function planningTranscript(names) {
     const added=events.length-offset;
     if(following)showLatest();
     else if(added){box.scrollTop=previousTop;unread+=added;jump.textContent=unread+' new message'+(unread===1?'':'s')+' ↓';jump.hidden=false}
-    shown=events;details.hidden=!events.length;if(details.open)activity();
+    shown=events;
   }
-  return {element:append(node('section',undefined,'planning-transcript-panel'),node('h3','Shared planning transcript'),box,jump,details),render};
+  const header=node('h3','Conversation');
+  function jumpToUpdate(revision){
+    const index=shown.findIndex(e=>e.kind==='work.progress'&&e.revision===revision);
+    if(index<0)return false;
+    followLatest=false;
+    const target=box.children[index];target.tabIndex=-1;
+    target.focus({preventScroll:true});
+    target.scrollIntoView({block:'start'});
+    return true;
+  }
+  return {element:append(node('section',undefined,'planning-transcript-panel'),header,box,jump,details),records,log:details,render,jumpToUpdate,disconnect:()=>resize?.disconnect()};
 }
-async function planningHuddlePage(projectId,huddleId,version) {
+async function planningHuddlePage(projectId,huddleId,version,openedRevision=null,openUpdate=false) {
   planningRefreshCleanup();planningRefreshCleanup=()=>{};
   const [project,catalog,snapshot,nativeHosts,destinations,workingFolder]=await Promise.all([api('/projects/'+encodeURIComponent(projectId)),api('/planning-participants'),api('/projects/'+encodeURIComponent(projectId)+'/huddles/'+encodeURIComponent(huddleId)),api('/native-hosts').catch(()=>({items:[]})),api('/projects/'+encodeURIComponent(projectId)+'/huddles/'+encodeURIComponent(huddleId)+'/destinations').catch(()=>({items:[]})),api('/projects/'+encodeURIComponent(projectId)+'/working-folder')]);if(version!==routeVersion)return;
   const planningConnections=planningConnectionsPanel(projectId,snapshot.huddle.participants.map(participant=>catalog.items.find(item=>item.agentId===participant.agentId)||{agentId:participant.agentId}),version,false,huddleId);planningConnections.setSelected(snapshot.huddle.participants.map(item=>item.agentId));
-  const names=new Map(catalog.items.map(item=>[item.agentId,item])),back=node('a','← '+project.name,'breadcrumb');back.href=fragment('project',projectId);
+  const names=new Map(catalog.items.map(item=>[item.agentId,{...item,displayName:threadName(item.agentId,item.displayName)}])),back=node('a','← '+project.name,'breadcrumb');back.href=fragment('project',projectId);
   const parent=node('nav',undefined,'project-trail');parent.setAttribute('aria-label','Parent project');
   back.textContent=project.name;append(parent,node('span','Project'),back);
-  append(view,parent,heading('Project thread','',refresh));
+  const threadHeading=heading('','',refresh);const goalBox=node('section',undefined,'thread-goal');append(goalBox,node('strong','Goal','field-label'),threadHeading);append(view,parent,goalBox);
   const main=node('div',undefined,'conversation-main'),rail=node('aside',undefined,'planning-decision-rail'),layout=node('div',undefined,'planning-huddle-layout');
-  const goal=node('section',undefined,'assignment-zone');append(goal,node('span','Thread goal','field-label'),node('p',snapshot.huddle.goal,'assignment-text'));main.append(goal);const workLinks=node('section',undefined,'planning-visible-work');main.append(workLinks);
+  const assignment=node('p',snapshot.huddle.goal,'assignment-text'),fullGoal=node('details');append(fullGoal,node('summary','Full request'),assignment);goalBox.append(fullGoal);
+  const titleLabel=node('label','Thread title'),titleInput=node('input'),saveTitle=node('button','Save title');
+  titleInput.maxLength=120;titleLabel.append(titleInput);saveTitle.type='button';
+  append(fullGoal,titleLabel,saveTitle);
+  saveTitle.onclick=async()=>{
+    const title=titleInput.value.trim();
+    if(!title)return;
+    saveTitle.disabled=true;
+    try {
+      await api('/projects/'+encodeURIComponent(projectId)+'/huddles/'+encodeURIComponent(huddleId)+'/title',{
+        method:'PUT',body:JSON.stringify({title,expectedRevision:current.huddle.revision})});
+      if(stillCurrent()){await refresh();fullGoal.open=false}
+    }catch(error){notice(error.message)}finally{saveTitle.disabled=false}
+  };
   const handoff=planningHandoffNotice(id=>names.get(id)?.displayName||id);
-  main.append(handoff.element);
   const planBox=node('section',undefined,'planning-joint-plan'),transcript=planningTranscript(names);
-  const existingEditors=new Map(),folderSettings=planningProjectFolder(projectId,workingFolder.workspacePath,value=>{for(const editor of existingEditors.values())editor.setSharedFolder(value)},false);
+  const planTitle=node('h3'),planStatus=node('p',undefined,'plan-decision-summary'),roles=node('div');
+  append(planBox,planTitle,roles,planStatus,handoff.element);
   const destinationBox=node('details',undefined,'planning-native-destinations'),destinationStatuses=node('div'),workStatus=node('span',undefined,'work-setup-status');
-  append(destinationBox,append(node('summary'),node('strong','Work setup · WIP'),workStatus),node('p','Choose where agents work after approval. Live testing across hosts and operating systems is incomplete.','help'),folderSettings.element,destinationStatuses);
-  append(main,planningConnections.element,transcript.element,planBox,destinationBox);append(layout,main,rail);view.append(layout);planningConnections.refresh();
-  const decisionHeading=node('h3','Your decision'),status=node('span',undefined,'tag'),stateNote=node('p',undefined,'help'),budgetBox=node('section',undefined,'planning-budget-status'),reviewNote=node('p',undefined,'help'),reviewRevision=node('button','Review latest revision'),reasonLabel=node('label','What should change?'),reason=node('textarea');reason.maxLength=4000;reasonLabel.append(reason);
-  decisionHeading.id='planning-decision-title';decisionHeading.tabIndex=-1;rail.setAttribute('aria-labelledby',decisionHeading.id);status.setAttribute('role','status');status.setAttribute('aria-live','polite');status.setAttribute('aria-atomic','true');
+  append(destinationBox,append(node('summary'),node('strong','Work setup · WIP'),workStatus),node('p','Choose where agents work after approval. Live testing across hosts and operating systems is incomplete.','help'),destinationStatuses);
+  append(main,planningConnections.element,planBox,transcript.element);append(layout,main);planBox.append(rail);view.append(layout);planningConnections.refresh();
+  const budgetBox=node('section',undefined,'planning-budget-status'),reviewNote=node('p',undefined,'help'),reviewRevision=node('button','Review latest revision'),reasonLabel=node('label','What should change?'),reason=node('textarea');reason.maxLength=4000;reasonLabel.append(reason);
+  planTitle.id='thread-plan-title';planTitle.tabIndex=-1;rail.setAttribute('aria-labelledby',planTitle.id);planStatus.setAttribute('role','status');
   const approve=node('button','Approve joint plan','primary'),changes=node('button','Send change request'),stop=node('button','Stop this huddle','danger');for(const button of [approve,changes,stop,reviewRevision])button.type='button';
-  const feedbackDetails=node('details',undefined,'planning-decision-disclosure'),feedbackSummary=node('summary','Request changes'),moreOptions=node('details',undefined,'planning-decision-disclosure'),budgetDetails=node('details',undefined,'planning-decision-disclosure'),budgetSummary=node('summary','API budget'),closedLink=node('a','Back to project','planning-decision-return');closedLink.href=fragment('project',projectId);
+  const feedbackDetails=node('details',undefined,'planning-decision-disclosure'),feedbackSummary=node('summary','Request changes'),moreOptions=node('details',undefined,'planning-decision-disclosure'),budgetDetails=node('details',undefined,'planning-decision-disclosure'),budgetSummary=node('summary','API budget');
   append(feedbackDetails,feedbackSummary,reasonLabel,changes);append(moreOptions,node('summary','More options'),node('p','Stop this huddle and revoke its work permission. Native sessions stay open.','help'),stop);append(budgetDetails,budgetSummary,budgetBox);
   const approvalRoutes=node('div',undefined,'help');
-  append(rail,decisionHeading,status,stateNote,approvalRoutes,reviewNote,reviewRevision,approve,closedLink,feedbackDetails,moreOptions,budgetDetails);
+  const options=node('details',undefined,'thread-options');append(options,node('summary','Thread options'),moreOptions,budgetDetails,destinationBox);append(rail,approvalRoutes,reviewNote,reviewRevision,approve,feedbackDetails,options);
   let decisionBusy=false;
-  const launched=new Map();let current=snapshot,reviewedRevision=snapshot.huddle.revision,stopped=false,timer=null,lastRendered='';
+  let current=snapshot,reviewedRevision=snapshot.huddle.revision,stopped=false,timer=null,lastRendered='';
   const stillCurrent=()=>!stopped&&signedIn&&version===routeVersion&&layout.isConnected;
-  let destinationSignature='';
-  function showDestinations(items,projectDefaults=[]){
+  let destinationSignature='',currentDestinations=destinations.items;
+  const recordContext=()=>({current:stillCurrent(),snapshot:current,destinations:currentDestinations});
+  function showDestinations(items){
+    currentDestinations=items;
     handoff.render(items,current.huddle.workAuthorized ? current.huddle.revision : null);
     const pendingEntries=Array.from(planningPendingDestinations.get(huddleId)||[]);
-    const signature=JSON.stringify([items,projectDefaults,pendingEntries]);
+    const signature=JSON.stringify([items,pendingEntries]);
     if(signature===destinationSignature)return;
     destinationSignature=signature;
     const pending=pendingEntries.some(([,entry])=>!entry.saved);
@@ -447,56 +542,89 @@ async function planningHuddlePage(projectId,huddleId,version) {
     const trouble=items.some(item=>['failed','uncertain','blocked'].includes(String(item.status).toLowerCase()));
     workStatus.textContent=pending||trouble?'Needs attention':items.length?items.length+' work chat'+(items.length===1?'':'s'):'Manual handoff';
     destinationStatuses.replaceChildren();for(const destination of items){const row=node('section',undefined,'planning-destination-status');append(row,node('strong',(names.get(destination.agentId)?.displayName||destination.agentId)+' · '+(nativeHosts.items.find(item=>item.host===destination.host)?.label||destination.host)),node('p','Status: '+destination.status,'help'),node('p',destination.detail||'Selection is recorded; delivery is not inferred.','help'),node('code','Folder scope: "'+destination.workspacePath+'"'));row.append(node('p',destination.allowWorkspaceEdits?'Workspace edits requested; native permissions still apply.':'No workspace edit permission requested.','meta'));if(destination.nativeId)row.append(node('code','Native conversation ID: '+destination.nativeId));if(destination.openUrl){try{const url=new URL(destination.openUrl);if(['http:','https:','codex:','claude:','antigravity:','vscode:'].includes(url.protocol)&&!url.username&&!url.password){const open=node('a','Open native destination');open.href=url.href;open.target='_blank';open.rel='noopener noreferrer';row.append(open)}}catch{}}destinationStatuses.append(row)}
-    for(const saved of projectDefaults){const row=node('section',undefined,'planning-destination-status'),clear=node('button','Clear future destination for '+(names.get(saved.agentId)?.displayName||saved.agentId));clear.type='button';append(row,node('strong','Future huddles · '+(names.get(saved.agentId)?.displayName||saved.agentId)),node('p',saved.mode==='existing'?'Reuse the saved existing chat.':'Create a separate native chat for each future huddle.','help'),node('code',saved.workspacePath),clear);clear.onclick=async()=>{clear.disabled=true;try{await api('/projects/'+encodeURIComponent(projectId)+'/huddles/'+encodeURIComponent(huddleId)+'/destinations/'+encodeURIComponent(saved.agentId)+'/project-default',{method:'DELETE',body:JSON.stringify({requestId:crypto.randomUUID()})});await refreshDestinations()}catch(error){notice(error.message);clear.disabled=false}};destinationStatuses.append(row)}
     for(const [agentId,entry] of planningPendingDestinations.get(huddleId)||[]){if(entry.saved)continue;const row=node('section',undefined,'planning-destination-status');append(row,node('strong',names.get(agentId)?.displayName||agentId),node('p','Selection not confirmed to the server. The huddle already exists; retry this selection without creating another huddle.','help'),node('code','Requested folder: "'+entry.payload.workspacePath+'"'),node('p',entry.error||'Waiting to save the selected destination.','help'));const retry=node('button','Retry selected destination');retry.type='button';retry.onclick=async()=>{retry.disabled=true;await planningApplyPendingDestinations(projectId,huddleId);if(stillCurrent())await refreshDestinations();retry.disabled=false};row.append(retry);destinationStatuses.append(row)}
     if(!items.length&&![...(planningPendingDestinations.get(huddleId)?.values()||[])].some(entry=>!entry.saved))destinationStatuses.append(node('p','No automatic handoff configured.','help'));
   }
-  async function refreshDestinations(){try{const result=await api('/projects/'+encodeURIComponent(projectId)+'/huddles/'+encodeURIComponent(huddleId)+'/destinations');if(stillCurrent())showDestinations(result.items,result.projectDefaults||[])}catch(error){if(stillCurrent())notice(error.message)}}
-  showDestinations(destinations.items,destinations.projectDefaults||[]);
-  for(const participant of snapshot.huddle.participants){const info=names.get(participant.agentId)||{agentId:participant.agentId};if(info.metered)continue;const details=node('details'),editor=planningDestinationEditor(info,nativeHosts,{...project,workspacePath:workingFolder.workspacePath||''},huddleId),consentLabel=node('label',undefined,'remember'),consent=node('input'),save=node('button','Save work chat');consent.type='checkbox';save.type='button';save.disabled=true;append(consentLabel,consent,node('span','Allow handoff to this chat for approved work.'));const invalidate=()=>{consent.checked=false;save.disabled=true};editor.element.addEventListener('input',invalidate);editor.element.addEventListener('change',invalidate);consent.onchange=()=>save.disabled=!consent.checked;
+  async function refreshDestinations(){try{const result=await api('/projects/'+encodeURIComponent(projectId)+'/huddles/'+encodeURIComponent(huddleId)+'/destinations');if(stillCurrent())showDestinations(result.items)}catch(error){if(stillCurrent())notice(error.message)}}
+  showDestinations(destinations.items);
+  for(const participant of snapshot.huddle.participants){const info=names.get(participant.agentId)||{agentId:participant.agentId};if(info.metered)continue;const details=node('details'),editor=planningDestinationEditor(info,nativeHosts,{...project,workspacePath:workingFolder.workspacePath||''},huddleId,true),consentLabel=node('label',undefined,'remember'),consent=node('input'),save=node('button','Save work chat');consent.type='checkbox';save.type='button';save.disabled=true;append(consentLabel,consent,node('span','Allow handoff to this chat for approved work.'));const invalidate=()=>{consent.checked=false;save.disabled=true};editor.element.addEventListener('input',invalidate);editor.element.addEventListener('change',invalidate);consent.onchange=()=>save.disabled=!consent.checked;
     save.onclick=async()=>{if(!consent.checked)return;if(['Stopped','Expired','Revoked'].includes(current.huddle.state)){notice('This huddle is no longer active. No destination was changed.');return}try{const payload=editor.read();if(!payload){notice('Choose a work host first.');return}save.disabled=true;let pending=planningPendingDestinations.get(huddleId);if(!pending){pending=new Map();planningPendingDestinations.set(huddleId,pending)}pending.set(participant.agentId,{payload,saved:false});await planningApplyPendingDestinations(projectId,huddleId);await refreshDestinations()}catch(error){notice(error.message)}finally{save.disabled=!consent.checked}};
-    existingEditors.set(participant.agentId,editor);append(details,node('summary','Work chat for '+(info.displayName||participant.agentId)),editor.element,consentLabel,save);destinationBox.append(details);
+    append(details,node('summary','Work chat for '+(info.displayName||participant.agentId)),editor.element,consentLabel,save);destinationBox.append(details);
   }
   const updateActions=()=>{const h=current.huddle,terminal=['Stopped','Revoked','Expired'].includes(h.state),reviewed=reviewedRevision===h.revision,ready=h.allAccepted&&h.allRolesProposed,approved=h.workAuthorized,focused=document.activeElement;
     const text=(element,value)=>{if(element.textContent!==value)element.textContent=value};
-    text(decisionHeading,terminal?({Stopped:'Thread stopped',Expired:'Planning expired',Revoked:'Permission revoked'})[h.state]:approved?'Plan approved':ready?'Ready for your decision':'Waiting for agreement');
-    text(status,'Revision '+h.revision);status.setAttribute('data-tone',approved?'positive':terminal?'negative':'attention');rail.setAttribute('aria-busy',String(decisionBusy));
-    const accepted=h.participants.filter(p=>p.acceptedRevision===h.revision).length;
+    rail.setAttribute('aria-busy',String(decisionBusy));
     approvalRoutes.hidden=terminal||approved||!ready;
-    text(stateNote,terminal?'No further planning decisions are available.':approved?(current.workThreads||[]).some(t=>t.revision===h.revision)?'Follow replies and progress in the work thread.':'Participants can report progress for this revision.':ready?'Everyone accepted this plan. Approval applies to this revision only.':h.allRolesProposed?accepted+' of '+h.participants.length+' participants accepted this revision.':'Waiting for participants to propose their roles.');
-    stateNote.hidden=approved&&(current.workThreads||[]).some(t=>t.revision===h.revision);
     reviewRevision.hidden=reviewed||terminal;reviewRevision.disabled=decisionBusy;text(reviewRevision,'I reviewed revision '+h.revision);reviewNote.hidden=reviewed||terminal;text(reviewNote,'The plan changed. Review revision '+h.revision+' before deciding.');
     approve.hidden=terminal||approved||!ready||!reviewed;approve.disabled=decisionBusy||approve.hidden;text(approve,'Approve revision '+h.revision);
-    feedbackDetails.hidden=terminal;moreOptions.hidden=terminal;closedLink.hidden=!terminal;changes.disabled=terminal||!reviewed||decisionBusy;stop.disabled=terminal||decisionBusy;text(stop,'Stop thread');
+    feedbackDetails.hidden=terminal;moreOptions.hidden=terminal;changes.disabled=terminal||!reviewed||decisionBusy;stop.disabled=terminal||decisionBusy;text(stop,'Stop thread');
     const alerts=current.budget?.notices||[],metered=Number(current.budget?.limitUsd)>0||Number(h.planningBudgetUsd)>0||Object.keys(h.modelProfiles||{}).length>0;
+    rail.hidden=terminal;options.children[0].textContent=alerts.length?'Thread options · '+alerts.length+' alert'+(alerts.length===1?'':'s'):'Thread options';
+    destinationBox.hidden=terminal;
     budgetDetails.hidden=!metered&&!alerts.length;text(budgetSummary,(metered?'API budget':'Planning alerts')+(alerts.length?' · '+alerts.length+' alert'+(alerts.length===1?'':'s'):''));
     const focusHidden=focused===approve&&approve.hidden||focused===reviewRevision&&reviewRevision.hidden||[reason,changes].includes(focused)&&feedbackDetails.hidden||focused===stop&&moreOptions.hidden;
-    if(focusHidden&&!decisionBusy)(!reviewRevision.hidden?reviewRevision:!approve.hidden?approve:!closedLink.hidden?closedLink:decisionHeading).focus();
+    if(focusHidden&&!decisionBusy)(!reviewRevision.hidden?reviewRevision:!approve.hidden?approve:planTitle).focus();
   };
   reviewRevision.onclick=()=>{reviewedRevision=current.huddle.revision;updateActions()};
   async function decide(decision){const h=current.huddle;if(decisionBusy||['Stopped','Expired','Revoked'].includes(h.state)||decision!=='Stop'&&reviewedRevision!==h.revision||decision==='Approve'&&(h.workAuthorized||!h.allAccepted||!h.allRolesProposed))return;if(decision==='RequestChanges'&&!reason.value.trim()){notice('Describe the changes you want before requesting a new plan.');return}const expectedRevision=h.revision;decisionBusy=true;updateActions();
     try{await api('/projects/'+encodeURIComponent(projectId)+'/huddles/'+encodeURIComponent(huddleId)+'/decision',{method:'POST',body:JSON.stringify({decision,expectedRevision,reason:reason.value.trim()||null,requestId:crypto.randomUUID()})});reason.value='';feedbackDetails.open=false;notice('Decision recorded for revision '+expectedRevision+'.');await refresh()}catch(error){notice(error.message)}finally{decisionBusy=false;if(stillCurrent())updateActions()}
   }
   approve.onclick=()=>decide('Approve');changes.onclick=()=>decide('RequestChanges');stop.onclick=()=>decide('Stop');
+  function updatePlanStatus(summary){if(planStatus.textContent!==summary)planStatus.textContent=summary}
+  let shownPlan='';
   function render(value){const signature=JSON.stringify(value);if(signature===lastRendered)return;lastRendered=signature;const previous=current.huddle.revision;current=value;if(value.huddle.revision!==previous)reviewedRevision=null;const h=value.huddle;
-    workLinks.replaceChildren();renderPlanningWorkLinks(projectId,huddleId,value.workThreads||[],workLinks);
+    const base='/projects/'+encodeURIComponent(projectId)+'/huddles/'+encodeURIComponent(huddleId);
+    workspaceReconcileRows(transcript.records,[...(value.workThreads||[])].sort((a,b)=>b.revision-a.revision),t=>t.revision,
+      t=>planningApprovalRecord(t.revision,base,names,recordContext,transcript,fragment('project',projectId,'huddle',huddleId,'update',String(t.revision))),(row,t)=>row.updateSummary(t));
     planningConnections.updateHuddle(value,project);
-    planBox.replaceChildren(node('h3','Joint plan · revision '+h.revision));
-    const proposed=h.participants.filter(participant=>participant.role&&participant.contribution);
-    for(const participant of proposed){const name=names.get(participant.agentId)?.displayName||participant.agentId;append(planBox,append(node('section',undefined,'planning-plan-contribution'),node('h4',name+' · '+participant.role),node('p',participant.contribution)))}
-    const missing=h.participants.filter(participant=>!participant.role||!participant.contribution);if(missing.length)planBox.append(node('p','Waiting for role and contribution proposals from '+missing.map(participant=>names.get(participant.agentId)?.displayName||participant.agentId).join(', ')+'.','help'));
-    if(h.ownerFeedback)planBox.append(field('Owner feedback',h.ownerFeedback));
-    transcript.render(value.events);
+    const title=h.title||threadExcerpt(h.goal,110)||'Untitled thread';
+    threadHeading.children[0].children[0].textContent=title;
+    if(!fullGoal.open)titleInput.value=title;
+    planTitle.textContent='Plan';updatePlanStatus(planDecisionSummary(h,value.events,names));
+    assignment.textContent=h.goal||'';
+    renderAssignments(h);
     budgetBox.replaceChildren();const budget=value.budget;if(budget&&budget.limitUsd>0){const remaining=Math.max(0,budget.limitUsd-budget.reservedUsd);append(budgetBox,node('h4','Metered planning reservation'),field('Limit / reserved','USD '+budget.limitUsd+' / USD '+budget.reservedUsd),field('Available reservation','USD '+remaining.toFixed(6)),node('p',budget.calls+' / '+budget.maxCalls+' calls · output cap '+budget.outputCap+' tokens','help'),node('p','Configured reservation rates enforce this limit. The provider invoice may differ.','help'));for(const attempt of budget.attempts||[]){
       const estimate=attempt.estimatedUsageUsd==null?'Usage estimate unavailable':'Usage estimate USD '+Number(attempt.estimatedUsageUsd).toFixed(6);
       budgetBox.append(node('p',(names.get(attempt.agentId)?.displayName||attempt.agentId)+' · '+attempt.status+' · Reserved USD '+Number(attempt.reservedUsd).toFixed(6)+' · '+estimate,'meta'));
     }}else if(h.planningBudgetUsd>0||Object.keys(h.modelProfiles||{}).length)budgetBox.append(node('p','Metered reservation details are unavailable. No spend status is inferred.','help'));else budgetBox.append(node('p','Huddle metered API spend: USD 0. Native host subscriptions and other charges remain separate.','help'));
     for(const message of value.budget?.notices||[])budgetBox.append(node('p',message,'planning-budget-notice'));
     updateActions();
+    transcript.render(value.events);
   }
-  async function refresh(){const value=await api('/projects/'+encodeURIComponent(projectId)+'/huddles/'+encodeURIComponent(huddleId));if(stillCurrent()){render(value);await refreshDestinations();await planningConnections.refresh()}}
+  function renderAssignments(h){
+    const signature=JSON.stringify([h.revision,h.state==='ChangesRequested'&&h.ownerFeedback,h.participants.map(p=>[p.agentId,p.role,p.contribution])]);
+    if(signature===shownPlan)return;
+    shownPlan=signature;roles.replaceChildren();
+    const proposed=h.participants.filter(participant=>participant.role&&participant.contribution);
+    const details=node('details',undefined,'thread-proposal-detail');
+    details.append(node('summary','Full plan'));
+    let shortened=false;
+    for(const participant of proposed){
+      const name=threadName(participant.agentId,names.get(participant.agentId)?.displayName);
+      const original=participant.contribution.trim();
+      // Quote a participant's own commitment when a proposal opens with conversational context.
+      const commitment=original.match(/\bI(?:['’]ll| will)\s+[^.!?\n]+(?:[.!?](?=\s|$)|$)/i)?.[0];
+      const preview=threadExcerpt(commitment||original,190);
+      const line=append(node('p',undefined,'thread-assignment'),node('strong',name),node('span',preview));
+      roles.append(line);
+      shortened ||= preview!==original;
+      append(details,node('strong',name+' · '+participant.role),node('p',original));
+    }
+    if(shortened)roles.append(details);
+    const missing=h.participants.filter(participant=>!participant.role||!participant.contribution);if(missing.length)roles.append(node('p','Waiting for role and contribution proposals from '+missing.map(participant=>names.get(participant.agentId)?.displayName||participant.agentId).join(', ')+'.','help'));
+    if(h.ownerFeedback && h.state==='ChangesRequested')roles.append(field('Owner feedback',h.ownerFeedback));
+  }
+  async function refresh(){const value=await api('/projects/'+encodeURIComponent(projectId)+'/huddles/'+encodeURIComponent(huddleId));if(stillCurrent()){render(value);await refreshDestinations();await Promise.all([planningConnections.refresh(),...Array.from(transcript.records.children,row=>row.refreshRecord())])}}
   async function poll(){if(!stillCurrent())return;try{await refresh();if(stillCurrent()&&!['Stopped','Revoked','Expired'].includes(current.huddle.state))timer=setTimeout(poll,2000)}catch(error){if(stillCurrent())notice(error.message)}}
-  planningRefreshCleanup=()=>{stopped=true;if(timer)clearTimeout(timer)};render(snapshot);timer=setTimeout(poll,2000);
+  planningRefreshCleanup=()=>{stopped=true;transcript.disconnect();if(timer)clearTimeout(timer)};render(snapshot);
+  if(openUpdate){
+    if(!transcript.jumpToUpdate(Number(openedRevision)))notice('No progress update was recorded for that plan.');
+  }else if(openedRevision!==null){
+    const record=Array.from(transcript.records.children).find(row=>row._workspaceRowKey===String(openedRevision));
+    if(record){transcript.log.open=true;record.open=true;await record.refreshRecord();if(stillCurrent())record.scrollIntoView({block:'nearest'})}
+    else notice('No approval was recorded for that plan.');
+  }
+  if(stillCurrent())timer=setTimeout(poll,2000);
 }
 
 

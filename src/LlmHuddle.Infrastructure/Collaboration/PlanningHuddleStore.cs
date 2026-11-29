@@ -22,6 +22,7 @@ public sealed record PlanningHuddle(string HuddleId, string ProjectId, string Go
     public bool AllAccepted => AllRolesProposed && Participants.All(p => p.AcceptedRevision == Revision);
     public bool WorkAuthorized => State == PlanningHuddleState.Approved;
     public bool RequiresFreshApproval {get;init;}
+    public string? Title { get; init; }
     public bool RequireManualApproval {get;init;}
 }
 public sealed record PlanningHuddleEvent(long Sequence, string EventId, string HuddleId, int Revision,
@@ -239,8 +240,21 @@ public sealed partial class PlanningHuddleStore
         return Change("owner.update_goal", requestId, new { projectId, huddleId, expectedRevision, goal }, (db, tx) =>
         {
             var huddle = Owner(db, tx, projectId, huddleId); RequirePlanning(huddle); Revision(huddle, expectedRevision);
-            huddle = NewRevision(huddle) with { Goal = goal };
+            huddle = NewRevision(huddle) with { Goal = goal, Title = null };
             Save(db, tx, huddle); huddle = Event(db, tx, huddle, PlanningActorKind.Owner, Environment.UserName, "plan.goal_updated", null, PlanData(huddle)); return huddle;
+        });
+    }
+
+    public PlanningHuddle SetTitle(string projectId, string huddleId, int expectedRevision, string title)
+    {
+        Text(title, 120);
+        return Transaction((db, tx) =>
+        {
+            var huddle = Owner(db, tx, projectId, huddleId);
+            Revision(huddle, expectedRevision);
+            var renamed = huddle with { Title = title.Trim() };
+            Save(db, tx, renamed);
+            return renamed;
         });
     }
 

@@ -31,9 +31,9 @@ internal static class PlanningHuddleEndpoints
     internal sealed record PlanDecision(string Decision, int ExpectedRevision, string? Reason, string RequestId);
 
     internal sealed record Launch(string RequestId);
+    internal sealed record ThreadTitle(string Title, int ExpectedRevision);
 
     internal sealed record DestinationSelection(string Host,string Mode,string? NativeId,string WorkspacePath,string RequestId,bool AllowWorkspaceEdits=false,bool UseForFutureHuddles=false);
-    internal sealed record ClearDestinationDefault(string RequestId);
 
 
 
@@ -117,11 +117,11 @@ internal static class PlanningHuddleEndpoints
         project.MapPost("/{huddleId}/destinations/{agentId}",async (string projectId,string huddleId,string agentId,DestinationSelection body,NativeDestinationService service,CancellationToken ct)=>
 
             Results.Ok(await service.SelectAsync(projectId,huddleId,agentId,body.Host,body.Mode,body.NativeId,body.WorkspacePath,body.RequestId,ct,body.AllowWorkspaceEdits,body.UseForFutureHuddles)));
-        project.MapDelete("/{huddleId}/destinations/{agentId}/project-default",(string projectId,string huddleId,string agentId,
-            [Microsoft.AspNetCore.Mvc.FromBody] ClearDestinationDefault body,NativeDestinationService service)=>
-        {service.ClearProjectDefault(projectId,huddleId,agentId,body.RequestId);return Results.Ok(new {cleared=true});});
 
         project.MapGet("",(string projectId,PlanningHuddleStore store)=> Results.Ok(new {items=store.List(projectId)}));
+
+        project.MapPut("/{huddleId}/title", (string projectId, string huddleId, ThreadTitle body, PlanningHuddleStore store) =>
+            Results.Ok(store.SetTitle(projectId, huddleId, body.ExpectedRevision, body.Title)));
 
         project.MapPost("",async (string projectId,Start body,PlanningHuddleStore store,PlanningParticipantCatalog catalog,HttpContext ctx,CancellationToken ct)=>
 

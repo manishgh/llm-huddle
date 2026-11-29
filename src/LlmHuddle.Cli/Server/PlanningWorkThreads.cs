@@ -8,7 +8,8 @@ internal static class PlanningWorkThreads
 {
     internal sealed record Participant(string AgentId, string? Role, string? Contribution);
     internal sealed record Terms(int Revision, string Goal, string? OwnerFeedback, Participant[] Roles, string? ApprovalSource=null);
-    internal sealed record Summary(string ThreadId, int Revision, DateTimeOffset ApprovedAtUtc, int ProgressCount, bool Active);
+    internal sealed record Summary(string ThreadId, int Revision, DateTimeOffset ApprovedAtUtc, int ProgressCount,
+        bool Active, string Goal, string ApprovedBy, string? ApprovalSource);
     internal sealed record Thread(string ThreadId, string HuddleId, string ProjectId, int Revision,
         int CurrentRevision, DateTimeOffset ApprovedAtUtc, string Goal, string? OwnerFeedback,
         IReadOnlyList<Participant> Participants, IReadOnlyList<PlanningHuddleEvent> Events,
@@ -18,7 +19,8 @@ internal static class PlanningWorkThreads
         conversation.Events.Where(e => e.Kind == "work.approved").Select(e => e.Revision).Distinct()
             .Select(revision => Read(conversation, revision)).OfType<Thread>()
             .Select(t => new Summary(t.ThreadId, t.Revision, t.ApprovedAtUtc,
-                t.Events.Count(e => e.Kind == "work.progress"), t.WorkAuthorized)).ToArray();
+                t.Events.Count(e => e.Kind == "work.progress"), t.WorkAuthorized, t.Goal,
+                t.Events.First(e => e.Kind == "work.approved").ActorId, t.ApprovalSource)).ToArray();
 
     internal static Thread? Read(PlanningHuddleConversation conversation, int revision)
     {

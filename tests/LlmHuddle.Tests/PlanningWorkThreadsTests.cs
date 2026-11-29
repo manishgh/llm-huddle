@@ -107,7 +107,10 @@ public sealed class PlanningWorkThreadsTests
             Assert.Equal("alpha role",historical.Participants.Single(p=>p.AgentId=="alpha").Role);
             Assert.Equal(first.Events,historical.Events); Assert.False(historical.WorkAuthorized);
             Assert.Equal("superseded",historical.Status);
-            Assert.Equal(2,PlanningWorkThreads.List(reopened).Count);
+            var summaries=PlanningWorkThreads.List(reopened);
+            Assert.Equal(2,summaries.Count);
+            Assert.Equal("Original goal",summaries.Single(s=>s.Revision==revision).Goal);
+            Assert.Equal("New goal",summaries.Single(s=>s.Revision==plan.Revision).Goal);
             var latest=PlanningWorkThreads.Read(reopened,plan.Revision)!;
             Assert.Equal("New goal",latest.Goal); Assert.Equal("Changed role",latest.Participants[0].Role);
             Assert.Single(latest.Events,e=>e.Kind=="work.progress");

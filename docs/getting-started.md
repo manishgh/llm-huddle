@@ -25,7 +25,7 @@ Open the dashboard at [127.0.0.1:5180](http://127.0.0.1:5180/). Set up your **Da
 
 Open the project and choose **New thread**. Enter the goal. On first setup, choose two or three participants and connect their planning listeners for automatic replies. In an empty workspace choose **Use this workspace as the project**. A configured project shows the saved participants, work folder and approval rule. Once everyone agrees, a matching automatic approval or your manual approval releases the handoffs. Follow delivery and progress in the huddle. [Start a huddle](start-a-huddle.md)
 
-Open **Shared planning transcript** to see who proposed each role or asked a question. Scroll up to read earlier messages while new ones arrive. For approved work, open the thread for that revision to see native delivery receipts, participant progress and captured CLI replies. A host can acknowledge delivery before the participant answers. [Automatic replies](automatic-replies.md)
+Open **Conversation** to see who proposed each role or asked a question. Scroll up to read earlier messages while new ones arrive. Read participant progress and captured replies in **Conversation**. Expand **Approval history** for the approver, timestamp, exact approved assignments and delivery receipts. Use **Jump to first update** to find that plan’s first progress report. A host can acknowledge delivery before the participant answers. [Automatic replies](automatic-replies.md)
 
 For an assignment restricted to two individual host chats, enroll the intended chats through their adapters and select **Connect chats**. [Connect two existing chats](connect-chats.md)
 

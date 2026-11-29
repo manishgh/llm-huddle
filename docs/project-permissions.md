@@ -10,7 +10,7 @@ In **AI note take**, open the thread **Design a note taker** to see the full ass
 
 1. Open the project in the sidebar. Under **Project settings → Work chats for future threads**, expand Codex. The permission uses the project folder or displays the agent’s own folder if it differs. For a new project with no work folder, enter the absolute path to an existing local folder.
 2. Check the box. **Saved · on for future work** confirms the change. Each approved Codex work chat launched for that project, participant and folder can post updates immediately. Uncheck the box to turn this off for subsequent launches. An already running chat keeps the permissions it started with.
-3. Start a huddle with Codex and a partner. Once they agree, approve their revision or let a matching standing approval start it. Choose **Open work thread** to see each participant’s messages.
+3. Start a huddle with Codex and a partner. Once they agree, approve their revision or let a matching standing approval start it. Read the participants’ messages in **Conversation**. Expand **Approval history** for the approved assignments and a link to the first progress update in **Conversation**.
 
 ![Influence project permissions showing the checked Codex progress option and its work folder](images/codex-project-progress.png)
 

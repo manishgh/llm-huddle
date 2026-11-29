@@ -32,6 +32,24 @@ public sealed class PlanningHuddleStoreTests : IDisposable
     }
 
     [Fact]
+    public void DisplayTitlePersistsWithoutChangingPlanAndIsClearedWhenGoalChanges()
+    {
+        var store = Store();
+        var agreed = AcceptAll(store, ProposeAll(store, Create(store)));
+        store.SetTitle("project", agreed.HuddleId, agreed.Revision, "Plan the first milestone");
+        var saved = Store().List("project").Single();
+        Assert.Equal("Plan the first milestone", saved.Title);
+        Assert.Equal(agreed.Goal, saved.Goal);
+        Assert.Equal(agreed.Revision, saved.Revision);
+        Assert.True(saved.AllAccepted);
+        Assert.False(saved.WorkAuthorized);
+        Assert.Throws<KeyNotFoundException>(() => store.SetTitle("other", agreed.HuddleId, agreed.Revision, "Other title"));
+        var revised = store.UpdateGoal("project", agreed.HuddleId, agreed.Revision, "Review another milestone", Key());
+        Assert.Null(revised.Title);
+        Assert.Throws<InvalidOperationException>(() => store.SetTitle("project", agreed.HuddleId, agreed.Revision, "Stale title"));
+    }
+
+    [Fact]
     public void PartialParticipationAndCombinedPlanVersionsStayVisibleUntilOwnerApprovesUnanimousCurrentPlan()
     {
         var store = Store(); var huddle = Create(store);

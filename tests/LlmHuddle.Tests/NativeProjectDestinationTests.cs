@@ -12,6 +12,23 @@ public sealed class NativeProjectDestinationTests:IDisposable
     private sealed class Clock:TimeProvider
     {public DateTimeOffset Now=DateTimeOffset.UtcNow;public override DateTimeOffset GetUtcNow()=>Now;}
     private NativeDestination Destination(string host="codex")=>new("codex",host,"new",null,_root,"pending","");
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ClosedThreadRejectsRouteChangesAndLeavesFutureDefaultsAlone(bool expired)
+    {
+        var clock=new Clock();
+        var plans=new PlanningHuddleStore(Path.Combine(_root,"plans.db"),clock);
+        var routes=new NativeDestinationStore(Path.Combine(_root,"native.db"),clock);
+        var thread=plans.Create("p","Goal",["codex","carbon"],Key());
+        if(expired)clock.Now=thread.PlanningExpiresAtUtc.AddSeconds(1);
+        else plans.Stop("p",thread.HuddleId,thread.Revision,Key());
+        var route=Destination();
+        Assert.Throws<InvalidOperationException>(()=>routes.Save("p",thread.HuddleId,route,Key(),true,
+            ()=>plans.InvalidateAutomaticApprovalForRoute("p",thread.HuddleId,route)));
+        Assert.Empty(routes.List("p",thread.HuddleId));
+        Assert.Empty(routes.ListProjectDestinations("p"));
+    }
     [Fact]
     public async Task DefaultsAreOptInVersionedProjectAndMemberScopedAndExplicitSelectionWins()
     {
@@ -55,7 +72,7 @@ public sealed class NativeProjectDestinationTests:IDisposable
         h=plans.ProposeRole("codex",h.HuddleId,h.Revision,"Research","Inspect",Key());h=plans.ProposeRole("claude",h.HuddleId,h.Revision,"Review","Verify",Key());h=plans.Accept("codex",h.HuddleId,h.Revision,Key());
         var request=Key();h=service.ApproveWithDefaults("p",h.HuddleId,h.Revision,request);Assert.True(h.WorkAuthorized);Assert.Single(store.List("p",h.HuddleId));
         service.ApproveWithDefaults("p",h.HuddleId,h.Revision,request);Assert.Single(store.List("p",h.HuddleId));
-        service.ClearProjectDefault("p",h.HuddleId,"codex",Key());Assert.Single(store.List("p",h.HuddleId));
+        service.RevokeProjectWorkDestination("p","codex",Key());Assert.Single(store.List("p",h.HuddleId));
     }
     [Fact]
     public void SameHuddleReadShowsSavedAndClearedFuturePreferenceWhileEarlierInheritedPreviewIsStable()
@@ -70,7 +87,7 @@ public sealed class NativeProjectDestinationTests:IDisposable
         Assert.Equal("pending",Assert.Single(service.List("p",author.HuddleId)).Status);
         clock.Now=clock.Now.AddSeconds(1);var earlier=plans.Create("p","Created before clear",["codex","claude"],Key());
         Assert.Equal("project-default",Assert.Single(service.List("p",earlier.HuddleId)).Status);
-        clock.Now=clock.Now.AddSeconds(1);service.ClearProjectDefault("p",author.HuddleId,"codex",Key());
+        clock.Now=clock.Now.AddSeconds(1);service.RevokeProjectWorkDestination("p","codex",Key());
         Assert.Empty(service.ProjectDefaults("p",author.HuddleId));Assert.Empty(service.ProjectDefaults("p",earlier.HuddleId));
         Assert.Equal("codex",Assert.Single(service.List("p",earlier.HuddleId)).Host);
         Assert.Equal("pending",Assert.Single(service.List("p",author.HuddleId)).Status);

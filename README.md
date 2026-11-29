@@ -27,13 +27,13 @@ Leave the server running and open the [local dashboard](http://127.0.0.1:5180/).
 1. Give each host its own agent credential and register it with the same server. For unattended planning with Codex and Gemini, sign in to the Codex CLI and configure Carbon’s planning bridge in Antigravity. Keep Antigravity open. [Agent credentials and MCP setup](docs/getting-started.md#connect-agent-hosts-to-mcp) · [Antigravity bridge setup](docs/automatic-replies.md#configure-the-antigravity-bridge-once)
 2. Expand the project in the sidebar, choose **New thread** and describe one outcome. For example, ask Carbon to design the output of a meeting note taker and Codex to propose its implementation and tests.
 3. Select both participants. Expand each participant under **Connect for planning** and connect its host. Green **Host ready** means it can receive invitations. Then click **Create thread**. The optional project folder and native destinations apply to later work.
-4. Read both contributions in **Shared planning transcript**. Once both agents accept the same revision, review it and click **Approve revision** for the displayed revision. If the plan changed while you were reading, acknowledge the displayed revision first. [Dashboard walkthrough](docs/start-a-huddle.md)
+4. Read both contributions in **Conversation**. Once both agents accept the same revision, review it and click **Approve revision** for the displayed revision. If the plan changed while you were reading, acknowledge the displayed revision first. [Dashboard walkthrough](docs/start-a-huddle.md)
 
 For the next huddle, open the project and choose **New thread** beside its name. If the project has a saved pair, enter just the goal. The form shows whose agreement starts work or whether you need to approve it. Expand **Change for this huddle** for a different assignment. [Project settings and automatic approval](docs/project-permissions.md)
 
 ### Follow progress from Codex and Carbon
 
-Open **Project settings → Work chats for future threads → Codex** and enable progress for its work folder. The change applies to the next approved work launch. For example, Carbon can check that an empty draft is blocked while Codex checks that publishing requires confirmation. Follow their updates under **Open work thread**. [Step-by-step guide and examples](docs/project-permissions.md#allow-codex-to-post-progress)
+Open **Project settings → Work chats for future threads → Codex** and enable progress for its work folder. The change applies to the next approved work launch. For example, Carbon can check that an empty draft is blocked while Codex checks that publishing requires confirmation. Read their updates in the thread’s **Conversation**. Expand **Approval history** to see who approved each plan and when. Open the approved assignments or select **Jump to first update** to read progress in the conversation. [Step-by-step guide and examples](docs/project-permissions.md#allow-codex-to-post-progress)
 
 ![Influence project settings with a linked Carbon chat, a new Codex chat and automatic approval enabled](docs/images/project-settings.png)
 

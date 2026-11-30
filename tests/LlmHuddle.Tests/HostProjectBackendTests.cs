@@ -111,7 +111,23 @@ public sealed class HostProjectBackendTests:IDisposable
             var projects=app.Services.GetRequiredService<ICollaborationService>();var foreign=await projects.CreateProjectAsync(new("Foreign",CollaborationProjectKind.Research,"Fixture","another-user",Key(),"codex"));
             Assert.Equal(HttpStatusCode.Forbidden,(await http.GetAsync("/api/operator/projects/"+foreign.ProjectId+"/host-projects")).StatusCode);
             Assert.Equal(HttpStatusCode.Forbidden,(await http.PostAsJsonAsync("/api/operator/projects/"+foreign.ProjectId+"/host-projects/claude",new{mode="folder",workspacePath=node,requestId=Key()})).StatusCode);
-            Assert.Single(app.Services.GetRequiredService<HostProjectStore>().List(project.ProjectId));Assert.Empty(app.Services.GetRequiredService<HostProjectStore>().List(foreign.ProjectId));
+            var store=app.Services.GetRequiredService<HostProjectStore>();
+            Assert.Single(store.List(project.ProjectId));Assert.Empty(store.List(foreign.ProjectId));
+
+            var defaultRequest=new {mode="new",requestId=Key(),projectDefault=true};
+            Assert.Equal(HttpStatusCode.BadRequest,(await http.PostAsJsonAsync(route+"/claude/chats",defaultRequest)).StatusCode);
+            Assert.Equal(HttpStatusCode.Conflict,(await http.PostAsJsonAsync(route+"/codex/chats",defaultRequest)).StatusCode);
+            var claim=store.Begin(project.ProjectId,"codex","native",node,Key());
+            var codex=store.Complete(claim,"opened","Fixture Desktop folder-open receipt");
+            store.RecordDefaultChat(codex,"original-session");
+            store.RecordDefaultChat(codex,"unexpected-second-session");
+            var chat=await http.PostAsJsonAsync(route+"/codex/chats",defaultRequest);
+            Assert.Equal(HttpStatusCode.OK,chat.StatusCode);
+            var receipt=await chat.Content.ReadFromJsonAsync<JsonElement>();
+            Assert.Equal("interactive-chat",receipt.GetProperty("workflow").GetString());
+            Assert.Equal("original-session",receipt.GetProperty("sessionId").GetString());
+            Assert.Equal("original-session",store.List(project.ProjectId).Single(item=>item.Host=="codex").DefaultChatSessionId);
+            Assert.Equal(HttpStatusCode.Forbidden,(await http.PostAsJsonAsync("/api/operator/projects/"+foreign.ProjectId+"/host-projects/codex/chats",defaultRequest)).StatusCode);
         }
         finally{await app.StopAsync();}
     }

@@ -11,7 +11,7 @@ namespace LlmHuddle.Cli.Server;
 
 internal static class ProjectPlanningConnectionEndpoints
 {
-    internal sealed record Toggle([property:System.Text.Json.Serialization.JsonRequired] bool Enabled);
+    internal sealed record Toggle([property:System.Text.Json.Serialization.JsonRequired] bool Enabled,bool OnlyIfMissing=false);
     internal static void Map(WebApplication app)
     {
         var group=app.MapGroup("/api/operator/projects/{projectId}/planning-connections");
@@ -27,6 +27,7 @@ internal static class ProjectPlanningConnectionEndpoints
         group.MapGet("",(string projectId,ProjectPlanningConnectionStore store)=>Results.Ok(new{items=store.List(projectId)}));
         group.MapPut("/{agentId}",async(string projectId,string agentId,Toggle body,ProjectPlanningConnectionStore store,IRelayStore bus,RelayWorkspaceConfig config,CancellationToken ct)=>
         {
+            if(body.OnlyIfMissing&&!body.Enabled)return Results.BadRequest(new{error="Only an automatic enable can be limited to new planning connections."});
             var existing=store.List(projectId).FirstOrDefault(c=>c.AgentId==agentId);
             if(!body.Enabled&&existing is not null)return Results.Ok(store.Set(projectId,agentId,existing.Host,existing.WorkspacePath,false));
             var root=Path.GetFullPath(config.ResolvedWorkspaceRoot??Environment.CurrentDirectory);
@@ -35,7 +36,7 @@ internal static class ProjectPlanningConnectionEndpoints
                 return Results.BadRequest(new{error="A registered native participant in this node workspace is required."});
             var host=registration.Family switch{ModelFamily.CodexGpt=>"codex",ModelFamily.Gemini=>"antigravity",_=>null};
             if(host is null)return Results.BadRequest(new{error="This native family has no supported automatic planning adapter."});
-            return Results.Ok(store.Set(projectId,agentId,host,root,body.Enabled));
+            return Results.Ok(store.Set(projectId,agentId,host,root,body.Enabled,body.OnlyIfMissing));
         });
     }
 }

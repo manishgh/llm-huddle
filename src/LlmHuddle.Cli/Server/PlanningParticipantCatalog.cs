@@ -9,7 +9,8 @@ using LlmHuddle.Core.Protocol;
 namespace LlmHuddle.Cli.Server;
 
 internal sealed record PlanningParticipant(string AgentId, string DisplayName, bool Registered, bool Listening,
-    string? ManagedProviderId, bool CanLaunch, bool Metered, decimal MaxCallReserveUsd);
+    string? ManagedProviderId, bool CanLaunch, bool Metered, decimal MaxCallReserveUsd,
+    string? NativeHost = null, bool CanConnectPlanning = false);
 
 internal sealed class PlanningParticipantCatalog(RelayWorkspaceConfig config, IRelayStore bus, IManagedSessionManager sessions,
     PlanningListenerPresence presence)
@@ -41,21 +42,25 @@ internal sealed class PlanningParticipantCatalog(RelayWorkspaceConfig config, IR
     {
         var registrations = await bus.ListAgentsAsync(ct);
         var providers = await sessions.ListProvidersAsync(Environment.UserName,ct);
+        var root = Path.GetFullPath(config.ResolvedWorkspaceRoot ?? Environment.CurrentDirectory);
         var items = new List<PlanningParticipant>();
         var defaults = new (string Id, string Name, ModelFamily Family)[] {
             ("codex","Codex",ModelFamily.CodexGpt), ("gemini","Gemini",ModelFamily.Gemini), ("claude","Claude",ModelFamily.Claude) };
-        void Add(string id,string name,string? provider,bool registered)
+        void Add(string id,string name,string? provider,bool registered,string? nativeHost=null,bool canConnectPlanning=false)
         {
             if (string.IsNullOrWhiteSpace(id) || id.StartsWith("api-",StringComparison.OrdinalIgnoreCase) ||
                 items.Any(x=>x.AgentId.Equals(id,StringComparison.OrdinalIgnoreCase))) return;
             var launcher = providers.FirstOrDefault(p=>p.ProviderId.Equals(provider,StringComparison.OrdinalIgnoreCase));
-            items.Add(new(id,name,registered,presence.IsListening(id),launcher?.ProviderId,launcher?.Available==true,false,0));
+            items.Add(new(id,name,registered,presence.IsListening(id),launcher?.ProviderId,launcher?.Available==true,false,0,nativeHost,canConnectPlanning));
         }
         foreach(var (id,name,family) in defaults)
         {
+            var nativeHost = id == "gemini" ? "antigravity" : id;
             var matches = registrations.Where(r=>r.Family==family).ToArray();
-            if(matches.Length==0) Add(id,name,id,false);
-            foreach(var r in matches) Add(r.AgentId,r.AgentId.Equals(id,StringComparison.OrdinalIgnoreCase)?name:name+" · "+r.AgentId,id,true);
+            if(matches.Length==0) Add(id,name,id,false,nativeHost);
+            foreach(var r in matches)
+                Add(r.AgentId,r.AgentId.Equals(id,StringComparison.OrdinalIgnoreCase)?name:name+" · "+r.AgentId,id,true,nativeHost,
+                    nativeHost is "codex" or "antigravity" && NativeDestinationService.SameFolder(r.WorkspaceRoot,root));
         }
         foreach(var r in registrations) Add(r.AgentId,r.DisplayName,r.AgentId,true);
         foreach(var p in providers.Where(p=>!defaults.Any(d=>d.Id==p.ProviderId))) Add(p.ProviderId,p.DisplayName,p.ProviderId,false);

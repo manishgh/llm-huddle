@@ -1,5 +1,47 @@
 'use strict';
 
+function projectDirectoryBrowser(input, endpoint, onSelected) {
+  const browse = node('button', 'Browse local folders');
+  browse.type = 'button';
+  const browser = node('div', undefined, 'directory-browser');
+  let epoch = 0;
+  function close() {
+    epoch++;
+    browser.replaceChildren();
+  }
+  function folderButton(text, action) {
+    const button = node('button', text);
+    button.type = 'button';
+    button.onclick = action;
+    browser.append(button);
+  }
+  async function list(path) {
+    const ticket = ++epoch;
+    browser.textContent = 'Loading folders…';
+    try {
+      const result = await api(endpoint + (path ? '?path=' + encodeURIComponent(path) : ''));
+      if (ticket !== epoch) return;
+      browser.replaceChildren();
+      if (result.path) folderButton('Use ' + result.path, () => {
+        input.value = result.path;
+        close();
+        onSelected();
+      });
+      if (result.parent) folderButton('Parent folder', () => list(result.parent));
+      if (result.path && !result.parent) folderButton('Local roots', () => list(''));
+      for (const child of result.items) folderButton(child, () => list(child));
+      if (result.items.length === 200) browser.append(node('p', 'Showing 200 folders. You can also enter the path above.', 'help'));
+    } catch (error) {
+      if (ticket === epoch) {
+        browser.textContent = error.message;
+        folderButton('Browse from local roots', () => list(''));
+      }
+    }
+  }
+  browse.onclick = () => list(input.value.trim());
+  return {browse, browser, close};
+}
+
 function projectFolderSettings(project, folder, destinations, policy, onSaved) {
   const details = node('details', undefined, 'project-access-section');
   const summary = node('summary', undefined, 'settings-row');
@@ -10,9 +52,8 @@ function projectFolderSettings(project, folder, destinations, policy, onSaved) {
   input.value = folder.workspacePath || '';
   input.placeholder = 'Absolute path on this computer';
   label.append(input);
-  const browse = node('button', 'Browse local folders');
-  browse.type = 'button';
-  const browser = node('div', undefined, 'directory-browser');
+  const base = '/projects/' + encodeURIComponent(project.projectId) + '/working-folder';
+  const {browse, browser, close} = projectDirectoryBrowser(input, base + '/directories', update);
   const scopes = node('fieldset');
   scopes.hidden = !destinations.length;
   scopes.append(node('legend', 'Also use this folder for'));
@@ -61,43 +102,11 @@ function projectFolderSettings(project, folder, destinations, policy, onSaved) {
   for (const choice of choices) choice.check.onchange = update;
   update();
 
-  const base = '/projects/' + encodeURIComponent(project.projectId) + '/working-folder';
-  let epoch = 0;
-  function folderButton(text, action) {
-    const button = node('button', text);
-    button.type = 'button';
-    button.onclick = action;
-    browser.append(button);
-  }
-  async function list(path) {
-    const ticket = ++epoch;
-    browser.textContent = 'Loading folders…';
-    try {
-      const result = await api(base + '/directories' + (path ? '?path=' + encodeURIComponent(path) : ''));
-      if (ticket !== epoch) return;
-      browser.replaceChildren();
-      if (result.path) folderButton('Use ' + result.path, () => {
-        input.value = result.path;
-        browser.replaceChildren();
-        update();
-      });
-      if (result.parent) folderButton('Parent folder', () => list(result.parent));
-      if (result.path && !result.parent) folderButton('Local drives', () => list(''));
-      for (const child of result.items) folderButton(child, () => list(child));
-      if (result.items.length === 200) browser.append(node('p', 'Showing 200 folders. You can also enter the path above.', 'help'));
-    } catch (error) {
-      if (ticket === epoch) {
-        browser.textContent = error.message;
-        folderButton('Browse from local drives', () => list(''));
-      }
-    }
-  }
-  browse.onclick = () => list(input.value.trim());
-
   form.onsubmit = async event => {
     event.preventDefault();
     if (save.disabled) return;
     save.disabled = browse.disabled = true;
+    close();
     status.textContent = 'Saving…';
     const selection = {
       workspacePath: input.value.trim() || null,

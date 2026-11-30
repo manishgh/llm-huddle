@@ -51,10 +51,21 @@ public sealed class ProjectWorkingFolderTests:IDisposable
                 var route="/api/operator/projects/"+projectId+"/working-folder";
                 Assert.Equal(HttpStatusCode.Unauthorized,(await http.GetAsync(route)).StatusCode);
                 Assert.Equal(HttpStatusCode.Unauthorized,(await http.GetAsync(route+"/directories")).StatusCode);
+                Assert.Equal(HttpStatusCode.Unauthorized,(await http.GetAsync("/api/operator/local-directories")).StatusCode);
                 http.DefaultRequestHeaders.Add("Origin",http.BaseAddress!.GetLeftPart(UriPartial.Authority));
                 Assert.Equal(HttpStatusCode.Unauthorized,(await http.PutAsJsonAsync(route,new{workspacePath=chosen})).StatusCode);
                 Assert.Equal(HttpStatusCode.OK,(await http.PostAsJsonAsync("/api/dashboard/login",new{password="fixture only password 96834"})).StatusCode);
                 Assert.Null((await http.GetFromJsonAsync<ProjectWorkingFolderEndpoints.WorkingFolder>(route))!.WorkspacePath);
+                var created=Path.Combine(_root,"Created from setup");
+                var missingParent=Path.Combine(_root,"missing parent","child");
+                Assert.Equal(HttpStatusCode.BadRequest,(await http.PutAsJsonAsync(route,new{workspacePath=missingParent,createFolder=true})).StatusCode);
+                Assert.False(Directory.Exists(Path.GetDirectoryName(missingParent)));
+                Assert.Equal(HttpStatusCode.OK,(await http.PutAsJsonAsync(route,new{workspacePath=created,createFolder=true})).StatusCode);
+                Assert.True(Directory.Exists(created));
+                Assert.Equal(created,(await http.GetFromJsonAsync<ProjectWorkingFolderEndpoints.WorkingFolder>(route))!.WorkspacePath);
+                var browsed=await http.GetStringAsync("/api/operator/local-directories?path="+Uri.EscapeDataString(_root));
+                using(var listing=JsonDocument.Parse(browsed))
+                    Assert.Contains(created,listing.RootElement.GetProperty("items").EnumerateArray().Select(item=>item.GetString()));
                 var relativeSegments=Path.Combine(chosen,"..",Path.GetFileName(chosen))+Path.DirectorySeparatorChar;
                 var saved=await http.PutAsJsonAsync(route,new{workspacePath=relativeSegments});Assert.Equal(HttpStatusCode.OK,saved.StatusCode);
                 Assert.Equal(chosen,(await saved.Content.ReadFromJsonAsync<ProjectWorkingFolderEndpoints.WorkingFolder>())!.WorkspacePath);

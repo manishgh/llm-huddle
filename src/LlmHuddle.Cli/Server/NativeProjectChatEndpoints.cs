@@ -10,7 +10,7 @@ namespace LlmHuddle.Cli.Server;
 
 internal static class NativeProjectChatEndpoints
 {
-    internal sealed record OpenChat(string Mode,string? NativeId,string RequestId);
+    internal sealed record OpenChat(string Mode,string? NativeId,string RequestId,bool ProjectDefault=false);
     internal static void Map(WebApplication app)
     {
         var group=app.MapGroup("/api/operator/projects/{projectId}/host-projects/{host}/chats");
@@ -42,7 +42,16 @@ internal static class NativeProjectChatEndpoints
         {
             if(host is not ("codex" or "claude" or "antigravity"))throw new NotSupportedException("This host has no supported interactive chat launch route. Its planning connection has not been changed.");
             if(body.Mode is not ("new" or "existing"))throw new ArgumentException("Choose new or existing.");
-            var folder=Folder(projectId,host,bindings,destinations)??throw new InvalidOperationException("Bind an existing project working folder first.");
+            HostProjectBinding? defaultBinding=null;
+            if(body.ProjectDefault)
+            {
+                if(host!="codex"||body.Mode!="new"||body.NativeId is not null)throw new ArgumentException("The project default terminal requires a new Codex chat.");
+                defaultBinding=bindings.List(projectId).SingleOrDefault(b=>b.Host==host&&b.Kind=="native"&&b.Status is "opened" or "confirmed")
+                    ??throw new InvalidOperationException("Open the Codex project folder in the desktop app before starting the default terminal.");
+                if(defaultBinding.DefaultChatSessionId is {} saved)
+                    return Results.Ok(new {workflow="interactive-chat",sessionId=saved,host,nativeId=(string?)null,status="terminal-recorded"});
+            }
+            var folder=(defaultBinding?.WorkspacePath??Folder(projectId,host,bindings,destinations))??throw new InvalidOperationException("Bind an existing project working folder first.");
             string? id=null;
             if(body.Mode=="existing")
             {
@@ -59,8 +68,12 @@ internal static class NativeProjectChatEndpoints
             var purpose=(host,body.Mode) switch {("codex","new")=>NativeManagedLaunch.CodexChatNew,("codex",_)=>NativeManagedLaunch.CodexChatResume,
                 ("claude","new")=>NativeManagedLaunch.ClaudeChatNew,("claude",_)=>NativeManagedLaunch.ClaudeChatResume,
                 ("antigravity","new")=>NativeManagedLaunch.AntigravityChatNew,_=>NativeManagedLaunch.AntigravityChatResume};
-            var session=await sessions.StartNativeAsync(Environment.UserName,purpose,folder,host=="antigravity"&&body.Mode=="new"?nativeProjectId:id,host+(id is null?" new chat":" chat "+id),body.RequestId,ct:ct);
-            return Results.Ok(new {workflow="interactive-chat",session.SessionId,host,nativeId=id,status="terminal-started"});
+            var requestId=defaultBinding is null?body.RequestId:"host-project-default-"+defaultBinding.BindingId;
+            var name=defaultBinding is null?host+(id is null?" new chat":" chat "+id):"Codex project chat";
+            var session=await sessions.StartNativeAsync(Environment.UserName,purpose,folder,host=="antigravity"&&body.Mode=="new"?nativeProjectId:id,name,requestId,ct:ct);
+            if(defaultBinding is not null)bindings.RecordDefaultChat(defaultBinding,session.SessionId);
+            return Results.Ok(new {workflow="interactive-chat",session.SessionId,host,nativeId=id,
+                status=session.State==ManagedSessionState.Running?"terminal-started":"terminal-recorded"});
         });
     }
     private static string? Folder(string project,string host,HostProjectStore bindings,NativeDestinationStore destinations)

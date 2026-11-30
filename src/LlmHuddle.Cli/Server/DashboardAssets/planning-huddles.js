@@ -5,6 +5,7 @@ function planningScopedRoute(value,projectId,huddleId,agentId){return(value.plan
 function planningDeliveryLabel(receipt){return({attempted:'Delivery attempted · awaiting receipt',accepted:'Host accepted delivery · awaiting agent reply',failed:'Delivery failed',uncertain:'Delivery uncertain · no reply confirmed'})[String(receipt?.status||'').toLowerCase()]||'Delivery status unavailable'}
 
 function planningNativeHostId(participant) {
+  if(participant.nativeHost)return participant.nativeHost;
   const id=(participant.managedProviderId||participant.agentId||'').toLowerCase();
   return id.includes('codex')?'codex':id.includes('gemini')||id.includes('carbon')||id.includes('antigravity')?'antigravity':id.includes('claude')?'claude':null;
 }
@@ -20,29 +21,48 @@ function threadExcerpt(text, limit) {
   return (prefix.replace(/\s+\S*$/, '') || prefix) + '…';
 }
 
-function planningConnectionsPanel(projectId,participants,version,autoPoll=false,huddleId=null) {
+function planningConnectionsPanel(projectId,participants,version,autoPoll=false,huddleId=null,onChange=()=>{}) {
   const element=node('section',undefined,'planning-connections'+(huddleId?' planning-participants-unified':'')),list=node('div'),note=node('p',undefined,'help'),emptyNote=node('p','Select a native participant above to connect its planning host.','help'),rows=new Map();let flight=null,timer=null,mutation=0,pendingWrites=0,snapshot=null,project=null;
+  const quickConnections=node('div',undefined,'planning-quick-connections');
+  let connectionsLoaded=false;
   append(element,node('h3',huddleId?'Participants':'Connect for planning'),note,list,emptyNote);
+  if(huddleId)element.append(quickConnections);
   const current=()=>signedIn&&version===routeVersion&&element.isConnected;
   const candidates=huddleId?participants:participants.filter(item=>!item.metered&&['codex','antigravity'].includes(planningNativeHostId(item)));
   for(const info of candidates){const name=huddleId?threadName(info.agentId,info.displayName):info.displayName||info.agentId,managed=!info.metered&&['codex','antigravity'].includes(planningNativeHostId(info)),row=node('details',undefined,'planning-participant-row'),summary=node('summary'),status=node('span','Checking connection…','planning-readiness'),agreement=node('span',undefined,'planning-agreement'),content=node('div',undefined,'planning-participant-detail'),role=node('p',undefined,'help'),detail=node('p',undefined,'help'),scope=node('p',undefined,'meta'),heartbeat=node('p',undefined,'meta'),receiptText=node('p',undefined,'help'),history=node('p',undefined,'meta'),earlier=node('p',undefined,'help'),remaining=node('p',undefined,'meta'),error=node('p',undefined,'help'),actions=node('div',undefined,'planning-participant-actions'),connect=node('button','Connect '+name+' for planning'),disconnect=node('button','Disconnect '+name),manual=node('details'),invitation=node('pre'),copy=node('button','Copy invitation'),metadata=node('details'),nativeId=node('code');let record=null,busy=false;
+    const setupLink=managed&&planningNativeHostId(info)==='antigravity'?node('a','Set up the Antigravity planning bridge','help'):null;
+    const waitingLink=setupLink&&huddleId?node('a',name+' is waiting for Antigravity','help'):null;
+    for(const link of [setupLink,waitingLink].filter(Boolean)){
+      link.href='https://github.com/manishgh/llm-huddle/blob/main/docs/automatic-replies.md#configure-the-antigravity-bridge-once';
+      link.target='_blank';link.rel='noopener noreferrer';link.hidden=true;
+    }
+    if(setupLink)content.append(setupLink);
+    if(waitingLink){waitingLink.title='Antigravity planning bridge setup';quickConnections.append(waitingLink)}
     row.dataset.agentId=info.agentId;status.setAttribute('role','status');agreement.hidden=!huddleId;connect.type=disconnect.type=copy.type='button';connect.disabled=true;disconnect.hidden=true;append(summary,append(node('span',undefined,'planning-participant-summary'),node('strong',name),...(huddleId?[]:[status,agreement])));append(metadata,node('summary','Connection ID'),nativeId);metadata.hidden=true;append(manual,node('summary','Invitation text'),invitation);manual.hidden=true;
     if(huddleId)append(content,node('strong',info.displayName||name),status,agreement);
-    append(content,role,detail,receiptText,history,earlier,remaining);if(managed){content.append(node('p','Uses your signed-in '+name+' account for this project’s planning. Host billing applies. Work needs your approval.','help'));append(content,scope,heartbeat,error);append(actions,connect,disconnect)}else content.append(node('p',info.metered?'API planning uses your approved budget.':'Manual host: copy the invitation into its chat.','help'));
+    append(content,role,detail,receiptText,history,earlier,remaining);if(managed){content.append(node('p','Uses your signed-in '+name+' account for this project’s planning. Host billing applies. Work needs your approval.','help'));append(content,scope,heartbeat);if(huddleId)append(quickConnections,connect,error);else{content.append(error);actions.append(connect)}actions.append(disconnect)}else content.append(node('p',info.metered?'API planning uses your approved budget.':'Manual host: copy the invitation into its chat.','help'));
     if(huddleId&&!info.metered)actions.append(copy);append(content,actions,metadata,manual);append(row,summary,content);list.append(row);
-    const render=value=>{record=value||null;const enabled=Boolean(record?.enabled),h=snapshot?.huddle,participant=h?.participants.find(item=>item.agentId===info.agentId),terminal=h&&['Stopped','Expired','Revoked'].includes(h.state),route=h?planningScopedRoute(snapshot,projectId,huddleId,info.agentId):null,ready=!terminal&&(record?.ready===true||route?.ready===true);actions.hidden=Boolean(terminal);connect.hidden=enabled||Boolean(terminal);disconnect.hidden=!enabled||Boolean(terminal);connect.disabled=disconnect.disabled=busy;
+    const render=value=>{record=value||null;const enabled=Boolean(record?.enabled),h=snapshot?.huddle,participant=h?.participants.find(item=>item.agentId===info.agentId),terminal=h&&['Stopped','Expired','Revoked'].includes(h.state),route=h?planningScopedRoute(snapshot,projectId,huddleId,info.agentId):null,ready=!terminal&&(record?.ready===true||route?.ready===true);actions.hidden=Boolean(terminal);connect.hidden=enabled||info.canConnectPlanning===false||Boolean(terminal)||Boolean(huddleId&&(ready||!connectionsLoaded));if(connect.hidden&&document.activeElement===connect)summary.focus();disconnect.hidden=!enabled||Boolean(terminal);connect.disabled=disconnect.disabled=busy;
+      const needsBridge=enabled&&!ready&&!terminal;
+      const missingProposal=participant&&!(participant.role&&participant.contribution);
+      if(waitingLink){
+        waitingLink.hidden=!(needsBridge&&missingProposal&&record.hostAlive!==true);
+        if(waitingLink.hidden&&document.activeElement===waitingLink)summary.focus();
+      }
+      if(setupLink)setupLink.hidden=!needsBridge||Boolean(waitingLink&&!waitingLink.hidden);
       status.textContent=terminal?(h.state==='Expired'?'Planning expired':'Thread stopped'):info.metered?'Automatic API planning':ready?'Host ready':record?.status==='uncertain'?'Connection uncertain':record?.status==='failed'?'Connection failed':record?.status==='creating'?'Creating chat':enabled&&['idle','connected','offline'].includes(record.status)?'Host offline':enabled?'Waiting for host':managed?'Not connected':'Waiting for host';status.dataset.tone=ready?'ready':terminal||info.metered?'neutral':'waiting';
       detail.textContent=['failed','uncertain'].includes(record?.status)?record.detail||'Check the host before continuing.':'';scope.textContent=record?.workspacePath?'Folder: '+record.workspacePath:'';heartbeat.textContent=record?.lastHeartbeatUtc?'Last seen: '+date(record.lastHeartbeatUtc):'';metadata.hidden=!record?.connectionId&&!record?.nativeId;nativeId.textContent=record?.connectionId||record?.nativeId||'';
       role.hidden=!h;role.textContent=participant?.role?'Proposed role: '+participant.role:'No role proposed yet';const accepted=participant?.acceptedRevision===h?.revision&&Boolean(h),hasReply=Boolean(participant?.role||participant?.contribution||participant?.discussionCount);agreement.textContent=accepted?'Accepted revision '+h.revision:hasReply?'Replied · agreement pending':'Awaiting reply';agreement.dataset.tone=accepted?'accepted':'neutral';const receipt=h&&route?.lastDelivery&&route.lastDelivery.revision===h.revision&&route.lastDelivery.mode!=='antigravity-approved'?route.lastDelivery:null;receiptText.hidden=!receipt;receiptText.textContent=receipt?planningDeliveryLabel(receipt):'';history.textContent=terminal?'This huddle is closed.':participant?.lastActiveUtc?'Last reply: '+date(participant.lastActiveUtc):'';earlier.textContent=participant?.acceptedRevision!=null&&!accepted?'Accepted an earlier revision; current revision '+h.revision+' still needs acceptance.':'';remaining.textContent=Number.isFinite(participant?.remainingContributions)?participant.remainingContributions+' participant contributions remaining':'';manual.hidden=!h||info.metered||terminal;if(h&&project&&participant)invitation.textContent=planningInvitation(project,h,participant);
     };
-    async function decide(enabled){if(busy)return;busy=true;pendingWrites++;mutation++;connect.disabled=disconnect.disabled=true;error.textContent='';try{const value=await api('/projects/'+encodeURIComponent(projectId)+'/planning-connections/'+encodeURIComponent(info.agentId),{method:'PUT',body:JSON.stringify({enabled})});if(current())render(value)}catch(failure){if(current())error.textContent=failure.message}finally{busy=false;pendingWrites--;mutation++;if(current())render(record)}}
+    async function decide(enabled){if(busy)return;busy=true;pendingWrites++;mutation++;connect.disabled=disconnect.disabled=true;error.textContent='';try{const value=await api('/projects/'+encodeURIComponent(projectId)+'/planning-connections/'+encodeURIComponent(info.agentId),{method:'PUT',body:JSON.stringify({enabled})});if(current()){render(value);onChange()}}catch(failure){if(current())error.textContent=failure.message}finally{busy=false;pendingWrites--;mutation++;if(current())render(record)}}
     connect.onclick=()=>decide(true);disconnect.onclick=()=>decide(false);copy.onclick=async()=>{if(!snapshot||!project)return;try{await navigator.clipboard.writeText(planningInvitation(project,snapshot.huddle,snapshot.huddle.participants.find(item=>item.agentId===info.agentId)));notice('Invitation copied for '+name+'. Copying does not deliver it.')}catch{notice('Open Invitation text and copy it manually.')}};rows.set(info.agentId,{row,render,getRecord:()=>record});render(null);
   }
   function setSelected(ids){let visible=0;for(const [id,entry] of rows){entry.row.hidden=!ids.includes(id);if(!entry.row.hidden)visible++}emptyNote.hidden=visible>0;}
   function updateHuddle(value,projectValue){snapshot=value;project=projectValue;setSelected(value.huddle.participants.map(item=>item.agentId));for(const entry of rows.values())entry.render(entry.getRecord())}
-  async function refresh(){if(!current()||!workspaceIsVisible()||pendingWrites)return;if(flight)return flight;const stamp=mutation;flight=(async()=>{try{const result=await api('/projects/'+encodeURIComponent(projectId)+'/planning-connections');if(current()&&stamp===mutation){note.textContent='';for(const [id,entry] of rows)entry.render((result.items||[]).find(item=>item.agentId===id))}}catch(error){if(current())note.textContent='Planning connection status unavailable. '+error.message}})().finally(()=>flight=null);return flight}
+  async function refresh(){if(!current()||!workspaceIsVisible()||pendingWrites)return;if(flight)return flight;const stamp=mutation;flight=(async()=>{try{const result=await api('/projects/'+encodeURIComponent(projectId)+'/planning-connections');if(current()&&stamp===mutation){connectionsLoaded=true;note.textContent='';for(const [id,entry] of rows)entry.render((result.items||[]).find(item=>item.agentId===id));onChange()}}catch(error){if(current())note.textContent='Could not check planning connections. '+error.message}})().finally(()=>flight=null);return flight}
   async function poll(){if(!current())return;await refresh();if(current())timer=setTimeout(poll,3000)}
-  if(autoPoll)setTimeout(poll,3000);refresh();return {element,setSelected,refresh,updateHuddle};
+  const hasRecord=id=>Boolean(rows.get(id)?.getRecord());
+  if(autoPoll)setTimeout(poll,3000);refresh();return {element,setSelected,refresh,updateHuddle,hasRecord};
 }
 
 function planningProjectFolder(projectId,initial,onChange=()=>{},starting=true) {
@@ -176,6 +196,15 @@ async function startPlanningHuddlePage(initialProjectId,version) {
   const paidBox=node('section',undefined,'planning-budget-setup'),budgetLabel=node('label','Huddle metered planning limit (USD)'),budget=node('input'),paidConsentLabel=node('label',undefined,'remember'),paidConsent=node('input'),paidPolicy=node('p',undefined,'help');
   budget.type='number';budget.min='0.000001';budget.max='25';budget.step='any';budget.placeholder='Enter a USD limit';budgetLabel.append(budget);paidConsent.type='checkbox';append(paidConsentLabel,paidConsent,node('span','I authorize metered planning API calls within this explicit Huddle reservation limit.'));append(paidBox,node('h3','Metered planning · explicit permission required'),budgetLabel,paidPolicy,paidConsentLabel);paidBox.hidden=true;
   const selectedParticipants=()=>participants.items.filter(participant=>checks.some(input=>input.checked&&input.value===participant.agentId));
+  const connectOnCreateLabel=node('label',undefined,'remember'),connectOnCreate=node('input'),connectOnCreateText=node('span');
+  connectOnCreate.type='checkbox';connectOnCreate.checked=true;connectOnCreateLabel.hidden=true;
+  append(connectOnCreateLabel,connectOnCreate,connectOnCreateText);
+  const connectionCandidates=()=>selectedParticipants().filter(participant=>participant.canConnectPlanning===true);
+  function updateConnectOnCreate(){
+    const candidates=projectId?connectionCandidates().filter(participant=>!planningConnections?.hasRecord(participant.agentId)):[];
+    connectOnCreateLabel.hidden=!candidates.length;
+    connectOnCreateText.textContent=candidates.length?'Connect '+new Intl.ListFormat('en').format(candidates.map(clearName))+' for planning when I create this thread (uses signed-in host accounts)':'';
+  }
   const destinationBox=node('details',undefined,'planning-native-destinations'),editors=new Map();destinationBox.hidden=true;append(destinationBox,node('summary','Work setup · WIP (optional)'),node('p','Choose where agents work after approval. Live testing across hosts and operating systems is incomplete.','help'));
   const folderMount=node('div'),connectionsMount=node('div');
   function updateScopeVisibility(){
@@ -183,6 +212,7 @@ async function startPlanningHuddlePage(initialProjectId,version) {
     destinationBox.hidden=!folderSettings||!ids.length;
     for(const [id,editor] of editors)editor.element.hidden=!ids.includes(id);
     planningConnections?.setSelected(ids);
+    updateConnectOnCreate();
   }
   const updateBudget=()=>{const metered=selectedParticipants().filter(participant=>participant.metered);paidBox.hidden=!metered.length;budget.required=Boolean(metered.length);paidConsent.checked=false;
     paidPolicy.textContent=metered.length?'At most '+participants.maxCalls+' planning calls; output cap '+participants.outputCap+' tokens per call. Conservative per-call allowances: '+metered.map(participant=>(participant.displayName||participant.agentId)+' USD '+participant.maxCallReserveUsd).join('; ')+'. The limit uses configured reservation rates; the provider invoice may differ.':'';
@@ -194,7 +224,7 @@ async function startPlanningHuddlePage(initialProjectId,version) {
   }
   goal.oninput=()=>requestId=crypto.randomUUID();budget.oninput=()=>{requestId=crypto.randomUUID();paidConsent.checked=false};
   const submit=node('button','Create thread','primary');submit.type='submit';submit.disabled=true;
-  setup.addEventListener('input',()=>{overrideChanged=true;requestId=crypto.randomUUID();updateSummary()});setup.addEventListener('change',()=>{overrideChanged=true;requestId=crypto.randomUUID();updateSummary()});append(setup,fieldset,folderMount,connectionsMount,paidBox,destinationBox);append(form,projectField,goalLabel,summary,changes,submit);view.append(form);
+  setup.addEventListener('input',()=>{overrideChanged=true;requestId=crypto.randomUUID();updateSummary()});setup.addEventListener('change',()=>{overrideChanged=true;requestId=crypto.randomUUID();updateSummary()});append(setup,fieldset,folderMount,connectionsMount,paidBox,destinationBox);append(form,projectField,goalLabel,summary,changes,connectOnCreateLabel,submit);view.append(form);
   if(participants.items.length<2)empty(view,'At least two participants must be configured or registered before a huddle can start.');
   const existing=node('a','Use an existing chat instead…','planning-secondary');existing.hidden=true;view.append(existing);
   async function selectProject(id){
@@ -236,7 +266,7 @@ async function startPlanningHuddlePage(initialProjectId,version) {
       for(const editor of editors.values())editor.setSharedFolder(value);
       updateSummary()});
 
-      planningConnections=planningConnectionsPanel(id,participants.items,version,true);
+      planningConnections=planningConnectionsPanel(id,participants.items,version,true,null,updateConnectOnCreate);
       folderMount.append(folderSettings.element);connectionsMount.append(planningConnections.element);
       updateBudget();updateScopeVisibility();updateSummary();planningConnections.refresh();submit.disabled=participants.items.length<2;
       existing.href=fragment('project',id,'connect-chats');existing.hidden=false;
@@ -269,6 +299,7 @@ async function startPlanningHuddlePage(initialProjectId,version) {
   form.onsubmit=async event=>{event.preventDefault();if(!projectId||submit.disabled)return;const agentIds=checks.filter(input=>input.checked).map(input=>input.value);if(!goal.value.trim()||agentIds.length<2||agentIds.length>3){notice('Enter a goal and choose exactly two or three participants.');return}submit.disabled=true;
     const metered=selectedParticipants().some(participant=>participant.metered),planningBudgetUsd=Number(budget.value);if(metered&&(!participants.maxCalls||!participants.outputCap||!Number.isFinite(planningBudgetUsd)||planningBudgetUsd<=0||!paidConsent.checked)){notice('Review the metered call/output caps, enter a positive USD limit and explicitly authorize it.');submit.disabled=false;return}
     picker.disabled=true;
+    const base='/projects/'+encodeURIComponent(projectId),connect=connectOnCreate.checked?connectionCandidates().filter(participant=>!planningConnections?.hasRecord(participant.agentId)):[];
     try{if(sharedFolderChanged){const path=folderSettings.input.value.trim();
       if(!path||!(path.startsWith('/')||path.startsWith('\\')||/^[A-Za-z]:[\\/]/.test(path)))throw new Error('Enter an absolute folder for this huddle.');
       }const selectedDestinations=new Map();
@@ -280,12 +311,23 @@ async function startPlanningHuddlePage(initialProjectId,version) {
       const payload={goal:goal.value.trim(),agentIds,requestId};
       if(!automaticApprovalApplies()||selectedDestinations.size)payload.requireManualApproval=true;
       if(metered)payload.planningBudgetUsd=planningBudgetUsd;
-      const result=await api('/projects/'+encodeURIComponent(projectId)+'/huddles',{method:'POST',body:JSON.stringify(payload)});
+      if(connect.length){
+        const connections=await api(base+'/planning-connections');
+        for(const participant of connect){
+          if(version!==routeVersion)return;
+          if(connections.items.some(item=>item.agentId===participant.agentId))continue;
+          try{await api(base+'/planning-connections/'+encodeURIComponent(participant.agentId),{method:'PUT',body:JSON.stringify({enabled:true,onlyIfMissing:true})})}
+          catch(error){throw new Error('Could not connect '+clearName(participant)+' for planning. '+error.message+' Retry or turn off automatic connection to create the thread.')}
+        }
+      }
+      if(version!==routeVersion)return;
+      const result=await api(base+'/huddles',{method:'POST',body:JSON.stringify(payload)});
       const h=result.huddle||result;
       if(selectedDestinations.size){planningPendingDestinations.set(h.huddleId,selectedDestinations);
       await planningApplyPendingDestinations(projectId,h.huddleId)}if(version!==routeVersion)return;
-      notice('Huddle created.');
+      notice('Thread created.');
       location.hash=fragment('project',projectId,'huddle',h.huddleId)}catch(error){notice(error.message);
+      planningConnections?.refresh();
       submit.disabled=false;
       picker.disabled=Boolean(initialProjectId)}
   };
@@ -392,12 +434,6 @@ function planningEventData(event) {
   try { return JSON.parse(event.dataJson || 'null'); } catch { return null; }
 }
 function planDecisionSummary(huddle, events, names) {
-  const agreed = huddle.participants
-    .filter(p => p.acceptedRevision === huddle.revision)
-    .map(p => threadName(p.agentId, names.get(p.agentId)?.displayName));
-  const agreement = agreed.length
-    ? new Intl.ListFormat('en').format(agreed) + ' agreed.'
-    : 'No agreements recorded.';
   const approval = events.find(e => e.kind === 'work.approved' && e.revision === huddle.revision);
   let decision;
   if (approval) {
@@ -405,14 +441,28 @@ function planDecisionSummary(huddle, events, names) {
     decision = source === 'project-standing-policy' ? 'Automatically approved by project settings.'
       : approval.actorKind === 'Owner' ? 'You approved this plan.' : 'Plan approved.';
     if (!huddle.workAuthorized) decision += ' Work authorization ended.';
-  } else if (huddle.state === 'Expired') decision = 'Approval expired.';
-  else if (huddle.state === 'Stopped') decision = 'Thread stopped before approval.';
+  } else if (huddle.state === 'Expired') decision = 'Planning expired.';
+  else if (huddle.state === 'Stopped') decision = 'Thread stopped.';
   else if (huddle.state === 'Revoked') decision = 'Approval revoked.';
   else if (huddle.workAuthorized) decision = 'Plan approved.';
-  else if (huddle.allAccepted) decision = 'Awaiting approval.';
-  else if (huddle.state === 'ChangesRequested') decision = 'You requested changes.';
-  else decision = 'No approval recorded.';
-  return agreement + ' ' + decision;
+  else if (huddle.allAccepted && huddle.allRolesProposed) decision = 'Ready for your approval.';
+  else if (huddle.state === 'ChangesRequested') decision = 'Waiting for a revised plan.';
+  else if (!huddle.allRolesProposed) {
+    const hasProposal = p => Boolean(p.role && p.contribution);
+    const name = p => threadName(p.agentId, names.get(p.agentId)?.displayName);
+    const missing = huddle.participants.filter(p => !hasProposal(p)).map(name);
+    if (!missing.length || missing.length === huddle.participants.length) return 'Waiting for proposals.';
+    const format = new Intl.ListFormat('en');
+    const agreed = huddle.participants.filter(p => hasProposal(p) && p.acceptedRevision === huddle.revision).map(name);
+    const waiting = missing.length === 1 ? 'Waiting for ' + missing[0] + '’s proposal.' : 'Waiting for ' + format.format(missing) + ' to propose.';
+    decision = agreed.length ? format.format(agreed) + ' agreed. ' + waiting : waiting;
+  }
+  else {
+    const pending = huddle.participants.filter(p => p.acceptedRevision !== huddle.revision)
+      .map(p => threadName(p.agentId, names.get(p.agentId)?.displayName));
+    decision = pending.length ? 'Waiting for ' + new Intl.ListFormat('en').format(pending) + ' to agree.' : 'Waiting for agreement.';
+  }
+  return decision;
 }
 function planningTranscript(names) {
   const box=node('div',undefined,'planning-shared-transcript');
@@ -492,6 +542,7 @@ async function planningHuddlePage(projectId,huddleId,version,openedRevision=null
   const parent=node('nav',undefined,'project-trail');parent.setAttribute('aria-label','Parent project');
   back.textContent=project.name;append(parent,node('span','Project'),back);
   const threadHeading=heading('','',refresh);const goalBox=node('section',undefined,'thread-goal');append(goalBox,node('strong','Goal','field-label'),threadHeading);append(view,parent,goalBox);
+  nativeProjectStartupLinks(projectId,version,goalBox);
   const main=node('div',undefined,'conversation-main'),rail=node('aside',undefined,'planning-decision-rail'),layout=node('div',undefined,'planning-huddle-layout');
   const assignment=node('p',snapshot.huddle.goal,'assignment-text'),fullGoal=node('details');append(fullGoal,node('summary','Full request'),assignment);goalBox.append(fullGoal);
   const titleLabel=node('label','Thread title'),titleInput=node('input'),saveTitle=node('button','Save title');
@@ -512,15 +563,17 @@ async function planningHuddlePage(projectId,huddleId,version,openedRevision=null
   const planTitle=node('h3'),planStatus=node('p',undefined,'plan-decision-summary'),roles=node('div');
   append(planBox,planTitle,roles,planStatus,handoff.element);
   const destinationBox=node('details',undefined,'planning-native-destinations'),destinationStatuses=node('div'),workStatus=node('span',undefined,'work-setup-status');
-  append(destinationBox,append(node('summary'),node('strong','Work setup · WIP'),workStatus),node('p','Choose where agents work after approval. Live testing across hosts and operating systems is incomplete.','help'),destinationStatuses);
+  append(destinationBox,append(node('summary'),node('strong','Work handoff'),workStatus),node('p','Choose a chat to receive the approved plan.','help'),destinationStatuses);
   append(main,planningConnections.element,planBox,transcript.element);append(layout,main);planBox.append(rail);view.append(layout);planningConnections.refresh();
   const budgetBox=node('section',undefined,'planning-budget-status'),reviewNote=node('p',undefined,'help'),reviewRevision=node('button','Review latest revision'),reasonLabel=node('label','What should change?'),reason=node('textarea');reason.maxLength=4000;reasonLabel.append(reason);
   planTitle.id='thread-plan-title';planTitle.tabIndex=-1;rail.setAttribute('aria-labelledby',planTitle.id);planStatus.setAttribute('role','status');
-  const approve=node('button','Approve joint plan','primary'),changes=node('button','Send change request'),stop=node('button','Stop this huddle','danger');for(const button of [approve,changes,stop,reviewRevision])button.type='button';
-  const feedbackDetails=node('details',undefined,'planning-decision-disclosure'),feedbackSummary=node('summary','Request changes'),moreOptions=node('details',undefined,'planning-decision-disclosure'),budgetDetails=node('details',undefined,'planning-decision-disclosure'),budgetSummary=node('summary','API budget');
-  append(feedbackDetails,feedbackSummary,reasonLabel,changes);append(moreOptions,node('summary','More options'),node('p','Stop this huddle and revoke its work permission. Native sessions stay open.','help'),stop);append(budgetDetails,budgetSummary,budgetBox);
+  const approve=node('button','Approve joint plan','primary'),changes=node('button','Send change request'),stop=node('button','Stop thread','danger');for(const button of [approve,changes,stop,reviewRevision])button.type='button';
+  stop.title='End planning and revoke work permission';
+  const feedbackDetails=node('details',undefined,'planning-decision-disclosure'),feedbackSummary=node('summary','Request changes'),budgetDetails=node('details',undefined,'planning-decision-disclosure'),budgetSummary=node('summary','API budget');
+  append(feedbackDetails,feedbackSummary,reasonLabel,changes);append(budgetDetails,budgetSummary,budgetBox);
   const approvalRoutes=node('div',undefined,'help');
-  const options=node('details',undefined,'thread-options');append(options,node('summary','Thread options'),moreOptions,budgetDetails,destinationBox);append(rail,approvalRoutes,reviewNote,reviewRevision,approve,feedbackDetails,options);
+  const tools=node('div',undefined,'thread-tools');
+  append(rail,approvalRoutes,reviewNote,reviewRevision,approve,feedbackDetails);append(tools,destinationBox,budgetDetails,stop);planBox.append(tools);
   let decisionBusy=false;
   let current=snapshot,reviewedRevision=snapshot.huddle.revision,stopped=false,timer=null,lastRendered='';
   const stillCurrent=()=>!stopped&&signedIn&&version===routeVersion&&layout.isConnected;
@@ -535,12 +588,12 @@ async function planningHuddlePage(projectId,huddleId,version,openedRevision=null
     destinationSignature=signature;
     const pending=pendingEntries.some(([,entry])=>!entry.saved);
     approvalRoutes.replaceChildren();
-    for(const member of snapshot.huddle.participants.filter(p=>!names.get(p.agentId)?.metered)){
-      const choice=items.find(d=>d.agentId===member.agentId),name=names.get(member.agentId)?.displayName||member.agentId;
-      approvalRoutes.append(node('p',choice?name+' · '+(choice.mode==='new'&&!choice.nativeId?'new chat':'selected chat')+' · '+(choice.allowWorkspaceEdits?'can edit ':'read only · ')+choice.workspacePath:name+' · manual handoff'));
+    for(const choice of items){
+      const name=names.get(choice.agentId)?.displayName||choice.agentId;
+      approvalRoutes.append(node('p',name+' · '+(choice.mode==='new'&&!choice.nativeId?'new chat':'selected chat')+' · '+(choice.allowWorkspaceEdits?'can edit ':'read only · ')+choice.workspacePath));
     }
     const trouble=items.some(item=>['failed','uncertain','blocked'].includes(String(item.status).toLowerCase()));
-    workStatus.textContent=pending||trouble?'Needs attention':items.length?items.length+' work chat'+(items.length===1?'':'s'):'Manual handoff';
+    workStatus.textContent=pending||trouble?'Needs attention':items.length?items.length+' work chat'+(items.length===1?'':'s'):'';
     destinationStatuses.replaceChildren();for(const destination of items){const row=node('section',undefined,'planning-destination-status');append(row,node('strong',(names.get(destination.agentId)?.displayName||destination.agentId)+' · '+(nativeHosts.items.find(item=>item.host===destination.host)?.label||destination.host)),node('p','Status: '+destination.status,'help'),node('p',destination.detail||'Selection is recorded; delivery is not inferred.','help'),node('code','Folder scope: "'+destination.workspacePath+'"'));row.append(node('p',destination.allowWorkspaceEdits?'Workspace edits requested; native permissions still apply.':'No workspace edit permission requested.','meta'));if(destination.nativeId)row.append(node('code','Native conversation ID: '+destination.nativeId));if(destination.openUrl){try{const url=new URL(destination.openUrl);if(['http:','https:','codex:','claude:','antigravity:','vscode:'].includes(url.protocol)&&!url.username&&!url.password){const open=node('a','Open native destination');open.href=url.href;open.target='_blank';open.rel='noopener noreferrer';row.append(open)}}catch{}}destinationStatuses.append(row)}
     for(const [agentId,entry] of planningPendingDestinations.get(huddleId)||[]){if(entry.saved)continue;const row=node('section',undefined,'planning-destination-status');append(row,node('strong',names.get(agentId)?.displayName||agentId),node('p','Selection not confirmed to the server. The huddle already exists; retry this selection without creating another huddle.','help'),node('code','Requested folder: "'+entry.payload.workspacePath+'"'),node('p',entry.error||'Waiting to save the selected destination.','help'));const retry=node('button','Retry selected destination');retry.type='button';retry.onclick=async()=>{retry.disabled=true;await planningApplyPendingDestinations(projectId,huddleId);if(stillCurrent())await refreshDestinations();retry.disabled=false};row.append(retry);destinationStatuses.append(row)}
     if(!items.length&&![...(planningPendingDestinations.get(huddleId)?.values()||[])].some(entry=>!entry.saved))destinationStatuses.append(node('p','No automatic handoff configured.','help'));
@@ -551,23 +604,24 @@ async function planningHuddlePage(projectId,huddleId,version,openedRevision=null
     save.onclick=async()=>{if(!consent.checked)return;if(['Stopped','Expired','Revoked'].includes(current.huddle.state)){notice('This huddle is no longer active. No destination was changed.');return}try{const payload=editor.read();if(!payload){notice('Choose a work host first.');return}save.disabled=true;let pending=planningPendingDestinations.get(huddleId);if(!pending){pending=new Map();planningPendingDestinations.set(huddleId,pending)}pending.set(participant.agentId,{payload,saved:false});await planningApplyPendingDestinations(projectId,huddleId);await refreshDestinations()}catch(error){notice(error.message)}finally{save.disabled=!consent.checked}};
     append(details,node('summary','Work chat for '+(info.displayName||participant.agentId)),editor.element,consentLabel,save);destinationBox.append(details);
   }
-  const updateActions=()=>{const h=current.huddle,terminal=['Stopped','Revoked','Expired'].includes(h.state),reviewed=reviewedRevision===h.revision,ready=h.allAccepted&&h.allRolesProposed,approved=h.workAuthorized,focused=document.activeElement;
+  const hasDraft=h=>h.workAuthorized||h.allRolesProposed||h.participants.some(p=>p.role&&p.contribution);
+  const updateActions=()=>{const h=current.huddle,terminal=['Stopped','Revoked','Expired'].includes(h.state),reviewed=reviewedRevision===h.revision,ready=h.allAccepted&&h.allRolesProposed,approved=h.workAuthorized,focused=document.activeElement,decidable=!terminal&&hasDraft(h);
     const text=(element,value)=>{if(element.textContent!==value)element.textContent=value};
     rail.setAttribute('aria-busy',String(decisionBusy));
     approvalRoutes.hidden=terminal||approved||!ready;
-    reviewRevision.hidden=reviewed||terminal;reviewRevision.disabled=decisionBusy;text(reviewRevision,'I reviewed revision '+h.revision);reviewNote.hidden=reviewed||terminal;text(reviewNote,'The plan changed. Review revision '+h.revision+' before deciding.');
+    reviewRevision.hidden=reviewed||!decidable;reviewRevision.disabled=decisionBusy;text(reviewRevision,'I reviewed revision '+h.revision);reviewNote.hidden=reviewRevision.hidden;text(reviewNote,'Review revision '+h.revision+' before deciding.');
     approve.hidden=terminal||approved||!ready||!reviewed;approve.disabled=decisionBusy||approve.hidden;text(approve,'Approve revision '+h.revision);
-    feedbackDetails.hidden=terminal;moreOptions.hidden=terminal;changes.disabled=terminal||!reviewed||decisionBusy;stop.disabled=terminal||decisionBusy;text(stop,'Stop thread');
+    feedbackDetails.hidden=!decidable;changes.disabled=!decidable||!reviewed||decisionBusy;stop.hidden=terminal;stop.disabled=terminal||decisionBusy;
     const alerts=current.budget?.notices||[],metered=Number(current.budget?.limitUsd)>0||Number(h.planningBudgetUsd)>0||Object.keys(h.modelProfiles||{}).length>0;
-    rail.hidden=terminal;options.children[0].textContent=alerts.length?'Thread options · '+alerts.length+' alert'+(alerts.length===1?'':'s'):'Thread options';
+    rail.hidden=!decidable;
     destinationBox.hidden=terminal;
     budgetDetails.hidden=!metered&&!alerts.length;text(budgetSummary,(metered?'API budget':'Planning alerts')+(alerts.length?' · '+alerts.length+' alert'+(alerts.length===1?'':'s'):''));
-    const focusHidden=focused===approve&&approve.hidden||focused===reviewRevision&&reviewRevision.hidden||[reason,changes].includes(focused)&&feedbackDetails.hidden||focused===stop&&moreOptions.hidden;
+    const focusHidden=focused===approve&&approve.hidden||focused===reviewRevision&&reviewRevision.hidden||[feedbackSummary,reason,changes].includes(focused)&&feedbackDetails.hidden||focused===stop&&stop.hidden;
     if(focusHidden&&!decisionBusy)(!reviewRevision.hidden?reviewRevision:!approve.hidden?approve:planTitle).focus();
   };
   reviewRevision.onclick=()=>{reviewedRevision=current.huddle.revision;updateActions()};
-  async function decide(decision){const h=current.huddle;if(decisionBusy||['Stopped','Expired','Revoked'].includes(h.state)||decision!=='Stop'&&reviewedRevision!==h.revision||decision==='Approve'&&(h.workAuthorized||!h.allAccepted||!h.allRolesProposed))return;if(decision==='RequestChanges'&&!reason.value.trim()){notice('Describe the changes you want before requesting a new plan.');return}const expectedRevision=h.revision;decisionBusy=true;updateActions();
-    try{await api('/projects/'+encodeURIComponent(projectId)+'/huddles/'+encodeURIComponent(huddleId)+'/decision',{method:'POST',body:JSON.stringify({decision,expectedRevision,reason:reason.value.trim()||null,requestId:crypto.randomUUID()})});reason.value='';feedbackDetails.open=false;notice('Decision recorded for revision '+expectedRevision+'.');await refresh()}catch(error){notice(error.message)}finally{decisionBusy=false;if(stillCurrent())updateActions()}
+  async function decide(decision){const h=current.huddle;if(decisionBusy||['Stopped','Expired','Revoked'].includes(h.state)||decision!=='Stop'&&reviewedRevision!==h.revision||decision==='Approve'&&(h.workAuthorized||!h.allAccepted||!h.allRolesProposed)||decision==='RequestChanges'&&!hasDraft(h))return;if(decision==='RequestChanges'&&!reason.value.trim()){notice('Describe the changes you want before requesting a new plan.');return}const expectedRevision=h.revision;decisionBusy=true;updateActions();
+    try{await api('/projects/'+encodeURIComponent(projectId)+'/huddles/'+encodeURIComponent(huddleId)+'/decision',{method:'POST',body:JSON.stringify({decision,expectedRevision,reason:decision==='RequestChanges'?reason.value.trim():null,requestId:crypto.randomUUID()})});reason.value='';feedbackDetails.open=false;notice('Decision recorded for revision '+expectedRevision+'.');await refresh()}catch(error){notice(error.message)}finally{decisionBusy=false;if(stillCurrent())updateActions()}
   }
   approve.onclick=()=>decide('Approve');changes.onclick=()=>decide('RequestChanges');stop.onclick=()=>decide('Stop');
   function updatePlanStatus(summary){if(planStatus.textContent!==summary)planStatus.textContent=summary}
@@ -611,7 +665,6 @@ async function planningHuddlePage(projectId,huddleId,version,openedRevision=null
       append(details,node('strong',name+' · '+participant.role),node('p',original));
     }
     if(shortened)roles.append(details);
-    const missing=h.participants.filter(participant=>!participant.role||!participant.contribution);if(missing.length)roles.append(node('p','Waiting for role and contribution proposals from '+missing.map(participant=>names.get(participant.agentId)?.displayName||participant.agentId).join(', ')+'.','help'));
     if(h.ownerFeedback && h.state==='ChangesRequested')roles.append(field('Owner feedback',h.ownerFeedback));
   }
   async function refresh(){const value=await api('/projects/'+encodeURIComponent(projectId)+'/huddles/'+encodeURIComponent(huddleId));if(stillCurrent()){render(value);await refreshDestinations();await Promise.all([planningConnections.refresh(),...Array.from(transcript.records.children,row=>row.refreshRecord())])}}

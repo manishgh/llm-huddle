@@ -5,7 +5,10 @@ using Microsoft.Data.Sqlite;
 namespace LlmHuddle.Infrastructure.Collaboration;
 
 public sealed record HostProjectBinding(string BindingId,string ProjectId,string Host,string Kind,string Status,string? NativeProjectId,
-    string WorkspacePath,string Detail,DateTimeOffset CreatedAtUtc,DateTimeOffset UpdatedAtUtc,string? ManagedSessionId=null);
+    string WorkspacePath,string Detail,DateTimeOffset CreatedAtUtc,DateTimeOffset UpdatedAtUtc,string? ManagedSessionId=null)
+{
+    public string? DefaultChatSessionId { get; init; }
+}
 public sealed record HostProjectClaim(HostProjectBinding Binding,string? Claim);
 
 /// <summary>Owner-selected project context and at-most-once host creation receipts. Does not authorize agents or copy host history.</summary>
@@ -47,6 +50,21 @@ public sealed class HostProjectStore
         var value=new HostProjectBinding(Guid.NewGuid().ToString("N"),project,host,kind,"requested",null,workspace,"Host project creation requested; no native project ID is confirmed.",now,now);
         cmd.CommandText="INSERT INTO host_project_bindings VALUES($id,$p,$h,$f,$claim,$v);INSERT INTO host_project_requests VALUES($r,$f,$id)";
         cmd.Parameters.AddWithValue("$id",value.BindingId);cmd.Parameters.AddWithValue("$f",fingerprint);cmd.Parameters.AddWithValue("$claim",claim);cmd.Parameters.AddWithValue("$v",JsonSerializer.Serialize(value));cmd.ExecuteNonQuery();tx.Commit();return new(value,claim);
+    }
+    public void RecordDefaultChat(HostProjectBinding binding,string sessionId)
+    {
+        using var db=Open();using var tx=db.BeginTransaction(deferred:false);using var cmd=db.CreateCommand();cmd.Transaction=tx;
+        cmd.CommandText="SELECT value FROM host_project_bindings WHERE id=$id";
+        cmd.Parameters.AddWithValue("$id",binding.BindingId);
+        if(cmd.ExecuteScalar() is not string json)throw new InvalidOperationException("The host project binding is unavailable.");
+        var current=JsonSerializer.Deserialize<HostProjectBinding>(json)!;
+        if(current.DefaultChatSessionId is null)
+        {
+            cmd.CommandText="UPDATE host_project_bindings SET value=$v WHERE id=$id";
+            cmd.Parameters.AddWithValue("$v",JsonSerializer.Serialize(current with {DefaultChatSessionId=sessionId,UpdatedAtUtc=DateTimeOffset.UtcNow}));
+            cmd.ExecuteNonQuery();
+        }
+        tx.Commit();
     }
     public HostProjectBinding Complete(HostProjectClaim claim,string status,string detail,string? nativeProjectId=null,string? managedSessionId=null)
     {

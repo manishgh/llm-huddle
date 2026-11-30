@@ -9,6 +9,7 @@ namespace LlmHuddle.Cli.Server;
 internal static class ProjectWorkingFolderEndpoints
 {
     internal sealed record WorkingFolder([property:System.Text.Json.Serialization.JsonRequired] string? WorkspacePath);
+    internal sealed record SaveWorkingFolder([property:System.Text.Json.Serialization.JsonRequired] string? WorkspacePath,bool CreateFolder=false);
     internal sealed record FolderChange(string? WorkspacePath,string? ExpectedWorkspacePath,NativeDestination[] Participants,int ExpectedPolicyVersion,bool CarryAutomaticApproval=false);
     internal static void Map(WebApplication app)
     {
@@ -27,13 +28,10 @@ internal static class ProjectWorkingFolderEndpoints
             catch(IOException){return Results.BadRequest(new{error="This directory is unavailable."});}
         });
         endpoint.MapGet("",(string projectId,NativeDestinationStore store)=>Results.Ok(new WorkingFolder(store.GetProjectWorkingFolder(projectId))));
-        endpoint.MapPut("",(string projectId,WorkingFolder body,NativeDestinationStore store)=>Results.Ok(new WorkingFolder(store.SetProjectWorkingFolder(projectId,body.WorkspacePath))));
-        endpoint.MapGet("/directories",(string? path)=>
-        {
-            if(string.IsNullOrEmpty(path))return Results.Ok(new{path=(string?)null,parent=(string?)null,items=DriveInfo.GetDrives().Where(d=>d.IsReady&&d.DriveType!=DriveType.Network).Select(d=>d.RootDirectory.FullName).ToArray()});
-            var normalized=NativeDestinationStore.NormalizeProjectWorkingFolder(path)!;
-            return Results.Ok(new{path=normalized,parent=Directory.GetParent(normalized)?.FullName,items=Directory.EnumerateDirectories(normalized).Order(StringComparer.OrdinalIgnoreCase).Take(200).ToArray()});
-        });
+        endpoint.MapPut("",(string projectId,SaveWorkingFolder body,NativeDestinationStore store)=>
+            Results.Ok(new WorkingFolder(store.SetProjectWorkingFolder(projectId,body.WorkspacePath,body.CreateFolder))));
+        endpoint.MapGet("/directories",ListDirectories);
+        app.MapGet("/api/operator/local-directories",ListDirectories);
         endpoint.MapPut("/change",async(string projectId,FolderChange body,NativeDestinationStore store,NativeDestinationService native,PlanningHuddleStore plans,ProjectApprovalPolicyService policies,CancellationToken ct)=>
         {
             var folder=NativeDestinationStore.NormalizeProjectWorkingFolder(body.WorkspacePath);
@@ -69,5 +67,19 @@ internal static class ProjectWorkingFolderEndpoints
             }
             return Results.Ok(new{workspacePath=folder,warning});
         });
+    }
+
+    private static IResult ListDirectories(string? path)
+    {
+        try
+        {
+            if(string.IsNullOrEmpty(path))
+                return Results.Ok(new{path=(string?)null,parent=(string?)null,items=DriveInfo.GetDrives().Where(d=>d.IsReady&&d.DriveType!=DriveType.Network).Select(d=>d.RootDirectory.FullName).ToArray()});
+            var normalized=NativeDestinationStore.NormalizeProjectWorkingFolder(path)!;
+            return Results.Ok(new{path=normalized,parent=Directory.GetParent(normalized)?.FullName,items=Directory.EnumerateDirectories(normalized).Order(StringComparer.OrdinalIgnoreCase).Take(200).ToArray()});
+        }
+        catch(ArgumentException e){return Results.BadRequest(new{error=e.Message});}
+        catch(UnauthorizedAccessException){return Results.BadRequest(new{error="This directory cannot be read."});}
+        catch(IOException){return Results.BadRequest(new{error="This directory is unavailable."});}
     }
 }

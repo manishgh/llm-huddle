@@ -84,7 +84,7 @@ internal static class AntigravityPlanningBridge
             {
                 if(DateTimeOffset.UtcNow-authenticatedAt>=TimeSpan.FromSeconds(5))
                 {await Tool("huddle_plan_inbox",new {},stop.Token);authenticatedAt=DateTimeOffset.UtcNow;}
-                var connections=store.ListEnabled(agent,"antigravity").Where(c=>projectId is null||c.ProjectId==projectId).ToArray();
+                var connections=store.ListEnabled(agent,"antigravity").Where(c=>MatchesProject(c,projectId)).ToArray();
                 foreach(var worker in workers.ToArray())
                     if(!connections.Any(c=>c.ConnectionId==worker.Key&&c.Generation==worker.Value.Generation))worker.Value.Stop.Cancel();
                 foreach(var connection in connections)
@@ -123,6 +123,9 @@ internal static class AntigravityPlanningBridge
             Console.CancelKeyPress-=cancel;
         }
     }
+    internal static bool MatchesProject(ProjectPlanningConnection binding,string? projectId)
+        =>projectId is null?!binding.RequiresProjectBoundHost:binding.ProjectId==projectId;
+
     internal static bool Active(ProjectPlanningConnectionStore store,ProjectPlanningConnection binding)
     {
         var current=store.Find(binding.ConnectionId);

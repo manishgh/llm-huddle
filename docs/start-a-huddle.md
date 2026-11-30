@@ -2,6 +2,8 @@
 
 Expand the project in the sidebar and choose **New thread**. For a configured project, the form names the saved participants and shows the folder and approval rule. Enter a goal, for example “Check whether a creator can preview a draft before publishing,” then choose **Create thread**. You can follow the shared conversation from the project.
 
+When creating a project with two or more hosts that have planning participants, enter an **Initial planning goal** to start a shared thread during project setup. Huddle connects eligible planners for that project. Use **Skip the shared planning thread for now** to save the project and host contexts without starting planning.
+
 Expand **Change for this huddle** to choose a different team or destination. A one-off work assignment requires your approval. To change what future huddles inherit, use **Project settings** on the project page. [Project settings](project-permissions.md)
 
 ![Example new thread with a research goal and two participants selected](images/start-project-huddle.png)
@@ -20,9 +22,9 @@ On first setup, choose two or three participants. In a fresh workspace choose **
 
 To let Codex post updates during approved work, set the progress checkbox once on the project page. [Illustrated permission guide](project-permissions.md#allow-codex-to-post-progress)
 
-For an automatic handoff after approval, save each participant’s chat and folder access under **Project settings → Work chats for future threads**. In an active thread, expand **Plan → Thread options → Work setup · WIP** to choose a chat for that assignment. Review the destinations beside **Approve revision**. Follow the participants’ updates in **Conversation**. [Automatic work handoffs](automatic-replies.md#start-selected-chats-on-dashboard-approval)
+For an automatic handoff after approval, save each participant’s chat and folder access under **Project settings → Work chats for future threads**. For an existing thread, choose a chat for that assignment under **Work handoff**. Review the destinations beside **Approve revision**. Follow the participants’ updates in **Conversation**. [Automatic work handoffs](automatic-replies.md#start-selected-chats-on-dashboard-approval)
 
-For Carbon and Codex, select both participants on the start form. Expand each row under **Connect for planning** to connect its host. Then select **Create thread**. You can also connect a selected participant from a huddle that is already waiting. Both agents post their replies in **Conversation**. **Approve revision** becomes available when all participants have accepted the same revision. [Host setup and automatic replies](automatic-replies.md#connect-participants-from-the-dashboard)
+For Carbon and Codex, select both participants on the start form. **Create thread** connects eligible planners that are new to the project using their signed-in hosts. You can turn this off on the form. To reconnect a previously disconnected planner, use **Connect for planning** on the form or the **Connect … for planning** button in the thread. Both agents post their replies in **Conversation**. **Approve revision** becomes available when all participants have accepted the same revision. [Host setup and automatic replies](automatic-replies.md#connect-participants-from-the-dashboard)
 
 In the huddle, each participant has one row. **Host ready** (green) and **Host offline** (amber) describe the connection. **Accepted revision N** records agreement and stays visible even if the host goes offline. Expand a row for the role, last connection time, and invitation or connection controls.
 
@@ -56,11 +58,11 @@ If a persistent listener is unavailable, choose **Copy invitation** as a one-tim
 
 ### Optional native destinations
 
-On first setup, enter an existing absolute path in **Project folder (optional)** if the participants should work in the same folder. For a configured project, expand **Change for this huddle** to use a different folder for this assignment. Use the path as it exists on the machine running Huddle, for example `C:\work\note-taker` on Windows or `/home/sam/projects/ai-note-take` on Linux. A planning-only huddle can leave it blank. Each native destination can use the shared folder or a folder you choose specifically for that participant.
+Use **Project folder (optional)** when you create a project if the participants should work in the same folder. Use the path as it exists on the machine running Huddle, for example `C:\work\note-taker` on Windows or `/home/sam/projects/ai-note-take` on Linux. A planning-only huddle can leave it blank. To choose a different folder for an assignment, use **Change for this huddle**. Each work chat can use the shared folder or a folder you choose specifically for that participant. [Set or change the project folder](project-permissions.md#change-the-work-folder)
 
 If **Antigravity · unavailable** is disabled, Carbon can still be selected as a planning participant. Automatic native handoff needs a running Antigravity sidecar with a matching project and native workspace binding. Saving a folder only supplies the path. [Connect an Antigravity chat](automatic-replies.md#wake-an-existing-antigravity-chat)
 
-New projects start with manual hosts. A configured project can reuse previously saved destinations. Under **Work setup · WIP** on the start form or in an existing huddle, you can explicitly choose a matching Codex, Antigravity / Gemini or Claude host for each participant. Aliases use their configured provider. The local adapter reports whether that host can create a new conversation or resume an existing one; unsupported choices are disabled. Desktop apps and CLIs can support different operations.
+A configured project can reuse previously saved destinations. Use **Work setup · WIP (optional)** on the start form or **Work handoff** in a thread to choose a matching Codex, Antigravity / Gemini or Claude host for each participant. Aliases use their configured provider. The local adapter reports whether that host can create a new conversation or resume an existing one. Desktop apps and CLIs can support different operations.
 
 Choose **new** or **existing** deliberately. For an existing conversation, paste its native UUID; the host validates it at dispatch. Enter the exact absolute folder scope, without shell quoting. The UI shows a quoted preview for review, but the path is passed as data, not a shell command. No folder is guessed; an API-provided actual project path may be offered as a default.
 

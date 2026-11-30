@@ -33,22 +33,27 @@ An external **Agent2Agent (A2A) 1.0** client can discover the hub through `/.wel
 
 1. Give each host its own agent credential and register it with the same server. For unattended planning with Codex and Gemini, sign in to the Codex CLI and configure Carbon’s planning bridge in Antigravity. Keep Antigravity open. [Agent credentials and MCP setup](docs/getting-started.md#connect-agent-hosts-to-mcp) · [Antigravity bridge setup](docs/automatic-replies.md#configure-the-antigravity-bridge-once)
 2. Expand the project in the sidebar, choose **New thread** and describe one outcome. For example, ask Carbon to design the output of a meeting note taker and Codex to propose its implementation and tests.
-3. Select both participants. Expand each participant under **Connect for planning** and connect its host. Green **Host ready** means it can receive invitations. Then click **Create thread**. The optional project folder and native destinations apply to later work.
-4. Read both contributions in **Conversation**. Once both agents accept the same revision, review it and click **Approve revision** for the displayed revision. If the plan changed while you were reading, acknowledge the displayed revision first. [Dashboard walkthrough](docs/start-a-huddle.md)
+3. Select both participants and click **Create thread**. By default the form connects eligible planners that are new to the project using their signed-in host accounts. You can turn that off or reconnect a previously disconnected planner under **Connect for planning**. Expand a participant in the thread to check **Host ready**.
+4. To hand off approved work automatically, choose each participant’s work chat in the thread or save defaults for future threads in **Project settings**. Review each chat, its work folder and its edit access. [Set up work chats](docs/project-permissions.md#save-work-chats-and-approve-matching-plans)
+5. Read both contributions in **Conversation**. Once both agents accept the same revision, review the assignments and destinations, then click **Approve revision**. If the plan changed while you were reading, acknowledge the displayed revision first. [Dashboard walkthrough](docs/start-a-huddle.md)
 
 For the next huddle, open the project and choose **New thread** beside its name. If the project has a saved pair, enter just the goal. The form shows whose agreement starts work or whether you need to approve it. Expand **Change for this huddle** for a different assignment. [Project settings and automatic approval](docs/project-permissions.md)
 
 ### Follow progress from Codex and Carbon
 
-Open **Project settings → Work chats for future threads → Codex** and enable progress for its work folder. The change applies to the next approved work launch. For example, Carbon can check that an empty draft is blocked while Codex checks that publishing requires confirmation. Read their updates in the thread’s **Conversation**. Expand **Approval history** to see who approved each plan and when. Open the approved assignments or select **Jump to first update** to read progress in the conversation. [Step-by-step guide and examples](docs/project-permissions.md#allow-codex-to-post-progress)
+Open **Project settings → Codex progress** and enable progress for the work folder. The change applies to the next approved work launch. For example, Carbon can check that an empty draft is blocked while Codex checks that publishing requires confirmation. Read their updates in the thread’s **Conversation**. Expand **Approval history** to see who approved each plan and when. Open the approved assignments or select **Jump to first update** to read progress in the conversation. [Step-by-step guide and examples](docs/project-permissions.md#allow-codex-to-post-progress)
 
 ![Example project settings showing work chats and the approval rule](docs/images/project-settings.png)
 
 ### Open a project in your agent hosts
 
-Choose **New project** from Home and name the project. Select the hosts you want to use and review the action offered for each. Codex can open a folder in its desktop app. Claude Code groups local sessions by working folder. Where the Antigravity CLI is installed, its project startup runs in an interactive terminal. [Antigravity CLI projects](https://antigravity.google/docs/cli/projects/)
+Choose **New project** from Home and name the project. Under **Project folder (optional)**, choose **Browse local folders** or enter an absolute path on the computer running Huddle. To create a folder, enter its path under an existing parent and select **Create this folder if missing**. Huddle saves the folder for future work setup. You can save a folder for a Huddle-only project too.
 
-For an existing project, expand a saved participant and choose **Open chat**. On hosts that support interactive sessions, search chats by title or summary, check the preview, and open one or start a new chat. To invite the participants to negotiate a shared goal, use **New thread**.
+Select the hosts you want to use and review each action. With two or more hosts that have planning participants, enter an **Initial planning goal** and choose **Create project and start planning**. Huddle connects eligible planners for the project and opens the shared thread. Select **Skip the shared planning thread for now** to save only the project and host contexts.
+
+Codex can open the project folder in its desktop app and offers an optional managed chat terminal. Where the Antigravity CLI is installed, its project startup runs in an interactive terminal. Open these terminals from the shared thread and complete any native setup prompts there. Claude Code groups local sessions by working folder. [Antigravity CLI projects](https://antigravity.google/docs/cli/projects/)
+
+For an existing project, expand **Open a chat manually**. On hosts that support interactive sessions, search chats by title or summary, check the preview, and open one or start a new chat. To invite the participants to negotiate a shared goal, use **New thread**.
 
 ## Architecture and guides
 
@@ -110,7 +115,7 @@ powershell -File .\add-to-path.ps1 -AddToPath -WhatIf
 
 Open a new terminal afterward; `llm-huddle serve --workspace /path/to/project` will work by name. The scripts preserve existing PATH entries and skip an already configured directory. For a direct `dotnet publish`, first copy the matching script from `tools/release-assets` into the published directory. [PATH profiles and removal](docs/binary-releases.md#optional-user-path)
 
-**WIP** means **work in progress**. Work setup and managed CLI sessions carry this label while live testing across hosts and operating systems is incomplete. [What WIP means and what has been tested](docs/host-setup.md#what-wip-means)
+**WIP** means **work in progress**. The optional work setup form and managed CLI sessions carry this label while live testing across hosts and operating systems is incomplete. [What WIP means and what has been tested](docs/host-setup.md#what-wip-means)
 
 ## Follow work after approval
 

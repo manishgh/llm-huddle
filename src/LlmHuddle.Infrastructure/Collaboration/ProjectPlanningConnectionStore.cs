@@ -5,7 +5,7 @@ namespace LlmHuddle.Infrastructure.Collaboration;
 
 public sealed record ProjectPlanningConnection(string ConnectionId,string ProjectId,string AgentId,string Host,string WorkspacePath,
     bool Enabled,string Generation,string Status,string Detail,string? NativeId,DateTimeOffset? LastHeartbeatUtc,DateTimeOffset UpdatedAtUtc)
-{public bool Ready {get;init;}public bool HostAlive {get;init;}}
+{public bool Ready {get;init;}public bool HostAlive {get;init;}public bool RequiresProjectBoundHost {get;init;}}
 public sealed record ProjectPlanningTurn(string ConnectionId,string HuddleId,int Revision,long EventSequence,string Claim,string Status,string Detail,DateTimeOffset StartedAtUtc,DateTimeOffset? CompletedAtUtc);
 
 /// <summary>Owner planning opt-in and fenced delivery metadata, never work authorization or a native transcript.</summary>
@@ -27,18 +27,19 @@ public sealed class ProjectPlanningConnectionStore
     public IReadOnlyList<ProjectPlanningConnection> ListEnabled(string agentId,string host)=>ReadAll().Where(c=>c.Enabled&&c.AgentId==agentId&&c.Host==host).Take(128).Select(Present).ToArray();
     public IReadOnlyList<ProjectPlanningConnection> ListActive(string host)=>ReadAll().Where(c=>c.Enabled&&c.Host==host).Take(128).Select(Present).ToArray();
     public ProjectPlanningConnection? Find(string connectionId){using var db=Open();var c=FindRaw(db,null,connectionId);return c is null?null:Present(c);}
-    public ProjectPlanningConnection Set(string project,string agent,string host,string workspace,bool enabled)=>Transaction((db,tx)=>
+    public ProjectPlanningConnection Set(string project,string agent,string host,string workspace,bool enabled,bool onlyIfMissing=false)=>Transaction((db,tx)=>
     {
         using var lookup=Command(db,tx,"SELECT value FROM project_planning_connections WHERE project=$p AND agent=$a",("$p",project),("$a",agent));
         var old=lookup.ExecuteScalar() is string json?JsonSerializer.Deserialize<ProjectPlanningConnection>(json):null;
         workspace=Path.TrimEndingDirectorySeparator(Path.GetFullPath(workspace));
         if(old is not null&&(old.Host!=host||!old.WorkspacePath.Equals(workspace,OperatingSystem.IsWindows()?StringComparison.OrdinalIgnoreCase:StringComparison.Ordinal)))
             throw new InvalidOperationException("Existing planning connection is bound to another host or node workspace; no native chat will be reused under a changed binding.");
-        if(old is not null&&old.Enabled==enabled)return Present(old);
+        if(old is not null&&(onlyIfMissing||old.Enabled==enabled))return Present(old);
         using var count=Command(db,tx,"SELECT count(*) FROM project_planning_connections WHERE json_extract(value,'$.Enabled')=1");
         if(enabled&&Convert.ToInt64(count.ExecuteScalar())>=128)throw new InvalidOperationException("Native planning connection limit reached.");
         var value=new ProjectPlanningConnection(old?.ConnectionId??Guid.NewGuid().ToString("N"),project,agent,host,workspace,enabled,Guid.NewGuid().ToString("N"),
-            enabled?(old?.Status=="uncertain"?"uncertain":"waiting"):"disconnected",enabled?"Text-only planning enabled; awaiting the configured native host. No work permission granted.":"Planning disconnected; no future host calls authorized.",old?.NativeId,null,_clock.GetUtcNow());
+            enabled?(old?.Status=="uncertain"?"uncertain":"waiting"):"disconnected",enabled?"Text-only planning enabled; awaiting the configured native host. No work permission granted.":"Planning disconnected; no future host calls authorized.",old?.NativeId,null,_clock.GetUtcNow())
+        { RequiresProjectBoundHost=old?.RequiresProjectBoundHost??(onlyIfMissing&&enabled&&host=="antigravity") };
         Save(db,tx,value);return Present(value);
     });
     public bool Heartbeat(string id,string generation,string status,string detail)=>Transaction((db,tx)=>

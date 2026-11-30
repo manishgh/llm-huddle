@@ -450,11 +450,17 @@ aside a, aside button { scroll-margin-block: 12px; }
 .thread-goal details { font-size: 12px; color: var(--muted); }
 .thread-goal details[open] { max-width: 75ch; padding-block: 6px; }
 .thread-goal details label { display: block; max-width: 50ch; margin-bottom: 6px; }
-.thread-goal details > summary, .thread-options > summary { cursor: pointer; }
+.thread-goal details > summary, .thread-tools > details > summary { cursor: pointer; }
 .planning-huddle-layout .planning-decision-rail { position: static; max-height: none; border: 0; padding: 0; margin-top: 12px; }
 .planning-decision-rail[hidden], .thread-members[hidden] { display: none; }
 .planning-decision-rail > button { width: auto; }
-.thread-options { margin-top: 12px; }
+.thread-tools { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 16px; margin-top: 8px; }
+.thread-tools > details { margin: 0; }
+.thread-tools > details[open] { flex-basis: 100%; }
+.thread-tools > button, .planning-quick-connections > button { padding: 3px 8px; font-size: 12px; }
+.planning-participants-unified > .planning-quick-connections { align-items: baseline; }
+.planning-quick-connections > .help { margin: 0; }
+.planning-quick-connections > .help:empty { display: none; }
 .planning-huddle-layout .planning-participants-unified { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 12px; padding: 3px 0 12px; }
 .planning-participants-unified h3 { margin: 0; font-size: 13px; color: var(--muted); }
 .planning-participants-unified > div { display: flex; align-items: flex-start; flex-wrap: wrap; gap: 6px; }
@@ -469,7 +475,6 @@ aside a, aside button { scroll-margin-block: 12px; }
 .thread-proposal-detail p { white-space: pre-wrap; }
 .planning-huddle-layout .plan-decision-summary { margin: 8px 0 0; color: var(--muted); font-size: 13px; }
 .planning-huddle-layout .planning-decision-disclosure { margin-top: 6px; padding-top: 0; border: 0; }
-.planning-huddle-layout .thread-options { margin-top: 6px; }
 .planning-huddle-layout .planning-shared-transcript { padding: 6px 12px; font: 14px/1.45 "Segoe UI", system-ui, sans-serif; }
 .planning-transcript-line { padding-block: 5px; }
 .planning-transcript-line time { font-size: 12px; }

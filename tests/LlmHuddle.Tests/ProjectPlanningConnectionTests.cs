@@ -83,6 +83,20 @@ public sealed class ProjectPlanningConnectionTests:IDisposable
             }
             Assert.Equal(HttpStatusCode.OK,(await http.PutAsJsonAsync(route+"/codex",new{enabled=false})).StatusCode);
             Assert.False(connections.Find(connected.ConnectionId)!.Ready);Assert.False(connections.Heartbeat(connected.ConnectionId,connected.Generation,"idle","Old heartbeat"));
+            var disconnected=connections.Find(connected.ConnectionId)!;
+            var automatic=(await (await http.PutAsJsonAsync(route+"/codex",new{enabled=true,onlyIfMissing=true})).Content.ReadFromJsonAsync<ProjectPlanningConnection>())!;
+            Assert.False(automatic.Enabled);
+            Assert.Equal(disconnected.Generation,automatic.Generation);
+            var newAutomatic=(await (await http.PutAsJsonAsync(route+"/carbon",new{enabled=true,onlyIfMissing=true})).Content.ReadFromJsonAsync<ProjectPlanningConnection>())!;
+            Assert.True(newAutomatic.Enabled);
+            Assert.True(newAutomatic.RequiresProjectBoundHost);
+            Assert.False(AntigravityPlanningBridge.MatchesProject(newAutomatic,null));
+            Assert.False(AntigravityPlanningBridge.MatchesProject(newAutomatic,foreign.ProjectId));
+            Assert.True(AntigravityPlanningBridge.MatchesProject(newAutomatic,own.ProjectId));
+            var legacy=connections.Set(foreign.ProjectId,"carbon","antigravity",node,true);
+            Assert.True(AntigravityPlanningBridge.MatchesProject(legacy,null));
+            var manual=(await (await http.PutAsJsonAsync(route+"/codex",new{enabled=true})).Content.ReadFromJsonAsync<ProjectPlanningConnection>())!;
+            Assert.True(manual.Enabled);
             Assert.DoesNotContain(plans.Read("codex",h.HuddleId).Events,e=>e.Kind=="work.approved");
         }
         finally{await app.StopAsync();}

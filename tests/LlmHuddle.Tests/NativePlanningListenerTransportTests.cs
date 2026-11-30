@@ -9,6 +9,7 @@ using LlmHuddle.Core.Configuration;
 using LlmHuddle.Infrastructure.Collaboration;
 using LlmHuddle.Infrastructure.Persistence;
 using LlmHuddle.SessionFixture;
+using Microsoft.AspNetCore.Builder;
 using Microsoft.Data.Sqlite;
 using Microsoft.AspNetCore.Hosting.Server;
 using Microsoft.AspNetCore.Hosting.Server.Features;
@@ -44,6 +45,12 @@ public sealed class NativePlanningListenerTransportTests
         await using var app = RelayHttpHub.BuildWebApplication(BusConnectionOptions.Parse("memory://listen-" + Guid.NewGuid().ToString("N")),
             new() { ResolvedWorkspaceRoot = root, Profiles = [] }, "http://127.0.0.1:0", securityOptions: new("test-bus", ownerKey));
         await app.StartAsync();
+        try { await ExerciseListener(app, root, ownerKey); }
+        finally { await app.StopAsync(); }
+    }
+
+    private static async Task ExerciseListener(WebApplication app, string root, string ownerKey)
+    {
         var origin = app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.Single();
         var planning = app.Services.GetRequiredService<PlanningHuddleStore>();
         var presence = app.Services.GetRequiredService<PlanningListenerPresence>();

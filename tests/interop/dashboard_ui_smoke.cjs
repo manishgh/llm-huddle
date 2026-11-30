@@ -48,8 +48,17 @@ async function scenario(hash,authenticated,fixture={}){
    else if(url.endsWith('/work-destinations'))body={items:fixture.workDestinations||[]};
    else if(url.endsWith('/auto-approval-policy')){if(options.method==='PUT'){const value=JSON.parse(options.body);if(value.expectedVersion!==(fixture.approvalPolicy?.version||0))return{ok:false,status:409,json:async()=>({error:'Permissions changed; refresh before deciding.'})};fixture.approvalPolicy={...fixture.approvalPolicy,...value,version:value.expectedVersion+1};body=fixture.approvalPolicy}else body={policy:fixture.approvalPolicy||null}}
    else if(url==='/api/operator/projects'&&options.method==='POST'){body={projectId:'created-project',kind:'Implementation',...JSON.parse(options.body)};fixture.projects=(fixture.projects||[]).filter(item=>item.projectId!==body.projectId).concat(body)}
-   else if(/\/host-projects\/[^/]+\/chats$/.test(url)){if(options.method==='POST')body={workflow:'interactive-chat',sessionId:'opened-native-session'};else body=fixture.hostChats||{items:[],canStartNew:false,canOpenExisting:false}}
-   else if(/\/host-projects\/[^/]+$/.test(url)&&options.method==='POST'){if(fixture.failHostBindingOnce){fixture.failHostBindingOnce=false;return{ok:false,status:503,json:async()=>({error:'Host setup unavailable'})}}body={bindingId:'binding',host:url.split('/').at(-1),kind:'folder',status:'configured',...JSON.parse(options.body)};fixture.hostBindings=(fixture.hostBindings||[]).filter(item=>item.host!==body.host).concat(body)}
+   else if(/\/host-projects\/[^/]+\/chats$/.test(url)){if(options.method==='POST'){
+    const request=JSON.parse(options.body);
+    if(request.projectDefault){
+      const binding=fixture.hostBindings.find(item=>item.host==='codex');
+      assert.equal(binding.mode,'native');
+      binding.defaultChatSessionId='opened-native-session';
+      if(fixture.loseDefaultTerminalResponseOnce){fixture.loseDefaultTerminalResponseOnce=false;return{ok:false,status:503,json:async()=>({error:'Terminal response unavailable'})}}
+    }
+    body={workflow:'interactive-chat',sessionId:'opened-native-session'};
+   }else body=fixture.hostChats||{items:[],canStartNew:false,canOpenExisting:false}}
+   else if(/\/host-projects\/[^/]+$/.test(url)&&options.method==='POST'){if(fixture.failHostBindingOnce){fixture.failHostBindingOnce=false;return{ok:false,status:503,json:async()=>({error:'Host setup unavailable'})}}const request=JSON.parse(options.body),host=url.split('/').at(-1);body={bindingId:'binding',host,kind:request.mode,status:request.mode==='native'?'opened':'folder-bound',...request};if(fixture.uncertainHostBinding===host)Object.assign(body,{status:'uncertain',detail:'Fixture native startup receipt is uncertain.'});fixture.hostBindings=(fixture.hostBindings||[]).filter(item=>item.host!==body.host).concat(body)}
    else if(url.endsWith('/host-projects'))body={items:fixture.hostBindings||[]};
    else if(url.includes('/planning-connections/')){if(fixture.failConnectionOnce){fixture.failConnectionOnce=false;return{ok:false,status:503,json:async()=>({error:'Planning host unavailable'})}}const agentId=url.split('/').at(-1),value={connectionId:'connection-'+agentId,agentId,projectId:'one',host:agentId==='codex'?'codex':'antigravity',workspacePath:'C:/fixture/node',enabled:JSON.parse(options.body).enabled,status:'waiting',ready:false};fixture.planningConnections=(fixture.planningConnections||[]).filter(item=>item.agentId!==agentId).concat(value);body=value}
    else if(url.endsWith('/planning-connections'))body={items:fixture.planningConnections||[]};
@@ -58,7 +67,16 @@ async function scenario(hash,authenticated,fixture={}){
    else if(url.includes('/destinations/')&&options.method==='POST'){if(fixture.failDestinationOnce){fixture.failDestinationOnce=false;return{ok:false,status:503,json:async()=>({error:'Fixture dispatch unavailable'})}}const record={agentId:url.split('/').at(-1),...JSON.parse(options.body),status:'Selected',detail:'Selection recorded; waiting for approval.'};fixture.destinations=(fixture.destinations||[]).filter(item=>item.agentId!==record.agentId).concat(record);body=record}
    else if(url.endsWith('/project-default')&&options.method==='DELETE'){fixture.projectDefaults=[];body={}}
    else if(url.endsWith('/destinations'))body={items:fixture.destinations||[],projectDefaults:fixture.projectDefaults||[]};
-   else if(url.endsWith('/huddles')&&options.method==='POST')body={huddleId:'new-huddle',...JSON.parse(options.body)};
+   else if(url.endsWith('/huddles')&&options.method==='POST'){
+    const payload=JSON.parse(options.body);
+    body={huddleId:'new-huddle',...payload};
+    if(fixture.trackHuddleCreates){
+      const committed=fixture.committedHuddles||(fixture.committedHuddles=new Map());
+      if(committed.has(payload.requestId))assert.deepEqual(committed.get(payload.requestId),body);
+      else committed.set(payload.requestId,body);
+      if(fixture.loseHuddleResponseOnce){fixture.loseHuddleResponseOnce=false;return{ok:false,status:503,json:async()=>({error:'Thread response unavailable'})}}
+    }
+   }
    else if(url.endsWith('/huddles'))body={items:fixture.huddles||[]};
    else if(url.includes('/huddles/')&&url.endsWith('/deliveries'))body={items:fixture.deliveries||[]};
    else if(url.includes('/huddles/')&&url.endsWith('/deliveries'))body={items:fixture.deliveries||[]};

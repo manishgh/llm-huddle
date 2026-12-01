@@ -2,7 +2,6 @@ using LlmHuddle.Cli.Server;
 using LlmHuddle.Core.Configuration;
 using LlmHuddle.Core.Protocol;
 using LlmHuddle.Infrastructure.Collaboration;
-using LlmHuddle.Infrastructure.Persistence.InMemory;
 
 namespace LlmHuddle.Tests;
 
@@ -33,9 +32,9 @@ public sealed class AntigravityWorkBridgeTests
             var host=new AntigravityDestinationHost(root);
             var bridge=new AntigravityWorkBridge("carbon",routes,store,host,plans);
             var codex=new CodexHost();
-            var bus=new InMemoryRelayStore(new InMemoryBusHub());
-            await bus.UpsertAgentAsync(new("codex","Codex",ModelFamily.CodexGpt,"fixture",AgentRole.Coder,BillingMode.SubscriptionCli,[],root,DateTimeOffset.UtcNow,DateTimeOffset.UtcNow));
-            var service=new NativeDestinationService(store,plans,bus,new RelayWorkspaceConfig{ResolvedWorkspaceRoot=root},[codex,host]);
+            var bus=TestAgents.Create();
+            await bus.UpsertAgentAsync(new("codex","Codex",ModelFamily.CodexGpt,"fixture",BillingMode.SubscriptionCli,root,DateTimeOffset.UtcNow,DateTimeOffset.UtcNow));
+            var service=new NativeDestinationService(store,plans,bus,new WorkspaceConfig{ResolvedWorkspaceRoot=root},[codex,host]);
             var expected=new Dictionary<string,NativeDestination>();
             var approved=new Dictionary<string,PlanningHuddle>();
             string Id()=>Guid.NewGuid().ToString("N");

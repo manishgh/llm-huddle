@@ -1,7 +1,7 @@
 using System.Text.Json;
 using Microsoft.Data.Sqlite;
 using LlmHuddle.Infrastructure.Collaboration;
-using LlmHuddle.Infrastructure.Persistence;
+using LlmHuddle.Infrastructure;
 
 namespace LlmHuddle.Tests;
 

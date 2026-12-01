@@ -2,7 +2,7 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Logging;
 using LlmHuddle.Core.ManagedSessions;
-using LlmHuddle.Infrastructure.Persistence;
+using LlmHuddle.Infrastructure;
 
 namespace LlmHuddle.Cli.Server;
 
@@ -29,48 +29,48 @@ public static class ManagedSessionEndpoints
             catch (InvalidOperationException) { return Results.Conflict(new { error = "This session action is unavailable. Check the provider installation and current session state." }); }
         });
         api.MapGet("/providers", async (IManagedSessionManager manager, CancellationToken ct) =>
-            Results.Json(new { items = await manager.ListProvidersAsync(Environment.UserName, ct) }, RelayJson.Options));
+            Results.Json(new { items = await manager.ListProvidersAsync(Environment.UserName, ct) }, HuddleJson.Options));
         api.MapGet("", async (IManagedSessionManager manager, int? offset, int? limit, CancellationToken ct) =>
         {
             var sessions = (await manager.ListAsync(Environment.UserName, ct)).OrderByDescending(s => s.CreatedAtUtc).ThenBy(s => s.SessionId).ToArray();
             var start = Math.Max(0, offset ?? 0); var count = Math.Clamp(limit ?? 30, 1, 100);
             return Results.Json(new { items = sessions.Skip(start).Take(count).Select(View), total = sessions.Length,
-                nextOffset = (long)start + count < sessions.Length ? (int?)(start + count) : null }, RelayJson.Options);
+                nextOffset = (long)start + count < sessions.Length ? (int?)(start + count) : null }, HuddleJson.Options);
         });
         api.MapPost("", async (StartRequest request, IManagedSessionManager manager, HttpContext context, ILoggerFactory logs, CancellationToken ct) =>
         {
             var session = await manager.StartAsync(Environment.UserName, request.ProviderId, request.Name, request.RequestId, request.Columns, request.Rows, ct);
             Log(logs, context, "start", session.State);
-            return Results.Json(View(session), RelayJson.Options, statusCode: StatusCodes.Status201Created);
+            return Results.Json(View(session), HuddleJson.Options, statusCode: StatusCodes.Status201Created);
         });
         api.MapGet("/{sessionId}", async (string sessionId, IManagedSessionManager manager, CancellationToken ct) =>
         {
             var session = await manager.GetAsync(Environment.UserName, sessionId, ct);
-            return session is null ? Results.NotFound() : Results.Json(View(session), RelayJson.Options);
+            return session is null ? Results.NotFound() : Results.Json(View(session), HuddleJson.Options);
         });
         api.MapGet("/{sessionId}/output", async (string sessionId, IManagedSessionManager manager, long? afterCursor, int? maxCharacters, CancellationToken ct) =>
             Results.Json(await manager.ReadOutputAsync(Environment.UserName, sessionId, Math.Max(0, afterCursor ?? 0),
-                Math.Clamp(maxCharacters ?? 32768, 1, 65536), ct), RelayJson.Options));
+                Math.Clamp(maxCharacters ?? 32768, 1, 65536), ct), HuddleJson.Options));
         api.MapPost("/{sessionId}/input", async (string sessionId, InputRequest request, IManagedSessionManager manager,
             HttpContext context, ILoggerFactory logs, CancellationToken ct) =>
         {
             var session = await manager.WriteInputAsync(Environment.UserName, sessionId, request.Input, request.RequestId, ct);
             Log(logs, context, "input", session.State);
-            return Results.Json(View(session), RelayJson.Options);
+            return Results.Json(View(session), HuddleJson.Options);
         });
         api.MapPost("/{sessionId}/resize", async (string sessionId, ResizeRequest request, IManagedSessionManager manager,
             HttpContext context, ILoggerFactory logs, CancellationToken ct) =>
         {
             var session = await manager.ResizeAsync(Environment.UserName, sessionId, request.Columns, request.Rows, ct);
             Log(logs, context, "resize", session.State);
-            return Results.Json(View(session), RelayJson.Options);
+            return Results.Json(View(session), HuddleJson.Options);
         });
         api.MapPost("/{sessionId}/stop", async (string sessionId, StopRequest request, IManagedSessionManager manager,
             HttpContext context, ILoggerFactory logs, CancellationToken ct) =>
         {
             var session = await manager.StopAsync(Environment.UserName, sessionId, request.RequestId, ct);
             Log(logs, context, "stop", session.State);
-            return Results.Json(View(session), RelayJson.Options);
+            return Results.Json(View(session), HuddleJson.Options);
         });
     }
 

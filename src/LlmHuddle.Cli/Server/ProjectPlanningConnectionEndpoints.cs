@@ -25,7 +25,7 @@ internal static class ProjectPlanningConnectionEndpoints
             try{return await next(ctx);}catch(ArgumentException e){return Results.BadRequest(new{error=e.Message});}catch(InvalidOperationException e){return Results.Conflict(new{error=e.Message});}
         });
         group.MapGet("",(string projectId,ProjectPlanningConnectionStore store)=>Results.Ok(new{items=store.List(projectId)}));
-        group.MapPut("/{agentId}",async(string projectId,string agentId,Toggle body,ProjectPlanningConnectionStore store,IRelayStore bus,RelayWorkspaceConfig config,CancellationToken ct)=>
+        group.MapPut("/{agentId}",async(string projectId,string agentId,Toggle body,ProjectPlanningConnectionStore store,AgentRegistry bus,WorkspaceConfig config,CancellationToken ct)=>
         {
             if(body.OnlyIfMissing&&!body.Enabled)return Results.BadRequest(new{error="Only an automatic enable can be limited to new planning connections."});
             var existing=store.List(projectId).FirstOrDefault(c=>c.AgentId==agentId);

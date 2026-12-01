@@ -6,7 +6,6 @@ using LlmHuddle.Core.Collaboration;
 using LlmHuddle.Core.Configuration;
 using LlmHuddle.Core.Protocol;
 using LlmHuddle.Infrastructure.Collaboration;
-using LlmHuddle.Infrastructure.Persistence.InMemory;
 using Microsoft.AspNetCore.Hosting.Server;
 using Microsoft.AspNetCore.Hosting.Server.Features;
 using Microsoft.Extensions.DependencyInjection;
@@ -168,8 +167,8 @@ public sealed class ProjectApprovalPolicyTests:IDisposable
         foreach(var id in new[]{ids[^1],"z-foreign"})foreach(var route in Routes())routing.SetProjectDestination(id,route,Key());
         clock.Now=clock.Now.AddSeconds(1);var target=Agreed(plans,ids[^1]);var foreign=Agreed(plans,"z-foreign");
         var domain=System.Reflection.DispatchProxy.Create<ICollaborationService,ProjectDomainProxy>();((ProjectDomainProxy)domain).Items=ids.Append("z-foreign").Select(id=>new CollaborationProject(id,id,CollaborationProjectKind.Research,"Fixture",null,id=="z-foreign"?"another-user":Environment.UserName,"llm-huddle",clock.Now)).ToArray();
-        var bus=new InMemoryRelayStore(new InMemoryBusHub());foreach(var(agent,family)in new[]{("codex",ModelFamily.CodexGpt),("claude",ModelFamily.Claude)})await bus.UpsertAgentAsync(new(agent,agent,family,"fixture",AgentRole.Coder,BillingMode.SubscriptionCli,[],_root,clock.Now,clock.Now));
-        var config=new RelayWorkspaceConfig{ResolvedWorkspaceRoot=_root};var native=new NativeDestinationService(routing,plans,bus,config,[]);using var services=new ServiceCollection().AddSingleton(domain).BuildServiceProvider();var worker=new ProjectApprovalPolicyService(plans,routing,native,services,bus,config);
+        var bus=TestAgents.Create();foreach(var(agent,family)in new[]{("codex",ModelFamily.CodexGpt),("claude",ModelFamily.Claude)})await bus.UpsertAgentAsync(new(agent,agent,family,"fixture",BillingMode.SubscriptionCli,_root,clock.Now,clock.Now));
+        var config=new WorkspaceConfig{ResolvedWorkspaceRoot=_root};var native=new NativeDestinationService(routing,plans,bus,config,[]);using var services=new ServiceCollection().AddSingleton(domain).BuildServiceProvider();var worker=new ProjectApprovalPolicyService(plans,routing,native,services,bus,config);
         await worker.RunOnce(CancellationToken.None);Assert.True(plans.Read("codex",target.HuddleId).Huddle.WorkAuthorized);Assert.False(plans.Read("codex",foreign.HuddleId).Huddle.WorkAuthorized);
         await worker.RunOnce(CancellationToken.None);Assert.Single(plans.Read("codex",target.HuddleId).Events,e=>e.Kind=="work.approved");
     }
@@ -184,7 +183,7 @@ public sealed class ProjectApprovalPolicyTests:IDisposable
     [Fact]
     public async Task DisabledByDefaultRunnerDoesNotResolveOrReadAnyProjectStore()
     {
-        var clock=new Clock();var plans=Plans(clock);var routing=new NativeDestinationStore(Path.Combine(_root,"native.db"),clock);var bus=new InMemoryRelayStore(new InMemoryBusHub());var config=new RelayWorkspaceConfig{ResolvedWorkspaceRoot=_root};
+        var clock=new Clock();var plans=Plans(clock);var routing=new NativeDestinationStore(Path.Combine(_root,"native.db"),clock);var bus=TestAgents.Create();var config=new WorkspaceConfig{ResolvedWorkspaceRoot=_root};
         using var services=new ServiceCollection().BuildServiceProvider(); // Intentionally no ICollaborationService registration.
         var worker=new ProjectApprovalPolicyService(plans,routing,new NativeDestinationService(routing,plans,bus,config,[]),services,bus,config);
         await worker.RunOnce(CancellationToken.None);Assert.Empty(plans.EnabledApprovalPolicies());
@@ -193,12 +192,12 @@ public sealed class ProjectApprovalPolicyTests:IDisposable
     public async Task OwnerEndpointRequiresExplicitConsentAndCurrentVersion()
     {
         var node=Path.Combine(_root,"node");Directory.CreateDirectory(node);var password=new LocalDashboardPassword(node,credentialDirectory:Path.Combine(_root,"credentials"));password.SetPassword("fixture approval policy password 592");
-        await using var app=RelayHttpHub.BuildWebApplication(BusConnectionOptions.Parse("memory://policy-"+Key()),new RelayWorkspaceConfig{ResolvedWorkspaceRoot=node},"http://127.0.0.1:0",securityOptions:new("fixture-agent","fixture-node-signing"){DashboardPassword=password});await app.StartAsync();
+        await using var app=HuddleServer.BuildWebApplication(new WorkspaceConfig{ResolvedWorkspaceRoot=node},"http://127.0.0.1:0",securityOptions: new("fixture-node-signing"){DashboardPassword=password});await app.StartAsync();
         try
         {
             await app.Services.GetServices<IHostedService>().OfType<ProjectApprovalPolicyRunner>().Single().StopAsync(CancellationToken.None);
             var projects=app.Services.GetRequiredService<ICollaborationService>();var project=await projects.CreateProjectAsync(new("Policy",CollaborationProjectKind.Research,"Fixture",Environment.UserName,Key(),"codex"));var foreign=await projects.CreateProjectAsync(new("Foreign",CollaborationProjectKind.Research,"Fixture","someone-else",Key(),"codex"));
-            var bus=app.Services.GetRequiredService<LlmHuddle.Core.Interfaces.IRelayStore>();foreach(var(agent,family)in new[]{("codex",ModelFamily.CodexGpt),("claude",ModelFamily.Claude)})await bus.UpsertAgentAsync(new(agent,agent,family,"fixture",AgentRole.Coder,BillingMode.SubscriptionCli,[],node,DateTimeOffset.UtcNow,DateTimeOffset.UtcNow));
+            var bus=app.Services.GetRequiredService<LlmHuddle.Infrastructure.Collaboration.AgentRegistry>();foreach(var(agent,family)in new[]{("codex",ModelFamily.CodexGpt),("claude",ModelFamily.Claude)})await bus.UpsertAgentAsync(new(agent,agent,family,"fixture",BillingMode.SubscriptionCli,node,DateTimeOffset.UtcNow,DateTimeOffset.UtcNow));
             var scopes=Scopes().Select(p=>p with{WorkspacePath=node}).ToArray();var routing=app.Services.GetRequiredService<NativeDestinationStore>();foreach(var s in scopes)routing.SetProjectDestination(project.ProjectId,new(s.AgentId,s.Host,s.Mode,s.NativeId,s.WorkspacePath,"project-default",""),Key());
             var address=app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.Single();using var http=new HttpClient(new HttpClientHandler{CookieContainer=new CookieContainer()}){BaseAddress=new(address)};http.DefaultRequestHeaders.Add("Origin",address);var route="/api/operator/projects/"+project.ProjectId+"/auto-approval-policy";
             Assert.Equal(HttpStatusCode.Unauthorized,(await http.GetAsync(route)).StatusCode);Assert.Equal(HttpStatusCode.OK,(await http.PostAsJsonAsync("/api/dashboard/login",new{password="fixture approval policy password 592"})).StatusCode);

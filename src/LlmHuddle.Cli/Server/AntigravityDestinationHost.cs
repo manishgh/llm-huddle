@@ -159,7 +159,7 @@ internal sealed class AntigravityDestinationHost : INativeHostAdapter
     {
         using var timeout=CancellationTokenSource.CreateLinkedTokenSource(ct);timeout.CancelAfter(TimeSpan.FromSeconds(20));
         var start=new ProcessStartInfo(command.Executable){WorkingDirectory=destination.WorkspacePath,UseShellExecute=false,
-            CreateNoWindow=true,RedirectStandardInput=true,RedirectStandardOutput=true,RedirectStandardError=true};
+            CreateNoWindow=true,RedirectStandardInput=true,RedirectStandardOutput=true,RedirectStandardError=true}.WithUtf8Streams();
         foreach(var arg in command.PrefixArguments.Concat(Arguments(destination,instruction,title)))start.ArgumentList.Add(arg);
         foreach(var key in start.Environment.Keys.Where(k=>k.StartsWith("LLM_HUDDLE_",StringComparison.OrdinalIgnoreCase)||k.EndsWith("_API_KEY",StringComparison.OrdinalIgnoreCase)||k is "NODE_OPTIONS" or "BASH_ENV" or "ENV").ToArray())start.Environment.Remove(key);
         using var process=Process.Start(start)??throw new IOException("Native host unavailable.");process.StandardInput.Close();

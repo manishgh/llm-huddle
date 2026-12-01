@@ -2,7 +2,7 @@ using System.Security.Cryptography;
 using System.Text;
 using Microsoft.Data.Sqlite;
 using LlmHuddle.Core.Collaboration;
-using LlmHuddle.Infrastructure.Persistence;
+using LlmHuddle.Infrastructure;
 
 namespace LlmHuddle.Infrastructure.Collaboration;
 
@@ -127,7 +127,7 @@ public sealed class SqliteCollaborationService : ICollaborationService, ICollabo
             if (oldResult is not null)
             {
                 if (oldFingerprint != fingerprint) throw new InvalidOperationException("Request ID was already used with different command terms.");
-                var previous = RelayJson.Deserialize<T>(oldResult);
+                var previous = HuddleJson.Deserialize<T>(oldResult);
                 // Retries never report stale work permission after revocation or completion.
                 if (previous is CollaborationInvitation invitation)
                     return (T)(object)await RefreshAsync(connection, transaction, await InvitationAsync(connection, transaction, invitation.InvitationId, ct), ct);
@@ -402,7 +402,7 @@ public sealed class SqliteCollaborationService : ICollaborationService, ICollabo
             "SELECT sequence,payload_json FROM collaboration_events WHERE invitation_id=$id ORDER BY sequence;", ("$id", invitation.InvitationId));
         var events = new List<CollaborationEvent>();
         await using (var reader = await command.ExecuteReaderAsync(ct))
-            while (await reader.ReadAsync(ct)) events.Add(RelayJson.Deserialize<CollaborationEvent>(reader.GetString(1)) with { Sequence = reader.GetInt64(0) });
+            while (await reader.ReadAsync(ct)) events.Add(HuddleJson.Deserialize<CollaborationEvent>(reader.GetString(1)) with { Sequence = reader.GetInt64(0) });
         return new(await ProjectAsync(connection, transaction, invitation.ProjectId, ct), invitation, events);
     }
 
@@ -433,12 +433,12 @@ public sealed class SqliteCollaborationService : ICollaborationService, ICollabo
     private static async Task<CollaborationProject> ProjectAsync(SqliteConnection connection, SqliteTransaction transaction, string id, CancellationToken ct)
     {
         await using var command = Command(connection, transaction, "SELECT payload_json FROM visible_projects WHERE project_id=$id;", ("$id", id));
-        return await command.ExecuteScalarAsync(ct) is string json ? RelayJson.Deserialize<CollaborationProject>(json) : throw new KeyNotFoundException("Project not found.");
+        return await command.ExecuteScalarAsync(ct) is string json ? HuddleJson.Deserialize<CollaborationProject>(json) : throw new KeyNotFoundException("Project not found.");
     }
     private static async Task<CollaborationInvitation?> FindInvitationAsync(SqliteConnection connection, SqliteTransaction transaction, string id, CancellationToken ct)
     {
         await using var command = Command(connection, transaction, "SELECT payload_json FROM visible_invitations WHERE invitation_id=$id;", ("$id", id));
-        return await command.ExecuteScalarAsync(ct) is string json ? RelayJson.Deserialize<CollaborationInvitation>(json) : null;
+        return await command.ExecuteScalarAsync(ct) is string json ? HuddleJson.Deserialize<CollaborationInvitation>(json) : null;
     }
     private static async Task<CollaborationInvitation> InvitationAsync(SqliteConnection connection, SqliteTransaction transaction, string id, CancellationToken ct) =>
         await FindInvitationAsync(connection, transaction, id, ct) ?? throw new KeyNotFoundException("Invitation not found.");
@@ -449,7 +449,7 @@ public sealed class SqliteCollaborationService : ICollaborationService, ICollabo
         await using var command = Command(connection, transaction, $"SELECT payload_json FROM {table};");
         var result = new List<T>();
         await using var reader = await command.ExecuteReaderAsync(ct);
-        while (await reader.ReadAsync(ct)) result.Add(RelayJson.Deserialize<T>(reader.GetString(0)));
+        while (await reader.ReadAsync(ct)) result.Add(HuddleJson.Deserialize<T>(reader.GetString(0)));
         return result;
     }
     private static SqliteCommand Command(SqliteConnection connection, SqliteTransaction transaction, string sql, params (string Name, object Value)[] parameters)
@@ -464,7 +464,7 @@ public sealed class SqliteCollaborationService : ICollaborationService, ICollabo
     private static bool SameAgent(string left, string right) => StringComparer.OrdinalIgnoreCase.Equals(left, right);
     private static bool Participant(CollaborationInvitation invitation, string actor) => SameAgent(invitation.InviterAgentId, actor) || SameAgent(invitation.InviteeAgentId, actor);
     private static string PairKey(CollaborationInvitation invitation) => Hash(Json(new[] { invitation.InviterAgentId.ToUpperInvariant(), invitation.InviteeAgentId.ToUpperInvariant() }.Order(StringComparer.Ordinal)));
-    private static string Json<T>(T value) => System.Text.Json.JsonSerializer.Serialize(value, RelayJson.Options);
+    private static string Json<T>(T value) => System.Text.Json.JsonSerializer.Serialize(value, HuddleJson.Options);
     private static string Hash(string value) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(value))).ToLowerInvariant();
     private static string NewId() => Guid.NewGuid().ToString("N");
     private static void RequireText(string? value, string name)

@@ -3,7 +3,7 @@ using LlmHuddle.Cli.McpTools;
 using LlmHuddle.Cli.Security;
 using LlmHuddle.Cli.Worker;
 using LlmHuddle.Infrastructure.Collaboration;
-using LlmHuddle.Infrastructure.Persistence;
+using LlmHuddle.Infrastructure;
 using Microsoft.AspNetCore.Http;
 using ModelContextProtocol;
 
@@ -177,7 +177,7 @@ public sealed class NativePlanningListenerTests
             Tools = new(Store, new CollaborationActor(context, new(), requireHttpAgent: true), Presence);
         }
         public PlanningListenerState State(string? project) => new(Root, new Uri("http://127.0.0.1:5180/mcp"), "alpha", project);
-        public JsonElement Items() => JsonSerializer.SerializeToElement(Store.Inbox("alpha"), RelayJson.Options);
+        public JsonElement Items() => JsonSerializer.SerializeToElement(Store.Inbox("alpha"), HuddleJson.Options);
         public PlanningParticipantListener Worker(IPlanningTextModel model, PlanningListenerState state, string? project, PlanningListenerConfig? config = null) =>
             new("alpha", project, config ?? Config(), state, model, Call, Diagnostics);
         private async Task<JsonElement> Call(string name, object args, CancellationToken ct)

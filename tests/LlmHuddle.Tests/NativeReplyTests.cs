@@ -3,7 +3,6 @@ using LlmHuddle.Cli.Server;
 using LlmHuddle.Core.Configuration;
 using LlmHuddle.Core.Protocol;
 using LlmHuddle.Infrastructure.Collaboration;
-using LlmHuddle.Infrastructure.Persistence.InMemory;
 
 namespace LlmHuddle.Tests;
 
@@ -110,10 +109,10 @@ public sealed class NativeReplyTests:IDisposable
         h=plans.ProposeRole("codex",h.HuddleId,h.Revision,"Research","Inspect files",Key());
         h=plans.ProposeRole("claude",h.HuddleId,h.Revision,"Review","Evaluate",Key());
         h=plans.Accept("codex",h.HuddleId,h.Revision,Key());h=plans.Approve("project",h.HuddleId,h.Revision,Key());
-        var bus=new InMemoryRelayStore(new InMemoryBusHub());
-        await bus.UpsertAgentAsync(new("codex","Codex",ModelFamily.CodexGpt,"fixture",AgentRole.Coder,BillingMode.SubscriptionCli,[],_root,DateTimeOffset.UtcNow,DateTimeOffset.UtcNow));
+        var bus=TestAgents.Create();
+        await bus.UpsertAgentAsync(new("codex","Codex",ModelFamily.CodexGpt,"fixture",BillingMode.SubscriptionCli,_root,DateTimeOffset.UtcNow,DateTimeOffset.UtcNow));
         var destinations=new NativeDestinationStore(Path.Combine(_root,"destinations.db"));
-        var service=new NativeDestinationService(destinations,plans,bus,new RelayWorkspaceConfig{ResolvedWorkspaceRoot=_root},[new Adapter(result)]);
+        var service=new NativeDestinationService(destinations,plans,bus,new WorkspaceConfig{ResolvedWorkspaceRoot=_root},[new Adapter(result)]);
         return(plans,h,destinations,service);
     }
     [Fact]
@@ -153,7 +152,7 @@ public sealed class NativeReplyTests:IDisposable
         var folder=Path.Combine(_root,"project-folder");Directory.CreateDirectory(folder);
         await service.SelectAsync("project",h.HuddleId,"codex","codex","existing",Id,folder,Key(),CancellationToken.None);
         Assert.Equal("ready",Assert.Single(await service.ListAsync("project",h.HuddleId,CancellationToken.None)).Status);
-        var bus=new InMemoryRelayStore(new InMemoryBusHub());var config=new RelayWorkspaceConfig{ResolvedWorkspaceRoot=_root};
+        var bus=TestAgents.Create();var config=new WorkspaceConfig{ResolvedWorkspaceRoot=_root};
         var absentHost=new NativeDestinationService(destinations,plans,bus,config,[]);
         Assert.Equal("waiting-for-host",Assert.Single(absentHost.List("project",h.HuddleId)).Status);
         Directory.Delete(folder);

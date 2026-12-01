@@ -8,7 +8,7 @@ using LlmHuddle.Cli.Security;
 using LlmHuddle.Cli.Server;
 using LlmHuddle.Core.Collaboration;
 using LlmHuddle.Core.Configuration;
-using LlmHuddle.Infrastructure.Execution;
+using LlmHuddle.Infrastructure;
 using Microsoft.AspNetCore.Hosting.Server;
 using Microsoft.AspNetCore.Hosting.Server.Features;
 using Microsoft.Extensions.DependencyInjection;
@@ -40,8 +40,7 @@ public sealed class ConnectedChatTransportTests
     {
         var config = await WorkspaceConfigLoader.LoadOrDefaultAsync(root);
         const string ownerKey = "disposable-test-human-credential";
-        await using var app = RelayHttpHub.BuildWebApplication(BusConnectionOptions.Parse("memory://"+Guid.NewGuid().ToString("N")),
-            config, "http://127.0.0.1:0", securityOptions:new("bus-test-key",ownerKey));
+        await using var app = HuddleServer.BuildWebApplication(config, "http://127.0.0.1:0", securityOptions: new(ownerKey));
         await app.StartAsync();
         var origin = new Uri(app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.Single());
         var node = new Uri(origin,"/mcp");

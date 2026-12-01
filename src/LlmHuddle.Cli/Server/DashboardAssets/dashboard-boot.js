@@ -1,0 +1,1 @@
+let dashboardSetupTicket='';if(location.hash.startsWith('#setup=')){const value=location.hash.slice(7);if(/^[A-Za-z0-9_-]{20,512}$/.test(value))dashboardSetupTicket=value;history.replaceState(null,'',location.pathname+location.search)}

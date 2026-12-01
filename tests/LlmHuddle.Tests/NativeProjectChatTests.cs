@@ -78,9 +78,9 @@ public sealed class NativeProjectChatTests
         var root=Directory.CreateTempSubdirectory("chat-picker-http-").FullName;
         var priorCodexHome=Environment.GetEnvironmentVariable("CODEX_HOME");
         Environment.SetEnvironmentVariable("CODEX_HOME",Path.Combine(root,"native-codex"));
-        var config=new RelayWorkspaceConfig{ResolvedWorkspaceRoot=root,Profiles=[]};config.ManagedCliProviders.Clear();
+        var config=new WorkspaceConfig{ResolvedWorkspaceRoot=root,Profiles=[]};config.ManagedCliProviders.Clear();
         config.ManagedCliProviders.Add(new("codex","Fixture native CLI",PtyManagedSessionManager.ResolveExecutable("dotnet")!,[typeof(FixtureAnchor).Assembly.Location,"--native-chat-fixture"]));
-        await using var app=RelayHttpHub.BuildWebApplication(BusConnectionOptions.Parse("memory://picker-"+Id()),config,"http://127.0.0.1:0",securityOptions:new("bus","owner"));
+        await using var app=HuddleServer.BuildWebApplication(config,"http://127.0.0.1:0",securityOptions: new("owner"));
         try
         {
             await app.StartAsync();using var client=new HttpClient{BaseAddress=new Uri(app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.Single())};

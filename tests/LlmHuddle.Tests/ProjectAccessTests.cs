@@ -5,8 +5,7 @@ using LlmHuddle.Core.Collaboration;
 using LlmHuddle.Core.Configuration;
 using LlmHuddle.Core.Protocol;
 using LlmHuddle.Infrastructure.Collaboration;
-using LlmHuddle.Infrastructure.Persistence;
-using LlmHuddle.Infrastructure.Persistence.InMemory;
+using LlmHuddle.Infrastructure;
 using Microsoft.AspNetCore.Hosting.Server;
 using Microsoft.AspNetCore.Hosting.Server.Features;
 using Microsoft.Extensions.DependencyInjection;
@@ -29,9 +28,9 @@ public sealed class ProjectAccessTests:IDisposable
     [Fact]
     public async Task BeforeAnyHuddle_DefaultsValidatePersistReplayAndRevokeWithoutDispatchOrChangingExistingChoices()
     {
-        Directory.CreateDirectory(_root);var db=Path.Combine(_root,"destinations.db");var store=new NativeDestinationStore(db);var plans=new PlanningHuddleStore(Path.Combine(_root,"plans.db"));var host=new Host();var bus=new InMemoryRelayStore(new InMemoryBusHub());
-        await bus.UpsertAgentAsync(new("codex","Codex",ModelFamily.CodexGpt,"fixture",AgentRole.Coder,BillingMode.SubscriptionCli,[],_root,DateTimeOffset.UtcNow,DateTimeOffset.UtcNow));
-        var service=new NativeDestinationService(store,plans,bus,new RelayWorkspaceConfig{ResolvedWorkspaceRoot=_root},[host]);var request=Key();
+        Directory.CreateDirectory(_root);var db=Path.Combine(_root,"destinations.db");var store=new NativeDestinationStore(db);var plans=new PlanningHuddleStore(Path.Combine(_root,"plans.db"));var host=new Host();var bus=TestAgents.Create();
+        await bus.UpsertAgentAsync(new("codex","Codex",ModelFamily.CodexGpt,"fixture",BillingMode.SubscriptionCli,_root,DateTimeOffset.UtcNow,DateTimeOffset.UtcNow));
+        var service=new NativeDestinationService(store,plans,bus,new WorkspaceConfig{ResolvedWorkspaceRoot=_root},[host]);var request=Key();
         var saved=await service.SetProjectWorkDestinationAsync("project","codex","codex","new",null,_root,request,true,CancellationToken.None);
         Assert.Single(new NativeDestinationStore(db).ListProjectDestinations("project"));Assert.Empty(store.ListProjectDestinations("other"));Assert.Empty(store.Pending());Assert.Equal(0,host.Calls);
         Assert.Equal(saved,await service.SetProjectWorkDestinationAsync("project","codex","codex","new",null,_root,request,true,CancellationToken.None));
@@ -46,7 +45,7 @@ public sealed class ProjectAccessTests:IDisposable
     public async Task OwnerCookieOnly_ExplicitScope_ForeignProjectAndInvalidUpdatesRetainCurrentDefault()
     {
         var workspace=Path.Combine(_root,"node");Directory.CreateDirectory(workspace);var password=new LocalDashboardPassword(workspace,credentialDirectory:Path.Combine(_root,"credentials"));password.SetPassword("fixture private password 84739");
-        await using var app=RelayHttpHub.BuildWebApplication(BusConnectionOptions.Parse("memory://project-access-"+Key()),new RelayWorkspaceConfig{ResolvedWorkspaceRoot=workspace},"http://127.0.0.1:0",securityOptions:new("fixture-agent","fixture-node"){DashboardPassword=password});await app.StartAsync();
+        await using var app=HuddleServer.BuildWebApplication(new WorkspaceConfig{ResolvedWorkspaceRoot=workspace},"http://127.0.0.1:0",securityOptions: new("fixture-node"){DashboardPassword=password});await app.StartAsync();
         try{var projects=app.Services.GetRequiredService<ICollaborationService>();var owner=await projects.CreateProjectAsync(new("Owner",CollaborationProjectKind.Implementation,"Fixture",Environment.UserName,Key(),"codex"));var foreign=await projects.CreateProjectAsync(new("Foreign",CollaborationProjectKind.Implementation,"Fixture","someone-else",Key(),"codex"));var store=app.Services.GetRequiredService<NativeDestinationStore>();store.SetProjectDestination(owner.ProjectId,new("codex","codex","new",null,_root,"project-default","Fixture"),Key());
             var address=app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.Single();using var http=new HttpClient(new HttpClientHandler{CookieContainer=new CookieContainer()}){BaseAddress=new(address)};var route="/api/operator/projects/"+owner.ProjectId+"/work-destinations";
             Assert.Contains("renderProjectAccess",await http.GetStringAsync("/assets/project-access.js"));Assert.Equal(HttpStatusCode.Unauthorized,(await http.GetAsync(route)).StatusCode);http.DefaultRequestHeaders.Authorization=new("Bearer","fixture-agent");Assert.Equal(HttpStatusCode.Unauthorized,(await http.GetAsync(route)).StatusCode);http.DefaultRequestHeaders.Authorization=null;http.DefaultRequestHeaders.Add("Origin",address);Assert.Equal(HttpStatusCode.OK,(await http.PostAsJsonAsync("/api/dashboard/login",new{password="fixture private password 84739"})).StatusCode);

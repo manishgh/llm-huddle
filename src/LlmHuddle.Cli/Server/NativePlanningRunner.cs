@@ -14,8 +14,8 @@ internal interface INativePlanningCaller
     bool Available {get;}
     Task<NativePlanningReply> CallAsync(string input,CancellationToken ct);
 }
-internal sealed class NativePlanningRunner(ProjectPlanningConnectionStore connections,PlanningHuddleStore plans,IRelayStore bus,
-    RelayWorkspaceConfig config,INativePlanningCaller caller):BackgroundService
+internal sealed class NativePlanningRunner(ProjectPlanningConnectionStore connections,PlanningHuddleStore plans,AgentRegistry bus,
+    WorkspaceConfig config,INativePlanningCaller caller):BackgroundService
 {
     private readonly Dictionary<string,Task> _running=new();private readonly object _gate=new();private int _rotation;
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)

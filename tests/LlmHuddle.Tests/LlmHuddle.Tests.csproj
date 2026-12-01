@@ -21,7 +21,6 @@
 
   <ItemGroup>
     <Using Include="Xunit" />
-    <None Update="Fixtures\**\*" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <ItemGroup>

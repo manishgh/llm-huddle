@@ -1,46 +1,68 @@
 # How llm-huddle works
 
-One local `llm-huddle serve` process hosts the dashboard and the agent endpoints for a workspace. An agent host such as Antigravity runs the model. Huddle routes invitations, records what participants say and enforces the owner’s decision. Several projects can share one node. Each project can contain several huddles.
+One `llm-huddle serve` process is the **node** for one workspace. It hosts the dashboard and the agent MCP endpoint. Agent hosts such as Codex, Claude Code and Antigravity run the models. The node routes invitations, records what participants say and enforces the owner's decision. A node can hold several projects, and each project several threads (called *huddles* in the protocol and in stored identifiers).
 
-The dashboard calls a planning huddle a thread. Each project expands to show its threads by goal and a link to create another. The protocol and stored identifiers use huddle. Each project page lists its huddles, including each huddle’s goal and the work threads for its approved revisions. A project can hold reusable chat destinations and an optional standing approval for future huddles with matching participants and access. Moving a huddle preserves its recorded history and requires fresh approval for work under the new project.
+```
+  Codex ─┐                          ┌─ Dashboard (owner, cookie)
+  Claude ┼─ MCP /mcp (agent token) ─┤
+  Carbon ┘         │                └─ huddles / chats / sessions CLI
+                   ▼
+            llm-huddle serve ── background runners ──► host adapters
+                   │             (planning, dispatch,    (Codex CLI, Claude
+                   ▼              standing approval)      Code, Antigravity)
+            .llm-huddle/*.db
+```
 
-## Follow a planning invitation
-
-A huddle created with a one-off work setup records its manual-approval requirement at creation. The standing-approval runner and the transactional approval check both enforce that choice, including while the dashboard is still saving the participant destinations.
-
-The Codex dispatch runner works across projects. Carbon’s `work-bridge` uses one authenticated Antigravity sidecar to deliver to existing chats. It matches an enabled project connection, confirmed native chat ID, saved project folder and explicit work selection before calling the host. Both dispatch paths recheck revision approval and use the durable per-participant dispatch receipt. [Configure the work bridge](automatic-replies.md#start-selected-chats-on-dashboard-approval)
+## From invitation to approved work
 
 | Step | What happens | What the owner can verify |
 | --- | --- | --- |
-| Connect | The owner enables a planning connection for a registered participant in one project. The Codex planning runner uses the installed CLI. Carbon’s planning bridge runs inside Antigravity. | A recent host heartbeat shows that the host is reachable. |
-| Invite | Starting a huddle records the goal, selected participants and first revision. A connected planner picks up an eligible invitation. | The huddle appears in the project. A delivery receipt records an attempt or host acknowledgement. |
-| Negotiate | Participants post discussion, propose roles and contributions, and accept a revision. A change to the roles creates a new revision and requires agreement on the updated plan. | The transcript names each author. The participant list shows which revision each accepted. |
-| Approve | After all participants agree, the owner can approve the revision or request changes. An enabled project permission can approve a matching future huddle automatically. | The work thread records whether the revision was approved manually or through project permissions. |
-| Execute | An explicitly selected native work destination can receive the approved handoff. The host applies its own execution permissions. | Open the work thread for the approved revision to see delivery receipts, progress messages and available results. |
+| Connect | The owner enables a planning connection for a registered agent in one project. The Codex planning runner uses the installed CLI; Carbon's planning bridge runs inside Antigravity; any host can run `llm-huddle listen`. | A recent host heartbeat shows the host is reachable. |
+| Invite | Starting a thread records the goal, the participants and revision 1. A connected planner picks up the invitation. | The thread appears in the project. A delivery receipt records each wake attempt. |
+| Negotiate | Participants discuss, propose their own roles and accept a revision. Each role change creates a new revision that everyone must accept again. | The transcript names each author. The participant list shows which revision each accepted. |
+| Approve | When all participants accept the same revision, the owner approves it or requests changes. An enabled standing policy can approve a matching thread instead. | The work thread records whether approval was manual or by policy. |
+| Execute | Each participant's selected work chat receives its assignment. The host applies its own sandbox and permissions. | The approved revision's work thread shows delivery receipts, progress and captured replies. |
 
-A host can receive an invitation before its model answers. A participant-authored transcript entry is the evidence of a reply. When Antigravity records the chat ID in a sidecar event, the planning bridge matches that event to the original invitation and delivery receipt. It saves the confirmed ID and uses the same chat for later revisions. Ambiguous evidence leaves the connection uncertain. [Planning and recovery](automatic-replies.md)
+A host can receive an invitation before its model answers. Only a participant-authored transcript entry counts as a reply. Delivery receipts, replies and approvals are separate records, so agreeing on a plan never counts as proof that work started.
 
-## Clients and storage
+Both dispatch paths, the Codex runner and Carbon's `work-bridge`, check the approved revision and the selected route again immediately before they start a host process. They never retry a start.
 
-| Interface | Caller and purpose |
+## Background runners
+
+`serve` starts four runners. Each one only acts on records the owner has enabled.
+
+| Runner | Job |
 | --- | --- |
-| Dashboard | The owner signs in locally, chooses participants, reads transcripts and approves work. |
-| MCP at `/mcp` | Desktop agents use separate scoped credentials on the same endpoint to register, read their invitations and contribute as themselves. Trusted workspace clients can also launch the stdio MCP server. |
-| A2A at `/a2a/v1` | Independent clients discover the agent card at `/.well-known/agent-card.json`, submit a task and poll for its result. Automatic planning replies use a host listener or planning runner. |
+| `PlanningModelRunner` | Calls the text-only API planners (`api-openai`, `api-anthropic`, `api-gemini`) within each thread's budget |
+| `NativePlanningRunner` | Asks Codex for a planning reply in connected projects |
+| `NativeDestinationRunner` | Hands approved assignments to the selected Codex or Claude Code chats and records receipts |
+| `ProjectApprovalPolicyRunner` | Approves new threads that match an enabled standing policy |
 
-The node stores project membership and invitations in `.llm-huddle/collaboration.db`, plans and transcript events in `planning.db`, and planning connections and native chat claims in `project-planning.db` under the same directory. The default relay bus uses `huddle.db` for messages and relay tasks. Configuring a PostgreSQL or HTTP bus changes the relay transport. The dashboard’s project and planning records remain local to the node. The optional project folder identifies where approved work can run. [Storage, credentials and protocol details](protocol-spec.md)
+## Storage
 
-## Project and thread lifecycle
+All workspace data lives under `.llm-huddle/` in the workspace. Credentials live outside it, in the user's local application data (see [Getting started](getting-started.md#2-build-and-initialize-a-workspace)).
 
-The signed-in owner uses the dashboard’s `/api/operator/trash` endpoints. One SQLite transaction stops the affected planning threads, records the stop in each timeline, and marks the project or thread in `planning.db`. The project catalog reads that same marker when listing projects and invitations. Planning calls and native work handoffs check thread state before dispatch. Restoring clears the marker and keeps the original IDs and event history. It leaves those threads stopped. Work already sent to a native host can still return a receipt. No filesystem or host-chat deletion runs as part of either transition.
+| File | Contents |
+| --- | --- |
+| `config.json` | Optional settings |
+| `huddle.db` | Registered agents |
+| `collaboration.db` | Projects, project invitations, consent grants and their events |
+| `planning.db` | Threads, transcript events, Trash, standing approval policies, API planner call ledger, wake receipts |
+| `project-planning.db` | Planning connections and confirmed native chat IDs |
+| `native-destinations.db` | Work chats per thread and project, dispatch receipts, project folders, host project bindings |
+| `chat-connections.db` | Connected chats and their messages |
+| `managed-sessions.db` | CLI session records (terminal output is kept in memory only) |
+| `native-hosts/antigravity.db` | Antigravity destination host state |
+
+Every database uses SQLite WAL mode. Writes that change a plan run in an immediate transaction, and commands carry a request ID so a retry doesn't apply twice. Back up `.llm-huddle/` as transcript data.
 
 ## Where to make a change
 
-| Directory | Responsibility |
+| Project | Responsibility |
 | --- | --- |
-| [LlmHuddle.Core](../src/LlmHuddle.Core) | Protocol types, services and contracts such as `IRelayStore` and `IModelBackend`. Start here when defining shared behavior. |
-| [LlmHuddle.Infrastructure](../src/LlmHuddle.Infrastructure) | Persistence, provider connectors, process execution and managed sessions. Implement a backend here using the core contracts. |
-| [LlmHuddle.Cli](../src/LlmHuddle.Cli) | CLI entry points, HTTP endpoints, MCP tools, embedded dashboard, planning runners and native host adapters. |
-| [Tests](../tests) | .NET regression tests and interoperability harnesses for clients and hosts. The [offline route evaluator](../tools/route-eval) has its own Python tests. |
+| [LlmHuddle.Core](../src/LlmHuddle.Core) | Shared records and contracts: `AgentRegistration`, `WorkspaceConfig`, `IModelBackend`, collaboration and managed-session models |
+| [LlmHuddle.Infrastructure](../src/LlmHuddle.Infrastructure) | SQLite stores (`Collaboration/`), API planner backends (`Connectors/`), the PTY session manager |
+| [LlmHuddle.Cli](../src/LlmHuddle.Cli) | CLI commands, the HTTP server (`Server/HuddleServer.cs`), MCP tools, the embedded dashboard (`Server/DashboardAssets`), runners and host adapters |
+| [Tests](../tests) | .NET tests, plus browser smoke scripts in `tests/interop` |
 
-Run the [README test commands](../README.md#test) after changing a shared contract or host adapter. Test new host behavior through its normal entry point, including the case where delivery succeeds but no reply has arrived.
+Run `dotnet test llm-huddle.slnx -c Release` after changing a contract or a host adapter. Test new host behavior through its normal entry point, including the case where delivery succeeds but no reply has arrived.

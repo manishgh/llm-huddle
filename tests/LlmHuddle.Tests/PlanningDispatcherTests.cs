@@ -9,7 +9,7 @@ using LlmHuddle.Core.Protocol;
 using LlmHuddle.Infrastructure.Collaboration;
 using LlmHuddle.Infrastructure.Connectors;
 using LlmHuddle.Infrastructure.ManagedSessions;
-using LlmHuddle.Infrastructure.Persistence;
+using LlmHuddle.Infrastructure;
 using Microsoft.Extensions.Logging.Abstractions;
 
 namespace LlmHuddle.Tests;
@@ -27,15 +27,14 @@ public sealed class PlanningDispatcherTests
             var db=Path.Combine(temp.FullName,"planning.db");
             var store=new PlanningHuddleStore(db);
             var ledger=new PlanningCallLedger(db);
-            var config=new RelayWorkspaceConfig { Profiles=new(),PlanningApiProfiles=new() };
+            var config=new WorkspaceConfig { Profiles=new(),PlanningApiProfiles=new() };
             foreach(var (id,kind) in new[] {("api-g","gemini"),("api-o","openai-compatible"),("api-a","anthropic")})
             {
                 config.Profiles[id]=new() { ProfileId=id,Kind=kind,ModelId="mock-model",Billing=BillingMode.MeteredApi,
                     ApiKeyEnvVar=envName,EndpointUrl="http://fixture.invalid/"+kind,InputUsdPerMillion=2,OutputUsdPerMillion=8 };
                 config.PlanningApiProfiles.Add(id,id);
             }
-            var (bus,notifier)=RelayBusFactory.Create(BusConnectionOptions.Parse("memory://"+Guid.NewGuid().ToString("N")));
-            await using var owned=bus; await using var signals=notifier;
+            var bus=TestAgents.Create();
             await using var sessions=new PtyManagedSessionManager(temp.FullName,Environment.UserName,[]);
             var catalog=new PlanningParticipantCatalog(config,bus,sessions,new PlanningListenerPresence());
             using var provider=new FixtureProvider();

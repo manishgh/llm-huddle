@@ -7,7 +7,7 @@ using LlmHuddle.Cli.Server;
 using LlmHuddle.Cli.Worker;
 using LlmHuddle.Core.Configuration;
 using LlmHuddle.Infrastructure.Collaboration;
-using LlmHuddle.Infrastructure.Persistence;
+using LlmHuddle.Infrastructure;
 using LlmHuddle.SessionFixture;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.Data.Sqlite;
@@ -42,8 +42,7 @@ public sealed class NativePlanningListenerTransportTests
     private static async Task Exercise(string root)
     {
         const string ownerKey = "disposable-native-listener-owner-key";
-        await using var app = RelayHttpHub.BuildWebApplication(BusConnectionOptions.Parse("memory://listen-" + Guid.NewGuid().ToString("N")),
-            new() { ResolvedWorkspaceRoot = root, Profiles = [] }, "http://127.0.0.1:0", securityOptions: new("test-bus", ownerKey));
+        await using var app = HuddleServer.BuildWebApplication(new() { ResolvedWorkspaceRoot = root, Profiles = [] }, "http://127.0.0.1:0", securityOptions: new(ownerKey));
         await app.StartAsync();
         try { await ExerciseListener(app, root, ownerKey); }
         finally { await app.StopAsync(); }
@@ -59,7 +58,7 @@ public sealed class NativePlanningListenerTransportTests
         var configuration = new PlanningListenerConfig { Command = dotnet, Arguments = [typeof(FixtureAnchor).Assembly.Location, "--planning-fixture"],
             TextOnly = true, ProjectId = "target-project", MaxModelCallsPerRun = 2, ModelTimeoutSeconds = 5 };
         var configPath = Path.Combine(root, "trusted-fixture-model.json");
-        File.WriteAllText(configPath, JsonSerializer.Serialize(configuration, RelayJson.Options));
+        File.WriteAllText(configPath, JsonSerializer.Serialize(configuration, HuddleJson.Options));
         var start = new ProcessStartInfo(dotnet) { WorkingDirectory = root, RedirectStandardOutput = true,
             RedirectStandardError = true, UseShellExecute = false, CreateNoWindow = true };
         foreach (var arg in new[] { typeof(ServiceRegistration).Assembly.Location, "listen", "--model-config", configPath,

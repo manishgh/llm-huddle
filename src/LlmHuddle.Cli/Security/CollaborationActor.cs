@@ -12,7 +12,7 @@ using ModelContextProtocol.Protocol;
 
 namespace LlmHuddle.Cli.Security;
 
-public sealed class CollaborationActor(IHttpContextAccessor http, RelayWorkspaceConfig config, bool requireHttpAgent = false)
+public sealed class CollaborationActor(IHttpContextAccessor http, WorkspaceConfig config, bool requireHttpAgent = false)
 {
     public const string AgentItemKey = "LlmHuddle.VerifiedAgent";
 
@@ -75,9 +75,12 @@ public sealed class CollaborationActor(IHttpContextAccessor http, RelayWorkspace
 
 public static class AgentToolPolicy
 {
-    private static bool Allowed(string name) => name.StartsWith("huddle_collab_", StringComparison.Ordinal) ||
-        name is "huddle_register" or "huddle_send" or "huddle_wait" or "huddle_chat_register" or "huddle_chat_inbox" or "huddle_chat_read" or "huddle_chat_send"
-            or "huddle_plan_inbox" or "huddle_plan_read" or "huddle_plan_discuss" or "huddle_plan_role" or "huddle_plan_accept" or "huddle_plan_wait" or "huddle_plan_invite" or "huddle_plan_suggest" or "huddle_plan_delivery";
+    // Each tool checks identity itself against the verified credential (CurrentAgent/RequireAgent);
+    // an agent ID argument is never trusted on its own. Owner decisions are not MCP tools at all.
+    private static bool Allowed(string name) => name == "huddle_register" ||
+        name.StartsWith("huddle_collab_", StringComparison.Ordinal) ||
+        name.StartsWith("huddle_chat_", StringComparison.Ordinal) ||
+        name.StartsWith("huddle_plan_", StringComparison.Ordinal);
 
     public static IMcpServerBuilder WithHuddleAgentPolicy(this IMcpServerBuilder server) =>
         server.WithRequestFilters(filters =>
@@ -97,26 +100,6 @@ public static class AgentToolPolicy
                 {
                     var parameters = request.Params ?? throw new McpException("A tool name is required.");
                     if (!Allowed(parameters.Name)) throw actor.Denied("tool_scope", "The agent credential does not grant this tool.");
-                    if (parameters.Name == "huddle_send" && parameters.Arguments is { } arguments)
-                    {
-                        var intents = arguments.Where(x => x.Key.Equals("intent", StringComparison.OrdinalIgnoreCase)).ToArray();
-                        if (intents.Length > 1 || intents.Any(x => x.Value.ValueKind != JsonValueKind.String ||
-                            !string.Equals(x.Value.GetString(), "DebateTurn", StringComparison.OrdinalIgnoreCase)))
-                            throw actor.Denied("message_intent", "Standalone direct messaging is retired. Scoped relay sends support structured DebateTurn; use project-connected chats or planning huddles for conversations.");
-                    }
-                    var identityField = parameters.Name switch
-                    {
-                        "huddle_register" or "huddle_wait" => "agentId",
-                        "huddle_send" => "senderId",
-                        _ => null
-                    };
-                    if (identityField is not null)
-                    {
-                        var claimed = parameters.Arguments?.Where(x => x.Key.Equals(identityField, StringComparison.OrdinalIgnoreCase)).ToArray();
-                        if (claimed is not { Length: 1 } || claimed[0].Value.ValueKind != JsonValueKind.String)
-                            throw actor.Denied("identity_required", "A single agent identity is required.");
-                        actor.RequireAgent(claimed[0].Value.GetString()!);
-                    }
                 }
                 return await next(request, ct);
             });

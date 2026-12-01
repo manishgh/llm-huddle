@@ -19,8 +19,7 @@ public sealed class PlanningWorkThreadsTests
     public async Task OwnerEndpointRequiresOwnerAndProjectScopeAndAddsDetailSummary()
     {
         var root=Directory.CreateTempSubdirectory("work-http-").FullName;
-        await using var app=RelayHttpHub.BuildWebApplication(BusConnectionOptions.Parse("memory://work-"+Id()),
-            new RelayWorkspaceConfig {ResolvedWorkspaceRoot=root,Profiles=[]},"http://127.0.0.1:0",securityOptions:new("bus-test","owner-test"));
+        await using var app=HuddleServer.BuildWebApplication(new WorkspaceConfig {ResolvedWorkspaceRoot=root,Profiles=[]},"http://127.0.0.1:0",securityOptions: new("owner-test"));
         try
         {
             await app.StartAsync();

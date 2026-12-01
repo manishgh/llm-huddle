@@ -2,7 +2,7 @@ using System.Security.Cryptography;
 
 namespace LlmHuddle.Cli.Server;
 
-public sealed record LocalHubCredentials(string AgentKey, string OperatorKey, string AgentKeyPath, string OperatorKeyPath)
+public sealed record LocalHubCredentials(string OperatorKey, string OperatorKeyPath)
 {
     public override string ToString() => "Local hub credentials (redacted)";
 
@@ -23,20 +23,16 @@ public sealed record LocalHubCredentials(string AgentKey, string OperatorKey, st
         return Path.Combine(local, "llm-huddle", "nodes", hash);
     }
 
-    public static LocalHubCredentials LoadOrCreate(string workspaceRoot, string? explicitAgentKey = null)
+    public static LocalHubCredentials LoadOrCreate(string workspaceRoot)
     {
         var directory = GetDirectory(workspaceRoot);
         if (OperatingSystem.IsWindows()) Directory.CreateDirectory(directory);
         else Directory.CreateDirectory(directory, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
         if (new DirectoryInfo(directory).LinkTarget is not null)
             throw new InvalidOperationException("Credential directory must not be a symbolic link.");
-        var agentPath = Path.Combine(directory, "agent.key");
         var operatorPath = Path.Combine(directory, "operator.key");
-        var agent = explicitAgentKey ?? Environment.GetEnvironmentVariable("LLM_HUDDLE_API_KEY");
-        if (string.IsNullOrWhiteSpace(agent)) agent = ReadOrCreate(agentPath);
         var human = ReadOrCreate(operatorPath);
-        if (FixedEquals(agent, human)) throw new InvalidOperationException("Agent and operator credentials must differ.");
-        return new(agent, human, agentPath, operatorPath);
+        return new(human, operatorPath);
     }
 
     public static bool FixedEquals(string candidate, string expected) => CryptographicOperations.FixedTimeEquals(

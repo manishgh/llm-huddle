@@ -22,7 +22,7 @@ public sealed class AntigravityPlanningRecoveryTests
     {
         var root=Directory.CreateTempSubdirectory("recovery-mcp-").FullName;
         const string key="disposable-recovery-key";
-        await using var app=RelayHttpHub.BuildWebApplication(BusConnectionOptions.Parse("memory://recover-"+Id()),new RelayWorkspaceConfig{ResolvedWorkspaceRoot=root,Profiles=[]},"http://127.0.0.1:0",securityOptions:new("bus",key));
+        await using var app=HuddleServer.BuildWebApplication(new WorkspaceConfig{ResolvedWorkspaceRoot=root,Profiles=[]},"http://127.0.0.1:0",securityOptions: new(key));
         Task<int>? run=null;using var stop=new CancellationTokenSource(TimeSpan.FromSeconds(20));
         try
         {

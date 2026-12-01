@@ -10,7 +10,6 @@ using LlmHuddle.Cli.Server;
 using LlmHuddle.Core.Configuration;
 using LlmHuddle.Core.Protocol;
 using LlmHuddle.Infrastructure.Collaboration;
-using LlmHuddle.Infrastructure.Persistence.InMemory;
 using LlmHuddle.Infrastructure.ManagedSessions;
 
 namespace LlmHuddle.Tests;
@@ -50,15 +49,15 @@ public sealed class ProjectPlanningConnectionTests:IDisposable
     public async Task OwnerConnectionEndpointChecksIdentityScopeAndExposesManagedReadinessWithoutNativeWait()
     {
         var node=Path.Combine(_root,"node");Directory.CreateDirectory(node);var password=new LocalDashboardPassword(node,credentialDirectory:Path.Combine(_root,"credentials"));password.SetPassword("fixture planning connection password 327");
-        await using var app=RelayHttpHub.BuildWebApplication(BusConnectionOptions.Parse("memory://planning-owner-"+Key()),new RelayWorkspaceConfig{ResolvedWorkspaceRoot=node},"http://127.0.0.1:0",securityOptions:new("fixture-agent","fixture-node-signing"){DashboardPassword=password});
+        await using var app=HuddleServer.BuildWebApplication(new WorkspaceConfig{ResolvedWorkspaceRoot=node},"http://127.0.0.1:0",securityOptions: new("fixture-node-signing"){DashboardPassword=password});
         await app.StartAsync();
         try
         {
             // This endpoint test never launches the installed provider; real caller coverage uses fixtures below.
             await app.Services.GetServices<IHostedService>().OfType<NativePlanningRunner>().Single().StopAsync(CancellationToken.None);
-            var bus=app.Services.GetRequiredService<LlmHuddle.Core.Interfaces.IRelayStore>();
+            var bus=app.Services.GetRequiredService<LlmHuddle.Infrastructure.Collaboration.AgentRegistry>();
             foreach(var (agent,family,workspace) in new[]{("codex",ModelFamily.CodexGpt,node),("carbon",ModelFamily.Gemini,node),("foreign-codex",ModelFamily.CodexGpt,Path.GetTempPath()),("claude",ModelFamily.Claude,node)})
-                await bus.UpsertAgentAsync(new(agent,agent,family,"fixture",AgentRole.Coder,BillingMode.SubscriptionCli,[],workspace,DateTimeOffset.UtcNow,DateTimeOffset.UtcNow));
+                await bus.UpsertAgentAsync(new(agent,agent,family,"fixture",BillingMode.SubscriptionCli,workspace,DateTimeOffset.UtcNow,DateTimeOffset.UtcNow));
             var projects=app.Services.GetRequiredService<ICollaborationService>();
             var own=await projects.CreateProjectAsync(new("Owner",CollaborationProjectKind.Research,"Fixture",Environment.UserName,Key(),"codex"));
             var foreign=await projects.CreateProjectAsync(new("Foreign",CollaborationProjectKind.Research,"Fixture","another-user",Key(),"codex"));
@@ -105,14 +104,14 @@ public sealed class ProjectPlanningConnectionTests:IDisposable
     public async Task TwoIndependentRealFixturePlannersNegotiateButOnlyHumanApprovalStartsWork()
     {
         Directory.CreateDirectory(_root);var store=new ProjectPlanningConnectionStore(Path.Combine(_root,"connections.db"));
-        var plans=new PlanningHuddleStore(Path.Combine(_root,"planning.db"));var bus=new InMemoryRelayStore(new InMemoryBusHub());
+        var plans=new PlanningHuddleStore(Path.Combine(_root,"planning.db"));var bus=TestAgents.Create();
         foreach(var agent in new[]{"codex-a","codex-b"})
         {
-            await bus.UpsertAgentAsync(new(agent,agent,ModelFamily.CodexGpt,"fixture",AgentRole.Coder,BillingMode.SubscriptionCli,[],_root,DateTimeOffset.UtcNow,DateTimeOffset.UtcNow));
+            await bus.UpsertAgentAsync(new(agent,agent,ModelFamily.CodexGpt,"fixture",BillingMode.SubscriptionCli,_root,DateTimeOffset.UtcNow,DateTimeOffset.UtcNow));
             store.Set("project",agent,"codex",_root,true);
         }
         var evidence=Path.Combine(_root,"calls");var caller=new CodexPlanningCaller(PtyManagedSessionManager.ResolveExecutable("dotnet"),[typeof(LlmHuddle.SessionFixture.FixtureAnchor).Assembly.Location,"--native-planning-fixture",evidence]);
-        using var worker=new NativePlanningRunner(store,plans,bus,new RelayWorkspaceConfig{ResolvedWorkspaceRoot=_root},caller);
+        using var worker=new NativePlanningRunner(store,plans,bus,new WorkspaceConfig{ResolvedWorkspaceRoot=_root},caller);
         var h=plans.Create("project","Discuss an independently bounded research plan",["codex-a","codex-b"],Key());
         var unrelated=plans.Create("other-project","Must never receive a connected project planner",["codex-a","codex-b"],Key());
         for(var i=0;i<8&&!plans.Read("codex-a",h.HuddleId).Huddle.AllAccepted;i++)await worker.RunOnce(CancellationToken.None);

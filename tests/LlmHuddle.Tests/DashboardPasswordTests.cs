@@ -5,6 +5,7 @@ using System.Text.Json;
 using Microsoft.AspNetCore.Hosting.Server;
 using Microsoft.AspNetCore.Hosting.Server.Features;
 using Microsoft.Extensions.DependencyInjection;
+using LlmHuddle.Cli.Security;
 using LlmHuddle.Cli.Server;
 using LlmHuddle.Core.Configuration;
 
@@ -77,12 +78,11 @@ public sealed class DashboardPasswordTests : IDisposable
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task BrowserUsesStrictHttpOnlyCookieAndNeitherInternalNorAgentKeysAuthenticateDashboard(bool rememberMe)
+    public async Task BrowserUsesStrictHttpOnlyCookieAndTheSigningKeyNeverAuthenticatesDashboard(bool rememberMe)
     {
         var passwords = Store(); passwords.SetPassword(Password);
-        var security = new HubSecurityOptions("agent-test-key", "node-signing-test-key") { DashboardPassword = passwords };
-        await using var app = RelayHttpHub.BuildWebApplication(BusConnectionOptions.Parse("memory://password-" + Guid.NewGuid().ToString("N")),
-            new RelayWorkspaceConfig { ResolvedWorkspaceRoot = Workspace }, "http://127.0.0.1:0", securityOptions: security);
+        var security = new HubSecurityOptions("node-signing-test-key") { DashboardPassword = passwords };
+        await using var app = HuddleServer.BuildWebApplication(new WorkspaceConfig { ResolvedWorkspaceRoot = Workspace }, "http://127.0.0.1:0", securityOptions: security);
         await app.StartAsync();
         try
         {
@@ -90,7 +90,7 @@ public sealed class DashboardPasswordTests : IDisposable
             using var client = new HttpClient(new HttpClientHandler { UseCookies = false }) { BaseAddress = new Uri(address) };
             using var setup = JsonDocument.Parse(await client.GetStringAsync("/api/dashboard/setup"));
             Assert.True(setup.RootElement.GetProperty("configured").GetBoolean());
-            foreach (var rejected in new[] { security.OperatorKey, security.AgentKey })
+            foreach (var rejected in new[] { security.OperatorKey, CollaborationActor.IssueAgentToken("codex", security.OperatorKey) })
             {
                 using var denied = new HttpRequestMessage(HttpMethod.Get, "/api/operator/projects");
                 denied.Headers.Authorization = new("Bearer", rejected);

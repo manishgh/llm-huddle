@@ -2,7 +2,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Microsoft.Data.Sqlite;
-using LlmHuddle.Infrastructure.Persistence;
+using LlmHuddle.Infrastructure;
 
 namespace LlmHuddle.Infrastructure.Collaboration;
 
@@ -142,13 +142,20 @@ public sealed partial class PlanningHuddleStore
         return Transaction((db, tx) => Conversation(db, tx, Participant(db, tx, agentId, huddleId)));
     }
 
-    public Task<T> StartPlanningCall<T>(PlanningHuddle expected, Func<Task<T>> start) => Transaction((db, tx) =>
+    /// <summary>Starts a planner call only while <paramref name="expected"/> is still the open revision.
+    /// The check commits before the call starts: the busy-retry helper must never repeat a (possibly paid) model call.
+    /// A reply that arrives after the plan changed is rejected when it is saved, because every write names its revision.</summary>
+    public Task<T> StartPlanningCall<T>(PlanningHuddle expected, Func<Task<T>> start)
     {
-        var current = Owner(db, tx, expected.ProjectId, expected.HuddleId);
-        RequirePlanning(current);
-        Revision(current, expected.Revision);
+        Transaction((db, tx) =>
+        {
+            var current = Owner(db, tx, expected.ProjectId, expected.HuddleId);
+            RequirePlanning(current);
+            Revision(current, expected.Revision);
+            return true;
+        });
         return start();
-    });
+    }
 
     public PlanningHuddle Discuss(string agentId, string huddleId, string message, string requestId) =>
         DiscussCore(agentId, huddleId, message, requestId, null);
@@ -339,7 +346,7 @@ public sealed partial class PlanningHuddleStore
     {
         using var command = Command(db, tx, "SELECT sequence,payload_json FROM planning_huddle_events WHERE huddle_id=$id ORDER BY sequence;", ("$id", huddle.HuddleId));
         using var reader = command.ExecuteReader(); var events = new List<PlanningHuddleEvent>();
-        while (reader.Read()) events.Add(RelayJson.Deserialize<PlanningHuddleEvent>(reader.GetString(1)) with { Sequence = reader.GetInt64(0) });
+        while (reader.Read()) events.Add(HuddleJson.Deserialize<PlanningHuddleEvent>(reader.GetString(1)) with { Sequence = reader.GetInt64(0) });
         return new(huddle, events);
     }
     private static PlanningHuddle? Find(SqliteConnection db, SqliteTransaction tx, string huddleId, bool includeTrashed = false)
@@ -347,13 +354,13 @@ public sealed partial class PlanningHuddleStore
         using var command = Command(db, tx, includeTrashed
             ? "SELECT payload_json FROM planning_huddles WHERE huddle_id=$id;"
             : "SELECT payload_json FROM visible_huddles WHERE huddle_id=$id;", ("$id", huddleId));
-        return command.ExecuteScalar() is string json ? RelayJson.Deserialize<PlanningHuddle>(json) : null;
+        return command.ExecuteScalar() is string json ? HuddleJson.Deserialize<PlanningHuddle>(json) : null;
     }
     private static List<PlanningHuddle> All(SqliteConnection db, SqliteTransaction tx)
     {
         using var command = Command(db, tx, "SELECT payload_json FROM visible_huddles;");
         using var reader = command.ExecuteReader(); var result = new List<PlanningHuddle>();
-        while (reader.Read()) result.Add(RelayJson.Deserialize<PlanningHuddle>(reader.GetString(0))); return result;
+        while (reader.Read()) result.Add(HuddleJson.Deserialize<PlanningHuddle>(reader.GetString(0))); return result;
     }
     private static void Save(SqliteConnection db, SqliteTransaction tx, PlanningHuddle huddle)
     {
@@ -392,7 +399,7 @@ public sealed partial class PlanningHuddleStore
     }
     private static void Text(string? value, int maximum)
     { if (string.IsNullOrWhiteSpace(value) || value.Length > maximum) throw new ArgumentException("A nonempty bounded value is required."); }
-    private static string Json<T>(T value) => JsonSerializer.Serialize(value, RelayJson.Options);
+    private static string Json<T>(T value) => JsonSerializer.Serialize(value, HuddleJson.Options);
     private static string Hash(string text) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(text)));
     private static string NewId() => Guid.NewGuid().ToString("N");
 }

@@ -88,8 +88,7 @@ public sealed class AntigravityPlanningWakeTests : IDisposable
     {
         var workspace = Path.Combine(_root, "workspace"); Directory.CreateDirectory(workspace);
         const string signingKey = "wake-fixture-node-signing-key-not-production";
-        await using var app = RelayHttpHub.BuildWebApplication(BusConnectionOptions.Parse("memory://wake-integration-" + Guid.NewGuid().ToString("N")),
-            new RelayWorkspaceConfig { ResolvedWorkspaceRoot = workspace }, "http://127.0.0.1:0", securityOptions: new("fixture-agent-key", signingKey));
+        await using var app = HuddleServer.BuildWebApplication(new WorkspaceConfig { ResolvedWorkspaceRoot = workspace }, "http://127.0.0.1:0", securityOptions: new(signingKey));
         await app.StartAsync();
         using var cancellation = new CancellationTokenSource(TimeSpan.FromSeconds(20));
         Task<int>? listener = null;

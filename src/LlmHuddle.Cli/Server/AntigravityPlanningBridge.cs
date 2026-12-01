@@ -3,7 +3,7 @@ using System.Security.Cryptography;
 using System.Text;
 using LlmHuddle.Cli.Worker;
 using LlmHuddle.Infrastructure.Collaboration;
-using LlmHuddle.Infrastructure.Persistence;
+using LlmHuddle.Infrastructure;
 using ModelContextProtocol.Client;
 using ModelContextProtocol.Protocol;
 
@@ -59,7 +59,7 @@ internal static class AntigravityPlanningBridge
                     await bridge.PollAsync(async (id,cancellation)=>
                     {
                         var result=await Tool("huddle_plan_read",new {huddleId=id},cancellation);
-                        return result.GetProperty("conversation").Deserialize<PlanningHuddleConversation>(RelayJson.Options)!;
+                        return result.GetProperty("conversation").Deserialize<PlanningHuddleConversation>(HuddleJson.Options)!;
                     },(_,destination,instruction,cancellation)=>AntigravityDestinationHost.SendAsync(command,destination,instruction,cancellation),stop.Token);
                     await Task.Delay(TimeSpan.FromSeconds(5),stop.Token);
                 }
@@ -76,7 +76,7 @@ internal static class AntigravityPlanningBridge
                     allowLegacy:!store.NativeChatUsesCorrelation(binding.ConnectionId,binding.Generation,claim));
                 if(found is null)return null;
                 var authenticated=await Tool("huddle_plan_read",new {huddleId=found.Receipt.HuddleId},cancellation);
-                var conversation=authenticated.GetProperty("conversation").Deserialize<PlanningHuddleConversation>(RelayJson.Options)!;
+                var conversation=authenticated.GetProperty("conversation").Deserialize<PlanningHuddleConversation>(HuddleJson.Options)!;
                 if(conversation.Huddle.ProjectId!=binding.ProjectId||!conversation.Huddle.Participants.Any(p=>p.AgentId==agent)||!Active(store,binding))return null;
                 return store.RecoverNativeChat(binding.ConnectionId,binding.Generation,claim,found.NativeId)?found.NativeId:null;
             }
@@ -159,13 +159,13 @@ internal static class AntigravityPlanningBridge
                 if(!snapshot.GetProperty("changed").GetBoolean())continue;
                 foreach(var item in snapshot.GetProperty("items").EnumerateArray())
                 {
-                    var candidate=item.Deserialize<PlanningHuddle>(RelayJson.Options)!;
+                    var candidate=item.Deserialize<PlanningHuddle>(HuddleJson.Options)!;
                     if(candidate.ProjectId!=binding.ProjectId||!candidate.Participants.Any(p=>p.AgentId==agent)||
                         candidate.State is not (PlanningHuddleState.Planning or PlanningHuddleState.ChangesRequested))continue;
                     async Task<PlanningHuddleConversation> Read()
                     {
                         var result=await tool("huddle_plan_read",new {huddleId=candidate.HuddleId},ct);
-                        return result.GetProperty("conversation").Deserialize<PlanningHuddleConversation>(RelayJson.Options)!;
+                        return result.GetProperty("conversation").Deserialize<PlanningHuddleConversation>(HuddleJson.Options)!;
                     }
                     var plan=await Read();
                     if(!Active(store,binding)||plan.Huddle.ProjectId!=binding.ProjectId||AntigravityPlanningWake.WakeKey(agent,plan) is null)continue;

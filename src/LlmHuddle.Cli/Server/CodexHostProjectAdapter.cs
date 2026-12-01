@@ -35,7 +35,7 @@ internal sealed class CodexDesktopLauncher:ICodexDesktopLauncher
     {
         var executable=Executable;
         if(executable is null||!DesktopInstalled(executable))throw new InvalidOperationException("An existing Codex Desktop installation is required; Huddle will not launch its installer.");
-        var start=new ProcessStartInfo(executable){WorkingDirectory=workspace,UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,RedirectStandardError=true};
+        var start=new ProcessStartInfo(executable){WorkingDirectory=workspace,UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,RedirectStandardError=true}.WithUtf8Streams();
         start.ArgumentList.Add("app");start.ArgumentList.Add(workspace);
         var allowed=new HashSet<string>(["PATH","SystemRoot","WINDIR","COMSPEC","PATHEXT","TEMP","TMP","TMPDIR","HOME","USERPROFILE","APPDATA","LOCALAPPDATA","XDG_CONFIG_HOME","XDG_DATA_HOME","XDG_CACHE_HOME","LANG","LC_ALL","USER","LOGNAME","CODEX_HOME"],StringComparer.OrdinalIgnoreCase);
         foreach(var key in start.Environment.Keys.Where(k=>!allowed.Contains(k)).ToArray())start.Environment.Remove(key);

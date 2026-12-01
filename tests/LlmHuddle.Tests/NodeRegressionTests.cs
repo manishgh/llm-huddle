@@ -1,5 +1,6 @@
 using LlmHuddle.Cli.McpTools;
 using LlmHuddle.Cli.Security;
+using LlmHuddle.Cli.Server;
 using LlmHuddle.Core.Configuration;
 using LlmHuddle.Core.Protocol;
 using LlmHuddle.Infrastructure.Collaboration;
@@ -77,6 +78,27 @@ public sealed class NodeRegressionTests : IDisposable
         var carbon = Assert.Single(await registry.ListAgentsAsync());
         Assert.Equal(ModelFamily.Gemini, carbon.Family);
         Assert.Equal("C:\\work", carbon.WorkspaceRoot);
+    }
+
+    [Fact]
+    public async Task AgentProcessesExchangeUtf8RegardlessOfTheConsoleCodePage()
+    {
+        // A live Codex reply showed "I'll" as "IΓÇÖll": redirected streams were decoded with the Windows console code page.
+        var start = new System.Diagnostics.ProcessStartInfo("dotnet")
+        {
+            UseShellExecute = false, CreateNoWindow = true,
+            RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true
+        }.WithUtf8Streams();
+        start.ArgumentList.Add(typeof(LlmHuddle.SessionFixture.FixtureAnchor).Assembly.Location);
+        start.ArgumentList.Add("--utf8-echo-fixture");
+
+        using var process = System.Diagnostics.Process.Start(start)!;
+        await process.StandardInput.WriteAsync("naïve café — 日本");
+        process.StandardInput.Close();
+        var output = await process.StandardOutput.ReadToEndAsync();
+        await process.WaitForExitAsync();
+
+        Assert.Equal("I’ll check “dates” ✓ | naïve café — 日本", output);
     }
 
     private static string Id() => Guid.NewGuid().ToString("N");

@@ -26,7 +26,7 @@ internal sealed class CodexPlanningCaller:INativePlanningCaller
         {
             var schema=Path.Combine(neutral.FullName,"reply.schema.json");
             await File.WriteAllTextAsync(schema,"""{"type":"object","properties":{"action":{"type":"string","enum":["propose","accept","discuss"]},"role":{"type":"string"},"contribution":{"type":"string"},"message":{"type":"string"}},"required":["action","role","contribution","message"],"additionalProperties":false}""",ct);
-            var start=new ProcessStartInfo(_executable){WorkingDirectory=neutral.FullName,UseShellExecute=false,CreateNoWindow=true,RedirectStandardInput=true,RedirectStandardOutput=true,RedirectStandardError=true};
+            var start=new ProcessStartInfo(_executable){WorkingDirectory=neutral.FullName,UseShellExecute=false,CreateNoWindow=true,RedirectStandardInput=true,RedirectStandardOutput=true,RedirectStandardError=true}.WithUtf8Streams();
             foreach(var arg in _prefix.Concat(Arguments(schema)))start.ArgumentList.Add(arg);
             var allowed=new HashSet<string>(["PATH","SystemRoot","WINDIR","COMSPEC","PATHEXT","TEMP","TMP","TMPDIR","HOME","USERPROFILE","APPDATA","LOCALAPPDATA","XDG_CONFIG_HOME","XDG_DATA_HOME","XDG_CACHE_HOME","LANG","LC_ALL","LC_CTYPE","USER","LOGNAME","CODEX_HOME"],StringComparer.OrdinalIgnoreCase);
             foreach(var key in start.Environment.Keys.Where(k=>!allowed.Contains(k)).ToArray())start.Environment.Remove(key);

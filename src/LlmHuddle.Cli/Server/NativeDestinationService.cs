@@ -254,7 +254,7 @@ internal sealed class InstalledCliNativeAdapter(string host,string? executable,s
     {
         if(executable is null)throw new InvalidOperationException("Native executable unavailable.");
         using var timeout=CancellationTokenSource.CreateLinkedTokenSource(ct);timeout.CancelAfter(TimeSpan.FromMinutes(15));
-        var start=new ProcessStartInfo(executable){WorkingDirectory=d.WorkspacePath,UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,RedirectStandardError=true,RedirectStandardInput=true};
+        var start=new ProcessStartInfo(executable){WorkingDirectory=d.WorkspacePath,UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,RedirectStandardError=true,RedirectStandardInput=true}.WithUtf8Streams();
         foreach(var arg in prefixArguments??[])start.ArgumentList.Add(arg);
         var arguments=Arguments(d,instruction,scope);
         foreach(var arg in arguments)start.ArgumentList.Add(arg);

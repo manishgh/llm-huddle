@@ -309,7 +309,7 @@ internal static class AntigravityPlanningWake
     {
         conversation = ValidateId(conversation);
         var start = new ProcessStartInfo(executable.Executable) { WorkingDirectory = workspace, UseShellExecute = false,
-            CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true };
+            CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true }.WithUtf8Streams();
         foreach (var argument in executable.PrefixArguments) start.ArgumentList.Add(argument);
         start.ArgumentList.Add("send-message"); start.ArgumentList.Add(conversation); start.ArgumentList.Add(message);
         // agentapi needs Antigravity's sidecar runtime environment, but not Huddle's scoped bearer token.

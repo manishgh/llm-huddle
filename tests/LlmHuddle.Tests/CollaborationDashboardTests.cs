@@ -13,7 +13,7 @@ using LlmHuddle.Core.Collaboration;
 using LlmHuddle.Core.Configuration;
 using LlmHuddle.Core.Interfaces;
 using LlmHuddle.Core.Protocol;
-using LlmHuddle.Infrastructure.Persistence;
+using LlmHuddle.Infrastructure;
 using LlmHuddle.Infrastructure.Collaboration;
 
 namespace LlmHuddle.Tests;
@@ -29,9 +29,8 @@ public sealed class CollaborationDashboardTests
             var workspace = Directory.CreateDirectory(Path.Combine(root, "checkout")).FullName;
             var password = new LocalDashboardPassword(workspace, credentialDirectory: Path.Combine(root, "credentials"));
             password.SetPassword("disposable trash test password");
-            await using var app = RelayHttpHub.BuildWebApplication(BusConnectionOptions.Parse("memory://trash-" + Guid.NewGuid()),
-                new RelayWorkspaceConfig { ResolvedWorkspaceRoot = workspace }, "http://127.0.0.1:0",
-                securityOptions: new("test-agent-secret-12345", "test-operator-secret-67890") { DashboardPassword = password });
+            await using var app = HuddleServer.BuildWebApplication(new WorkspaceConfig { ResolvedWorkspaceRoot = workspace }, "http://127.0.0.1:0",
+                securityOptions: new("test-operator-secret-67890") { DashboardPassword = password });
             await app.StartAsync();
             var address = app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.Single();
             using var http = new HttpClient { BaseAddress = new(address) };
@@ -78,9 +77,8 @@ public sealed class CollaborationDashboardTests
         {
             var password = new LocalDashboardPassword(workspace, credentialDirectory: Path.Combine(directory, "credentials"));
             password.SetPassword("test-only dashboard password 9473");
-            await using var app = RelayHttpHub.BuildWebApplication(BusConnectionOptions.Parse($"memory://inbox-{Guid.NewGuid():N}"),
-                new RelayWorkspaceConfig { ResolvedWorkspaceRoot = workspace }, "http://127.0.0.1:0",
-                securityOptions: new("test-agent-secret-12345", "test-operator-secret-67890") { DashboardPassword = password });
+            await using var app = HuddleServer.BuildWebApplication(new WorkspaceConfig { ResolvedWorkspaceRoot = workspace }, "http://127.0.0.1:0",
+                securityOptions: new("test-operator-secret-67890") { DashboardPassword = password });
             await app.StartAsync();
             var address = app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.Single();
             using var http = new HttpClient(new HttpClientHandler { CookieContainer = new CookieContainer() }) { BaseAddress = new(address) };
@@ -228,12 +226,9 @@ public sealed class CollaborationDashboardTests
         builder.WebHost.UseUrls("http://127.0.0.1:0");
         builder.Services.Configure<Microsoft.AspNetCore.Http.Json.JsonOptions>(options =>
         {
-            foreach (var converter in RelayJson.Options.Converters) options.SerializerOptions.Converters.Add(converter);
+            foreach (var converter in HuddleJson.Options.Converters) options.SerializerOptions.Converters.Add(converter);
         });
-        var (store, notifier) = RelayBusFactory.Create(BusConnectionOptions.Parse($"memory://dashboard-{Guid.NewGuid():N}"));
-        await using var ownedStore = store;
-        await using var ownedNotifier = notifier;
-        builder.Services.AddSingleton<IRelayStore>(store);
+        builder.Services.AddSingleton(TestAgents.Create());
         builder.Services.AddSingleton<ICollaborationService>(fixture);
         builder.Services.AddSingleton<ICollaborationOperator>(fixture);
         await using var app = builder.Build();
@@ -241,9 +236,14 @@ public sealed class CollaborationDashboardTests
         await app.StartAsync();
         using var http = new HttpClient { BaseAddress = new(app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.Single()) };
         var shell = await http.GetAsync("/");
-        var html = await shell.Content.ReadAsStringAsync();
+        var page = await shell.Content.ReadAsStringAsync();
         Assert.Equal("no-store", shell.Headers.CacheControl?.ToString());
-        Assert.Contains("frame-ancestors 'none'", shell.Content.Headers.TryGetValues("Content-Security-Policy", out var csp) ? string.Join(' ', csp) : string.Join(' ', shell.Headers.GetValues("Content-Security-Policy")));
+        var policy = shell.Content.Headers.TryGetValues("Content-Security-Policy", out var csp) ? string.Join(' ', csp) : string.Join(' ', shell.Headers.GetValues("Content-Security-Policy"));
+        Assert.Contains("frame-ancestors 'none'", policy);
+        Assert.Contains("script-src 'self';", policy);
+        Assert.DoesNotContain("<script>", page);
+        // The shell's behavior lives in same-origin scripts; check the page and those scripts together.
+        var html = page + await http.GetStringAsync("/assets/dashboard-boot.js") + await http.GetStringAsync("/assets/dashboard.js");
         Assert.Contains("type=\"password\"", html);
         Assert.Contains("Dashboard password", html);
         Assert.Contains("dotnet run --project src/LlmHuddle.Cli -- set-dashboard-password --workspace .", html);

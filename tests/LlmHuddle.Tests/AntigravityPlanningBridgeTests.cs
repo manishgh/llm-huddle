@@ -70,7 +70,7 @@ public sealed class AntigravityPlanningBridgeTests
     {
         var root=Directory.CreateTempSubdirectory("planning-bridge-").FullName;
         const string key="disposable-bridge-owner";
-        await using var app=RelayHttpHub.BuildWebApplication(BusConnectionOptions.Parse("memory://bridge-"+Id()),new RelayWorkspaceConfig{ResolvedWorkspaceRoot=root,Profiles=[]},"http://127.0.0.1:0",securityOptions:new("bus",key));
+        await using var app=HuddleServer.BuildWebApplication(new WorkspaceConfig{ResolvedWorkspaceRoot=root,Profiles=[]},"http://127.0.0.1:0",securityOptions: new(key));
         Task<int>? bridge=null;using var stop=new CancellationTokenSource(TimeSpan.FromSeconds(20));
         try
         {

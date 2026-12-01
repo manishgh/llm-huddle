@@ -1,4 +1,5 @@
 using System.Security.Cryptography;
+using LlmHuddle.Infrastructure.Collaboration;
 using System.Text.Json;
 using LlmHuddle.Cli.McpTools;
 using LlmHuddle.Core.Configuration;
@@ -12,7 +13,7 @@ internal sealed record PlanningParticipant(string AgentId, string DisplayName, b
     string? ManagedProviderId, bool CanLaunch, bool Metered, decimal MaxCallReserveUsd,
     string? NativeHost = null, bool CanConnectPlanning = false);
 
-internal sealed class PlanningParticipantCatalog(RelayWorkspaceConfig config, IRelayStore bus, IManagedSessionManager sessions,
+internal sealed class PlanningParticipantCatalog(WorkspaceConfig config, AgentRegistry bus, IManagedSessionManager sessions,
     PlanningListenerPresence presence)
 {
     internal const int MaxCalls = 12;

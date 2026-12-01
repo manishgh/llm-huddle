@@ -34,7 +34,7 @@ internal sealed class AntigravityHostProjectAdapter(IManagedSessionManager sessi
         return new("opened","Opened an agy --new-project interactive session without submitting a prompt. Finish any native startup questions in the terminal. Native project ID remains unconfirmed.",ManagedSessionId:session.SessionId);
     }
 }
-internal sealed class HostProjectService(HostProjectStore store,NativeDestinationStore folders,IEnumerable<IHostProjectAdapter> adapters,RelayWorkspaceConfig config)
+internal sealed class HostProjectService(HostProjectStore store,NativeDestinationStore folders,IEnumerable<IHostProjectAdapter> adapters,WorkspaceConfig config)
 {
     internal IReadOnlyList<HostProjectCapability> Capabilities()=>adapters.Select(a=>a.Capability).ToArray();
     internal IReadOnlyList<HostProjectBinding> List(string project)=>store.List(project);

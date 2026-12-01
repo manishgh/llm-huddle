@@ -1,6 +1,5 @@
 using System.Text;
 using System.Text.Json;
-using LlmHuddle.Core.Caching;
 using LlmHuddle.Core.Interfaces;
 using LlmHuddle.Infrastructure.Collaboration;
 using Microsoft.Extensions.Hosting;
@@ -98,11 +97,8 @@ internal sealed class PlanningModelRunner(PlanningHuddleStore store, PlanningCal
         {
             using var timeout=CancellationTokenSource.CreateLinkedTokenSource(ct);
             timeout.CancelAfter(TimeSpan.FromSeconds(35));
-            var prompt=new CompiledPrompt([
-                new( PromptStabilityZone.Zone0FrozenGlobal,"Planning",Instructions,false,0,""),
-                new( PromptStabilityZone.Zone3VolatileDelta,"Conversation",input,false,0,"")],"",0,0)
-                { OutputTokenLimit=PlanningParticipantCatalog.OutputCap };
-            var result=await store.StartPlanningCall(h,()=>backend.ExecuteAsync(route.Profile,prompt,null,timeout.Token));
+            var prompt=new ModelPrompt(Instructions,input,PlanningParticipantCatalog.OutputCap);
+            var result=await store.StartPlanningCall(h,()=>backend.ExecuteAsync(route.Profile,prompt,timeout.Token));
             if(result.UsageSource=="provider_reported") usage=(result.UncachedInputTokens*route.Profile.InputUsdPerMillion+
                 result.CachedReadTokens*route.Profile.CachedInputUsdPerMillion+result.CacheWriteTokens*route.Profile.CacheWriteUsdPerMillion+
                 result.OutputTokens*route.Profile.OutputUsdPerMillion)/1_000_000m;

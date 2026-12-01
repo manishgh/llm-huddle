@@ -49,7 +49,7 @@ internal static class PlanningHuddleEndpoints
 
         var owner=app.MapGroup("/api/operator");
 
-        owner.MapPost("/workspace-project", async (ICollaborationService projects, RelayWorkspaceConfig config, CancellationToken ct) =>
+        owner.MapPost("/workspace-project", async (ICollaborationService projects, WorkspaceConfig config, CancellationToken ct) =>
 
         {
 

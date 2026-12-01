@@ -4,7 +4,7 @@ using System.Security.Cryptography;
 using System.Text.Json;
 using LlmHuddle.Cli.Security;
 using LlmHuddle.Infrastructure.Collaboration;
-using LlmHuddle.Infrastructure.Persistence;
+using LlmHuddle.Infrastructure;
 using LlmHuddle.Core.Collaboration;
 using LlmHuddle.Core.Interfaces;
 using ModelContextProtocol;
@@ -14,7 +14,7 @@ namespace LlmHuddle.Cli.McpTools;
 
 [McpServerToolType]
 public sealed class PlanningHuddleTools(PlanningHuddleStore planning, CollaborationActor actor, PlanningListenerPresence listeners,
-    ICollaborationService? projects=null, IRelayStore? bus=null, ChatConnectionStore? chats=null)
+    ICollaborationService? projects=null, AgentRegistry? agents=null, ChatConnectionStore? chats=null)
 {
     private const string Reminder = "Discuss the shared goal and propose your own role. Agent acceptance is not human approval. Only the owner can approve the current combined plan; these tools never execute work. Exact-chat transcripts remain separate.";
 
@@ -31,7 +31,7 @@ public sealed class PlanningHuddleTools(PlanningHuddleStore planning, Collaborat
     public async Task<string> InviteAsync(string projectId,string peerAgentId,string goal,string requestId,CancellationToken ct=default)
     {
         var agent=Principal();
-        if(projects is null || bus is null || chats is null) throw new McpException("Planning invitation discovery is unavailable.");
+        if(projects is null || agents is null || chats is null) throw new McpException("Planning invitation discovery is unavailable.");
         if(IsManagedIdentity(peerAgentId) || peerAgentId==agent)
             throw new McpException("Choose a different registered native peer.");
         var accessible=await projects.ListAccessibleProjectsAsync(agent,ct);
@@ -39,7 +39,7 @@ public sealed class PlanningHuddleTools(PlanningHuddleStore planning, Collaborat
             planning.List(projectId).Any(h=>h.Participants.Any(p=>p.AgentId==agent));
         if(!accessible.Any(p=>p.ProjectId==projectId) && !selected)
             throw actor.Denied("planning_project_scope","This project is not available to this authenticated agent.");
-        var registrations=await bus.ListAgentsAsync(ct);
+        var registrations=await agents.ListAgentsAsync(ct);
         if(!registrations.Any(p=>p.AgentId==peerAgentId) && !chats.ListChats().Any(c=>c.AgentId==peerAgentId))
             throw new McpException("Choose a registered native peer.");
         return Use(identity=>Status(planning.Create(projectId,goal,[identity,peerAgentId],requestId,initiatingAgentId:identity)));
@@ -127,7 +127,7 @@ public sealed class PlanningHuddleTools(PlanningHuddleStore planning, Collaborat
         catch (InvalidOperationException) { throw new McpException("This action is unavailable. Read the current plan revision; only the owner can authorize work."); }
     }
     private static object Status(PlanningHuddle huddle) => new { huddle, workAuthorized = huddle.WorkAuthorized, reminder = Reminder };
-    private static string Serialize<T>(T value) => JsonSerializer.Serialize(value, RelayJson.Options);
+    private static string Serialize<T>(T value) => JsonSerializer.Serialize(value, HuddleJson.Options);
 }
 
 /// <summary>Process-local availability hint, true only while an authenticated participant wait is blocked.</summary>
@@ -167,45 +167,7 @@ internal static class PlanningInboxPolling
     internal static PlanningInboxSnapshot Read(PlanningHuddleStore planning, string agent,string? projectId=null,string? huddleId=null)
     {
         var items = planning.Inbox(agent).Where(h=>(projectId is null||h.ProjectId==projectId)&&(huddleId is null||h.HuddleId==huddleId)).ToArray();
-        return new(items, Convert.ToHexStringLower(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(items, RelayJson.Options))));
+        return new(items, Convert.ToHexStringLower(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(items, HuddleJson.Options))));
     }
 
-    internal static async Task<(T Messages, PlanningInboxSnapshot Snapshot, bool PlanningWake)> WaitWithMessages<T>(PlanningHuddleStore planning,
-        PlanningListenerPresence listeners, string agent, Func<CancellationToken, Task<T>> waitMessages,
-        Func<CancellationToken, Task<T>> readMessages, CancellationToken ct)
-    {
-        var initial = Read(planning, agent);
-        using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        var messages = waitMessages(linked.Token);
-        if (messages.IsCompleted) return (await messages, Read(planning, agent), false);
-        using var presence = listeners.Listen(agent);
-        try
-        {
-            while (true)
-            {
-                var completed = await Task.WhenAny(messages, Task.Delay(250, ct));
-                ct.ThrowIfCancellationRequested();
-                if (completed == messages)
-                {
-                    var atMessageCompletion = Read(planning, agent);
-                    return (await messages, atMessageCompletion, atMessageCompletion.Cursor != initial.Cursor);
-                }
-                var current = Read(planning, agent);
-                if (current.Cursor == initial.Cursor) continue;
-                linked.Cancel();
-                try { await messages; }
-                catch (OperationCanceledException) when (!ct.IsCancellationRequested) { }
-                return (await readMessages(ct), current, true);
-            }
-        }
-        finally
-        {
-            linked.Cancel();
-            if (!messages.IsCompleted)
-            {
-                try { await messages; }
-                catch (OperationCanceledException) { }
-            }
-        }
-    }
 }

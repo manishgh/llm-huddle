@@ -8,7 +8,7 @@ using Microsoft.Extensions.DependencyInjection;
 namespace LlmHuddle.Cli.Server;
 
 internal sealed class ProjectApprovalPolicyService(PlanningHuddleStore plans,NativeDestinationStore routing,NativeDestinationService native,
-    IServiceProvider services,IRelayStore bus,RelayWorkspaceConfig config)
+    IServiceProvider services,AgentRegistry bus,WorkspaceConfig config)
 {
     internal async Task<ProjectApprovalPolicy> SetAsync(string project,int expectedVersion,bool enabled,IReadOnlyList<ProjectApprovalParticipantScope>? participants,
         bool acknowledge,string requestId,CancellationToken ct)

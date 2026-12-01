@@ -7,7 +7,7 @@ using Microsoft.Data.Sqlite;
 using ModelContextProtocol.Client;
 using ModelContextProtocol.Protocol;
 using LlmHuddle.Infrastructure.Collaboration;
-using LlmHuddle.Infrastructure.Persistence;
+using LlmHuddle.Infrastructure;
 
 namespace LlmHuddle.Cli.Server;
 
@@ -84,7 +84,7 @@ internal static class AntigravityPlanningWake
                                     await destinationHost.ProcessOnceAsync(projectId,pending.Huddle,parts[1],nativeWorkspace!,destinations,async ct=>
                                     {
                                         var response=await Tool("huddle_plan_read",new {huddleId=pending.Huddle},ct);
-                                        return RelayJson.Deserialize<PlanningHuddleConversation>(response.GetProperty("conversation").GetRawText());
+                                        return HuddleJson.Deserialize<PlanningHuddleConversation>(response.GetProperty("conversation").GetRawText());
                                     },(_,destination,instruction,ct)=>AntigravityDestinationHost.SendAsync(executable,destination,instruction,ct),stop.Token,
                                     choice=>choice.Mode=="new"?allowNewChats:choice.NativeId==conversationId);
                                 }
@@ -93,13 +93,13 @@ internal static class AntigravityPlanningWake
                                 await ProcessApprovalOnceAsync(parts[1], projectId, huddleId!, approvalLedger, async ct =>
                                 {
                                     var response = await Tool("huddle_plan_read", new { huddleId }, ct);
-                                    return RelayJson.Deserialize<PlanningHuddleConversation>(response.GetProperty("conversation").GetRawText());
+                                    return HuddleJson.Deserialize<PlanningHuddleConversation>(response.GetProperty("conversation").GetRawText());
                                 }, async (message, ct) =>
                                 {
                                     async Task<PlanningHuddle> ReadApproved(CancellationToken token)
                                     {
                                         var read=await Tool("huddle_plan_read",new {huddleId},token);
-                                        return RelayJson.Deserialize<PlanningHuddleConversation>(read.GetProperty("conversation").GetRawText()).Huddle;
+                                        return HuddleJson.Deserialize<PlanningHuddleConversation>(read.GetProperty("conversation").GetRawText()).Huddle;
                                     }
                                     var current=await ReadApproved(ct);var revision=current.Revision;
                                     if(current.ProjectId!=projectId||!current.WorkAuthorized||message!=ApprovalInvitation(huddleId!,revision))return false;
@@ -131,7 +131,7 @@ internal static class AntigravityPlanningWake
                                 async Task<PlanningHuddleConversation> Read(CancellationToken ct)
                                 {
                                     var read = await Tool("huddle_plan_read", new { huddleId = id }, ct);
-                                    return RelayJson.Deserialize<PlanningHuddleConversation>(read.GetProperty("conversation").GetRawText());
+                                    return HuddleJson.Deserialize<PlanningHuddleConversation>(read.GetProperty("conversation").GetRawText());
                                 }
                                 async Task<bool> SendPlanning(string message,CancellationToken ct)
                                 {
@@ -161,7 +161,7 @@ internal static class AntigravityPlanningWake
                                         throw;
                                     }
                                 }
-                                await ProcessOnceAsync(parts[1], conversationId, projectId, RelayJson.Deserialize<PlanningHuddle>(item.GetRawText()), ledger, Read,
+                                await ProcessOnceAsync(parts[1], conversationId, projectId, HuddleJson.Deserialize<PlanningHuddle>(item.GetRawText()), ledger, Read,
                                     SendPlanning, stop.Token, huddleId);
                             }
                             failures = 0;

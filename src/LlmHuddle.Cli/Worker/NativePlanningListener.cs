@@ -1,5 +1,5 @@
 using System.Text.Json;
-using LlmHuddle.Infrastructure.Persistence;
+using LlmHuddle.Infrastructure;
 using ModelContextProtocol.Client;
 using ModelContextProtocol.Protocol;
 
@@ -20,7 +20,7 @@ internal static class NativePlanningListener
             if (string.IsNullOrWhiteSpace(modelConfig) || !Path.IsPathFullyQualified(modelConfig) || !File.Exists(modelConfig))
                 throw new InvalidDataException("Supply --model-config with an absolute trusted text-only command configuration file.");
             if (new FileInfo(modelConfig).Length > 65536) throw new InvalidDataException("Model configuration exceeds its bound.");
-            var config = JsonSerializer.Deserialize<PlanningListenerConfig>(await File.ReadAllTextAsync(modelConfig, stop.Token), RelayJson.Options)
+            var config = JsonSerializer.Deserialize<PlanningListenerConfig>(await File.ReadAllTextAsync(modelConfig, stop.Token), HuddleJson.Options)
                 ?? throw new InvalidDataException("Invalid model configuration.");
             config.Validate();
             if (projectId is not null && config.ProjectId is not null && projectId != config.ProjectId)

@@ -18,8 +18,8 @@ internal interface INativeHostAdapter
     bool VerifyExisting(string nativeId,string workspace);
     Task<NativeDispatchResult> DispatchAsync(NativeDispatchScope scope,NativeDestination destination,string instruction,CancellationToken ct);
 }
-internal sealed partial class NativeDestinationService(NativeDestinationStore destinations,PlanningHuddleStore plans,IRelayStore bus,
-    RelayWorkspaceConfig config,IEnumerable<INativeHostAdapter> adapters, IAntigravityDesktopLauncher? desktopLauncher=null, ProjectPlanningConnectionStore? planningConnections=null)
+internal sealed partial class NativeDestinationService(NativeDestinationStore destinations,PlanningHuddleStore plans,AgentRegistry bus,
+    WorkspaceConfig config,IEnumerable<INativeHostAdapter> adapters, IAntigravityDesktopLauncher? desktopLauncher=null, ProjectPlanningConnectionStore? planningConnections=null)
 {
     internal IReadOnlyList<NativeHostInfo> Hosts()=>adapters.Select(a=>a.Info).ToArray();
     internal IReadOnlyList<NativeDestination> List(string project,string huddle)

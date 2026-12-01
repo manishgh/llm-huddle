@@ -25,7 +25,7 @@ public sealed class HostProjectBackendTests:IDisposable
         public Task<NativeHostProjectResult> CreateNativeAsync(HostProjectBinding binding,string displayName,CancellationToken ct)
         {Interlocked.Increment(ref Calls);if(Fail)throw new IOException("Uncertain native result");return Task.FromResult(new NativeHostProjectResult("opened","Native session opened, ID unconfirmed",ManagedSessionId:"fixture-session"));}
     }
-    private HostProjectService Service(params IHostProjectAdapter[] adapters)=>new(Store(),new NativeDestinationStore(Path.Combine(_root,"native.db")),adapters,new RelayWorkspaceConfig{ResolvedWorkspaceRoot=_root});
+    private HostProjectService Service(params IHostProjectAdapter[] adapters)=>new(Store(),new NativeDestinationStore(Path.Combine(_root,"native.db")),adapters,new WorkspaceConfig{ResolvedWorkspaceRoot=_root});
     [Fact]
     public async Task ConcurrentNativeCreationClaimsPersistOnceWithoutInventingAConfirmedProjectId()
     {
@@ -93,7 +93,7 @@ public sealed class HostProjectBackendTests:IDisposable
     public async Task OwnerProjectCreationAndHostBindingStaySeparateIdempotentAndAuthenticated()
     {
         var node=Path.Combine(_root,"node");Directory.CreateDirectory(node);var password=new LocalDashboardPassword(node,credentialDirectory:Path.Combine(_root,"credentials"));password.SetPassword("fixture host projects password 574");
-        await using var app=RelayHttpHub.BuildWebApplication(BusConnectionOptions.Parse("memory://host-project-"+Key()),new RelayWorkspaceConfig{ResolvedWorkspaceRoot=node},"http://127.0.0.1:0",securityOptions:new("fixture-agent","fixture-signing"){DashboardPassword=password});await app.StartAsync();
+        await using var app=HuddleServer.BuildWebApplication(new WorkspaceConfig{ResolvedWorkspaceRoot=node},"http://127.0.0.1:0",securityOptions: new("fixture-signing"){DashboardPassword=password});await app.StartAsync();
         try
         {
             var address=app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.Single();
@@ -101,8 +101,8 @@ public sealed class HostProjectBackendTests:IDisposable
             var request=Key();Assert.Equal(HttpStatusCode.Unauthorized,(await http.PostAsJsonAsync("/api/operator/projects",new{name="Example",requestId=request})).StatusCode);
             Assert.Equal(HttpStatusCode.Unauthorized,(await http.GetAsync("/api/operator/native-project-hosts")).StatusCode);
             Assert.Equal(HttpStatusCode.OK,(await http.PostAsJsonAsync("/api/dashboard/login",new{password="fixture host projects password 574"})).StatusCode);
-            var response=await http.PostAsJsonAsync("/api/operator/projects",new{name="Example",requestId=request});Assert.Equal(HttpStatusCode.OK,response.StatusCode);var project=(await response.Content.ReadFromJsonAsync<CollaborationProject>(LlmHuddle.Infrastructure.Persistence.RelayJson.Options))!;
-            var repeated=(await (await http.PostAsJsonAsync("/api/operator/projects",new{name="Example",requestId=request})).Content.ReadFromJsonAsync<CollaborationProject>(LlmHuddle.Infrastructure.Persistence.RelayJson.Options))!;Assert.Equal(project.ProjectId,repeated.ProjectId);Assert.Equal(Environment.UserName,project.RequestedByUserId);
+            var response=await http.PostAsJsonAsync("/api/operator/projects",new{name="Example",requestId=request});Assert.Equal(HttpStatusCode.OK,response.StatusCode);var project=(await response.Content.ReadFromJsonAsync<CollaborationProject>(LlmHuddle.Infrastructure.HuddleJson.Options))!;
+            var repeated=(await (await http.PostAsJsonAsync("/api/operator/projects",new{name="Example",requestId=request})).Content.ReadFromJsonAsync<CollaborationProject>(LlmHuddle.Infrastructure.HuddleJson.Options))!;Assert.Equal(project.ProjectId,repeated.ProjectId);Assert.Equal(Environment.UserName,project.RequestedByUserId);
             var route="/api/operator/projects/"+project.ProjectId+"/host-projects";var hostRequest=Key();
             Assert.Equal(HttpStatusCode.Conflict,(await http.PostAsJsonAsync(route+"/claude",new{mode="native",workspacePath=node,requestId=hostRequest})).StatusCode);
             var boundResponse=await http.PostAsJsonAsync(route+"/claude",new{mode="folder",workspacePath=node,requestId=hostRequest});Assert.Equal(HttpStatusCode.OK,boundResponse.StatusCode);var bound=(await boundResponse.Content.ReadFromJsonAsync<HostProjectBinding>())!;Assert.Equal("folder-bound",bound.Status);

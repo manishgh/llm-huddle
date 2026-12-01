@@ -2,7 +2,8 @@
 const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm'),assert=require('node:assert/strict');
 const source=fs.readFileSync(path.join(__dirname,'../../src/LlmHuddle.Cli/Server/CollaborationDashboard.cs'),'utf8');
 const html=source.match(/private const string Html = """\r?\n([\s\S]*?)\r?\n""";/)[1];
-const inline=[...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(match=>match[1]);
+// The page shell loads its boot and main scripts from DashboardAssets; evaluate them in the same order as the browser.
+const inline=['dashboard-boot.js','dashboard.js'].map(name=>fs.readFileSync(path.join(__dirname,'../../src/LlmHuddle.Cli/Server/DashboardAssets',name),'utf8'));
 const sessions=fs.readFileSync(path.join(__dirname,'../../src/LlmHuddle.Cli/Server/DashboardAssets/managed-sessions.js'),'utf8');
 const connectedChats=fs.readFileSync(path.join(__dirname,'../../src/LlmHuddle.Cli/Server/DashboardAssets/connected-chats.js'),'utf8');
 const planningHuddles=fs.readFileSync(path.join(__dirname,'../../src/LlmHuddle.Cli/Server/DashboardAssets/planning-huddles.js'),'utf8');

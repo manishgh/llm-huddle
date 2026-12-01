@@ -9,7 +9,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using LlmHuddle.Cli.Server;
 using LlmHuddle.Core.ManagedSessions;
-using LlmHuddle.Infrastructure.Persistence;
+using LlmHuddle.Infrastructure;
 
 namespace LlmHuddle.Tests;
 

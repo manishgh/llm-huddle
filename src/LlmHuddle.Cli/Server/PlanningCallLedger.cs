@@ -1,7 +1,7 @@
 using Microsoft.Data.Sqlite;
 using System.Text.Json;
 using LlmHuddle.Infrastructure.Collaboration;
-using LlmHuddle.Infrastructure.Persistence;
+using LlmHuddle.Infrastructure;
 
 namespace LlmHuddle.Cli.Server;
 
@@ -42,7 +42,7 @@ internal sealed class PlanningCallLedger
             cmd.CommandText = "SELECT payload_json FROM planning_huddles WHERE huddle_id=$h";
             cmd.Parameters.AddWithValue("$h", huddle);
             if (cmd.ExecuteScalar() is not string json) return false;
-            var current = JsonSerializer.Deserialize<PlanningHuddle>(json, RelayJson.Options);
+            var current = JsonSerializer.Deserialize<PlanningHuddle>(json, HuddleJson.Options);
             if (current is null || current.State is not (PlanningHuddleState.Planning or PlanningHuddleState.ChangesRequested)
                 || current.PlanningExpiresAtUtc <= DateTimeOffset.UtcNow || current.Revision != expectedPlan.Revision
                 || current.LastEventSequence != expectedPlan.LastEventSequence || current.PlanningBudgetUsd != limit

@@ -1,8 +1,8 @@
 using System.Net;
 using System.Text;
 using System.Text.Json;
-using LlmHuddle.Core.Caching;
 using LlmHuddle.Core.Configuration;
+using LlmHuddle.Core.Interfaces;
 using LlmHuddle.Core.Protocol;
 using LlmHuddle.Infrastructure.Connectors;
 
@@ -23,17 +23,11 @@ public sealed class ModelBackendsTests
         }
     }
 
-    private static CompiledPrompt BuildSamplePrompt() =>
-        PromptCacheCompiler.Compile(new PromptCompilationRequest
-        {
-            PinnedAdrText = "ADR: Strict hexagonal boundaries",
-            AppendOnlyTurnSummaries = ["Turn 1 summary"],
-            CurrentInstruction = "Check concurrency safety",
-            DiffOrArtifactDelta = "+ lock (_sync) { count++; }"
-        });
+    private static ModelPrompt BuildSamplePrompt() =>
+        new("You are one invited planning participant.", "{\"goal\":\"Plan the meeting note taker\"}", 512);
 
     [Fact]
-    public async Task AnthropicApiBackend_PlacesExplicitCacheControlOnZones0To2AndParsesCacheTokens()
+    public async Task AnthropicApiBackend_CachesStableInstructionsAndParsesCacheTokens()
     {
         const string envName = "MR_TEST_ANTHROPIC_KEY";
         Environment.SetEnvironmentVariable(envName, "sk-ant-test");
@@ -75,14 +69,13 @@ public sealed class ModelBackendsTests
 
             using var sentDoc = JsonDocument.Parse(handler.LastRequestBody!);
             var systemBlocks = sentDoc.RootElement.GetProperty("system");
-            Assert.Equal(2, systemBlocks.GetArrayLength()); // Zone 0 + Zone 1 both marked ephemeral
+            Assert.Equal(1, systemBlocks.GetArrayLength());
             Assert.Equal("ephemeral", systemBlocks[0].GetProperty("cache_control").GetProperty("type").GetString());
-            Assert.Equal("ephemeral", systemBlocks[1].GetProperty("cache_control").GetProperty("type").GetString());
+            Assert.Equal(512, sentDoc.RootElement.GetProperty("max_tokens").GetInt32());
 
             var userContent = sentDoc.RootElement.GetProperty("messages")[0].GetProperty("content");
-            Assert.Equal(2, userContent.GetArrayLength()); // Zone 2 (cached) + Zone 3 (uncached!)
-            Assert.True(userContent[0].TryGetProperty("cache_control", out _));
-            Assert.False(userContent[1].TryGetProperty("cache_control", out _));
+            Assert.Equal(1, userContent.GetArrayLength());
+            Assert.False(userContent[0].TryGetProperty("cache_control", out _));
         }
         finally
         {
@@ -171,26 +164,5 @@ public sealed class ModelBackendsTests
         {
             Environment.SetEnvironmentVariable(envName, null);
         }
-    }
-
-    [Fact]
-    public async Task CliSubprocessBackend_ExecutesLocalProcessAndCapturesOutput()
-    {
-        var backend = new CliSubprocessBackend();
-        var profile = new ModelBackendProfile
-        {
-            ProfileId = "dotnet-cli-smoke",
-            Kind = "cli",
-            Family = ModelFamily.Custom,
-            ModelId = "local-cli",
-            Billing = BillingMode.SubscriptionCli,
-            Command = "dotnet",
-            Arguments = ["--version"]
-        };
-
-        var result = await backend.ExecuteAsync(profile, BuildSamplePrompt());
-
-        Assert.True(result.Success);
-        Assert.StartsWith("10.", result.OutputText);
     }
 }

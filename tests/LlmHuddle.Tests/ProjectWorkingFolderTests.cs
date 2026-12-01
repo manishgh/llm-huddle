@@ -39,7 +39,7 @@ public sealed class ProjectWorkingFolderTests:IDisposable
         var workspace=Path.Combine(_root,"node");var chosen=Path.Combine(_root,"Chosen project with spaces");Directory.CreateDirectory(workspace);Directory.CreateDirectory(chosen);
         var password=new LocalDashboardPassword(workspace,credentialDirectory:Path.Combine(_root,"credentials"));password.SetPassword("fixture only password 96834");
         string projectId;
-        await using(var app=RelayHttpHub.BuildWebApplication(BusConnectionOptions.Parse("memory://working-folder-"+Key()),new RelayWorkspaceConfig{ResolvedWorkspaceRoot=workspace},"http://127.0.0.1:0",securityOptions:new("fixture-agent","fixture-node-signing"){DashboardPassword=password}))
+        await using(var app=HuddleServer.BuildWebApplication(new WorkspaceConfig{ResolvedWorkspaceRoot=workspace},"http://127.0.0.1:0",securityOptions: new("fixture-node-signing"){DashboardPassword=password}))
         {
             await app.StartAsync();
             try
@@ -93,7 +93,7 @@ public sealed class ProjectWorkingFolderTests:IDisposable
             finally{await app.StopAsync();}
         }
         // A fresh node instance reads the same metadata; no browser-local state is involved.
-        await using(var app=RelayHttpHub.BuildWebApplication(BusConnectionOptions.Parse("memory://working-folder-reopen-"+Key()),new RelayWorkspaceConfig{ResolvedWorkspaceRoot=workspace},"http://127.0.0.1:0",securityOptions:new("fixture-agent","fixture-node-signing"){DashboardPassword=password}))
+        await using(var app=HuddleServer.BuildWebApplication(new WorkspaceConfig{ResolvedWorkspaceRoot=workspace},"http://127.0.0.1:0",securityOptions: new("fixture-node-signing"){DashboardPassword=password}))
         {
             await app.StartAsync();
             try

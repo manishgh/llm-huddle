@@ -3,7 +3,7 @@ using Microsoft.AspNetCore.Http;
 
 namespace LlmHuddle.Cli.Server;
 
-public sealed record HubSecurityOptions(string AgentKey, string OperatorKey)
+public sealed record HubSecurityOptions(string OperatorKey)
 {
     public LocalDashboardPassword? DashboardPassword { get; init; }
     public IReadOnlySet<string> AllowedHosts { get; init; } = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -19,11 +19,10 @@ public sealed record HubSecurityOptions(string AgentKey, string OperatorKey)
             (!IPAddress.TryParse(uri.Host.Trim('[', ']'), out var boundAddress) || boundAddress.Equals(IPAddress.Any) || boundAddress.Equals(IPAddress.IPv6Any)))
             throw new InvalidOperationException("Bind to an explicit IP address or localhost. DNS hostnames in Kestrel listener URLs may act as wildcard bindings.");
         var loopback = IsLoopbackHost(uri.Host);
-        if (!loopback && (uri.Scheme != "https" || security is null || string.IsNullOrWhiteSpace(security.AgentKey)))
+        if (!loopback && (uri.Scheme != "https" || security is null || string.IsNullOrWhiteSpace(security.OperatorKey)))
             throw new InvalidOperationException("Non-loopback listeners require HTTPS and explicit credentials. A TLS reverse proxy must use a loopback upstream.");
-        if (security is not null && (string.IsNullOrWhiteSpace(security.AgentKey) || string.IsNullOrWhiteSpace(security.OperatorKey) ||
-            LocalHubCredentials.FixedEquals(security.AgentKey, security.OperatorKey)))
-            throw new InvalidOperationException("Independent nonempty agent and operator credentials are required.");
+        if (security is not null && string.IsNullOrWhiteSpace(security.OperatorKey))
+            throw new InvalidOperationException("A nonempty node signing key is required.");
         return uri;
     }
 

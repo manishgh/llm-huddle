@@ -2,5 +2,5 @@
   "name": "llm-huddle",
   "displayName": "llm-huddle",
   "version": "0.1.0",
-  "description": "Exchange messages and coordinate reviews with other agents in this workspace."
+  "description": "Plan project work with other agents and receive approved assignments through the local llm-huddle node."
 }

@@ -1,157 +1,114 @@
-using System.Text.Json;
-using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Hosting;
-using Microsoft.Extensions.Logging;
-using LlmHuddle.Cli;
 using LlmHuddle.Cli.Server;
 using LlmHuddle.Cli.Security;
 using LlmHuddle.Cli.Worker;
-using LlmHuddle.Core.Configuration;
-using LlmHuddle.Core.Interfaces;
-using LlmHuddle.Core.Protocol;
-using LlmHuddle.Core.Services;
-using LlmHuddle.Infrastructure.Execution;
-using LlmHuddle.Infrastructure.Persistence;
+using LlmHuddle.Infrastructure;
+using LlmHuddle.Infrastructure.Collaboration;
 
-var command = args.Length > 0 && !args[0].StartsWith('-')
-    ? args[0].ToLowerInvariant()
-    : "mcp";
-
-var workspaceOpt = GetOption(args, "--workspace") ?? Directory.GetCurrentDirectory();
-var explicitBusOpt = GetOption(args, "--bus") ?? GetOption(args, "--db");
-if (command == "antigravity-chat-hook")
-    return await AntigravityChatHook.RunAsync(Console.In, Console.Out);
-if (command == "listen")
-    return await NativePlanningListener.RunAsync(GetOption(args, "--url") ?? "http://127.0.0.1:5180/mcp", workspaceOpt,
-        GetOption(args, "--model-config"), GetOption(args, "--project"));
-if (command == "wake-chat")
-    return await AntigravityPlanningWake.RunAsync(GetOption(args, "--conversation") ?? "", workspaceOpt,
-        GetOption(args, "--url") ?? "http://127.0.0.1:5180/mcp", GetOption(args, "--project") ?? "", huddleId: GetOption(args, "--huddle"), wakeOnApproval: HasFlag(args, "--wake-on-approval"),
-        nativeWorkspace:GetOption(args,"--native-workspace"),allowNewChats:HasFlag(args,"--allow-new-chats"));
-if(command=="planning-bridge")
-    return await AntigravityPlanningBridge.RunAsync(workspaceOpt,GetOption(args,"--url")??"http://127.0.0.1:5180/mcp",GetOption(args,"--project"));
-if(command=="work-bridge")
-    return await AntigravityPlanningBridge.RunAsync(workspaceOpt,GetOption(args,"--url")??"http://127.0.0.1:5180/mcp",workOnly:true);
-
-if (command == "connect")
-{
-    return await LocalMcpConnection.RunAsync(
-        GetOption(args, "--url") ?? "http://127.0.0.1:5180/mcp",
-        GetOption(args, "--chat-meta-key") ?? Environment.GetEnvironmentVariable("LLM_HUDDLE_CHAT_META_KEY"),
-        GetOption(args, "--chat-env"),
-        HasFlag(args, "--dedicated-chat"),
-        HasFlag(args, "--antigravity-hook") || Environment.GetEnvironmentVariable("LLM_HUDDLE_CHAT_HOOK") == "antigravity");
-}
-if (command == "sessions")
-    return await ManagedSessionsCli.RunAsync(GetOption(args, "--url") ?? "http://127.0.0.1:5180", ReadHidden);
-if (command is "chats" or "chat-connections")
-    return await ConnectedChatsCli.RunAsync(GetOption(args, "--url") ?? "http://127.0.0.1:5180", ReadHidden);
-if (command == "huddles")
-    return await PlanningHuddlesCli.RunAsync(GetOption(args, "--url") ?? "http://127.0.0.1:5180", ReadHidden);
-
-var config = await WorkspaceConfigLoader.LoadOrDefaultAsync(workspaceOpt);
-var busOptions = BusConnectionOptions.Resolve(explicitBusOpt, config.BusUri, workspaceOpt);
+var command = args.Length > 0 && !args[0].StartsWith('-') ? args[0].ToLowerInvariant() : "help";
+var workspace = Path.GetFullPath(GetOption(args, "--workspace") ?? Directory.GetCurrentDirectory());
+var nodeUrl = GetOption(args, "--url") ?? "http://127.0.0.1:5180";
+var mcpUrl = GetOption(args, "--url") ?? "http://127.0.0.1:5180/mcp";
 
 switch (command)
 {
-    case "mcp":
-        await RunMcpStdioServerAsync(args, busOptions, config);
-        return 0;
+    case "init": return await InitAsync(workspace);
+    case "serve": return await ServeAsync(args, workspace);
+    case "status": return await StatusAsync(workspace);
+    case "set-dashboard-password": return ConfigureDashboardPassword(args, workspace);
+    case "agent-token": return WriteAgentToken(args, workspace);
 
-    case "serve":
-        await RunHttpAndA2aHubAsync(args, busOptions, config);
-        return 0;
+    // Agent host connections
+    case "connect":
+        return await LocalMcpConnection.RunAsync(mcpUrl,
+            GetOption(args, "--chat-meta-key") ?? Environment.GetEnvironmentVariable("LLM_HUDDLE_CHAT_META_KEY"),
+            GetOption(args, "--chat-env"), HasFlag(args, "--dedicated-chat"),
+            HasFlag(args, "--antigravity-hook") || Environment.GetEnvironmentVariable("LLM_HUDDLE_CHAT_HOOK") == "antigravity");
+    case "listen":
+        return await NativePlanningListener.RunAsync(mcpUrl, workspace, GetOption(args, "--model-config"), GetOption(args, "--project"));
+    case "planning-bridge":
+        return await AntigravityPlanningBridge.RunAsync(workspace, mcpUrl, GetOption(args, "--project"));
+    case "work-bridge":
+        return await AntigravityPlanningBridge.RunAsync(workspace, mcpUrl, workOnly: true);
+    case "wake-chat":
+        return await AntigravityPlanningWake.RunAsync(GetOption(args, "--conversation") ?? "", workspace, mcpUrl,
+            GetOption(args, "--project") ?? "", huddleId: GetOption(args, "--huddle"), wakeOnApproval: HasFlag(args, "--wake-on-approval"),
+            nativeWorkspace: GetOption(args, "--native-workspace"), allowNewChats: HasFlag(args, "--allow-new-chats"));
+    case "antigravity-chat-hook":
+        return await AntigravityChatHook.RunAsync(Console.In, Console.Out);
 
-    case "agent-token":
-        return WriteAgentToken(args, workspaceOpt);
+    // Owner terminal tools (talk to a running node)
+    case "huddles": return await PlanningHuddlesCli.RunAsync(nodeUrl, ReadHidden);
+    case "chats" or "chat-connections": return await ConnectedChatsCli.RunAsync(nodeUrl, ReadHidden);
+    case "sessions": return await ManagedSessionsCli.RunAsync(nodeUrl, ReadHidden);
 
-    case "set-dashboard-password":
-        return ConfigureDashboardPassword(args, workspaceOpt);
-
-    case "worker":
-        return await RunAutonomousWorkerAsync(args, busOptions, config);
-
-    case "init":
-        await RunInitAsync(explicitBusOpt, workspaceOpt, config);
-        return 0;
-
-    case "status":
-        await RunStatusAsync(busOptions, config);
-        return 0;
-
-    case "agent-card":
-        var publicUrl = GetOption(args, "--url") ?? "http://localhost:5180";
-        Console.WriteLine(JsonSerializer.Serialize(RelayHttpHub.BuildAgentCard(publicUrl), RelayJson.IndentedOptions));
-        return 0;
-
-    case "help":
-    case "--help":
-    case "-h":
+    case "help" or "--help" or "-h":
         PrintHelp();
         return 0;
-
     default:
         Console.Error.WriteLine($"Unknown command '{command}'.");
         PrintHelp();
         return 1;
 }
 
-static async Task RunMcpStdioServerAsync(
-    string[] rawArgs,
-    BusConnectionOptions busOptions,
-    RelayWorkspaceConfig config)
+static async Task<int> InitAsync(string workspace)
 {
-    var builder = Host.CreateApplicationBuilder(rawArgs);
-
-    // CRITICAL: Keep stdout 100% pure JSON-RPC 2.0 by routing all logs to stderr
-    builder.Logging.ClearProviders();
-    builder.Logging.AddConsole(opts =>
-    {
-        opts.LogToStandardErrorThreshold = LogLevel.Trace;
-    });
-    builder.Logging.SetMinimumLevel(LogLevel.Warning);
-
-    builder.Services.AddLlmHuddleCore(busOptions, config);
-    builder.Services
-        .AddMcpServer()
-        .WithStdioServerTransport()
-        .WithHuddleAgentPolicy()
-        .WithToolsFromAssembly();
-
-    using var host = builder.Build();
-    await host.Services.GetRequiredService<IRelayStore>().InitializeAsync();
-    await host.RunAsync();
+    var config = await WorkspaceConfigLoader.LoadOrDefaultAsync(workspace);
+    var path = await WorkspaceConfigLoader.SaveAsync(config, workspace);
+    _ = new AgentRegistry(WorkspaceConfigLoader.StatePath(config, AgentRegistry.DefaultFileName));
+    LocalHubCredentials.LoadOrCreate(workspace);
+    var password = new LocalDashboardPassword(workspace);
+    Console.WriteLine($"Workspace ready: {workspace}");
+    Console.WriteLine($"  Configuration: {path}");
+    Console.WriteLine($"  Node state:    {Path.Combine(workspace, WorkspaceConfigLoader.StateDirectoryName)}");
+    Console.WriteLine();
+    Console.WriteLine("Next steps:");
+    Console.WriteLine("  1. llm-huddle serve                      start the node and dashboard on http://127.0.0.1:5180/");
+    Console.WriteLine(password.IsConfigured
+        ? "  2. Sign in to the dashboard with your existing password."
+        : "  2. Open the dashboard and choose Set up dashboard (or run: llm-huddle set-dashboard-password).");
+    Console.WriteLine("  3. llm-huddle agent-token --agent codex  issue a credential for each agent host, then connect it (docs/getting-started.md).");
+    return 0;
 }
 
-static async Task RunHttpAndA2aHubAsync(
-    string[] rawArgs,
-    BusConnectionOptions busOptions,
-    RelayWorkspaceConfig config)
+static async Task<int> ServeAsync(string[] args, string workspace)
 {
-    var bind = GetOption(rawArgs, "--bind") ?? "127.0.0.1";
-    var portStr = GetOption(rawArgs, "--port") ?? "5180";
-    if (!int.TryParse(portStr, out var port) || port is < 1 or > 65535)
-        throw new ArgumentException("--port must be between 1 and 65535.");
+    var config = await WorkspaceConfigLoader.LoadOrDefaultAsync(workspace);
+    var bind = GetOption(args, "--bind") ?? "127.0.0.1";
+    if (!int.TryParse(GetOption(args, "--port") ?? "5180", out var port) || port is < 1 or > 65535)
+    {
+        Console.Error.WriteLine("--port must be between 1 and 65535.");
+        return 1;
+    }
+    var listenUrl = GetOption(args, "--url") ?? new UriBuilder("http", bind, port).Uri.GetLeftPart(UriPartial.Authority);
+    var credentials = LocalHubCredentials.LoadOrCreate(workspace);
+    var password = new LocalDashboardPassword(workspace);
+    await using var app = HuddleServer.BuildWebApplication(config, listenUrl,
+        new HubSecurityOptions(credentials.OperatorKey) { DashboardPassword = password });
 
-    var apiKey = GetOption(rawArgs, "--api-key") ?? Environment.GetEnvironmentVariable(BusConnectionOptions.ApiKeyEnvironmentVariableName);
-    var listenUrl = GetOption(rawArgs, "--url") ?? new UriBuilder("http", bind, port).Uri.GetLeftPart(UriPartial.Authority);
-    var credentials = LocalHubCredentials.LoadOrCreate(config.ResolvedWorkspaceRoot ?? Directory.GetCurrentDirectory(), apiKey);
-    var password = new LocalDashboardPassword(config.ResolvedWorkspaceRoot ?? Directory.GetCurrentDirectory());
-    var security = new HubSecurityOptions(credentials.AgentKey, credentials.OperatorKey) { DashboardPassword = password };
-
-    await using var app = RelayHttpHub.BuildWebApplication(busOptions, config, listenUrl, securityOptions: security);
-    await app.Services.GetRequiredService<IRelayStore>().InitializeAsync();
-
-    Console.WriteLine($"LLM Huddle Hub listening on {listenUrl}");
-    Console.WriteLine($"  Backing Bus : {busOptions.Kind}");
-    Console.WriteLine($"  Projects    : {listenUrl}/");
-    Console.WriteLine($"  MCP endpoint: {listenUrl}/mcp");
-    Console.WriteLine($"  Dashboard owner: {Environment.UserName}");
-    Console.WriteLine(password.IsConfigured ? "  Dashboard sign-in is configured." : "  First sign-in: open the dashboard and choose Set up dashboard, or run set-dashboard-password in your terminal.");
-    Console.WriteLine($"  Bus API/SSE : {listenUrl}/api/v1/events");
-    Console.WriteLine($"  A2A Card    : {listenUrl}/.well-known/agent-card.json");
-    Console.WriteLine($"  A2A RPC     : {listenUrl}/a2a/v1");
+    Console.WriteLine($"LLM Huddle node for {workspace}");
+    Console.WriteLine($"  Dashboard     : {listenUrl}/");
+    Console.WriteLine($"  MCP endpoint  : {listenUrl}/mcp");
+    Console.WriteLine($"  Owner account : {Environment.UserName}");
+    Console.WriteLine(password.IsConfigured
+        ? "  Dashboard sign-in is configured."
+        : "  First sign-in: open the dashboard and choose Set up dashboard, or run set-dashboard-password in another terminal.");
     await app.RunAsync();
+    return 0;
+}
+
+static async Task<int> StatusAsync(string workspace)
+{
+    var config = await WorkspaceConfigLoader.LoadOrDefaultAsync(workspace);
+    var state = Path.Combine(workspace, WorkspaceConfigLoader.StateDirectoryName);
+    Console.WriteLine($"Workspace      : {workspace}");
+    Console.WriteLine($"Initialized    : {(File.Exists(WorkspaceConfigLoader.GetConfigPath(workspace)) ? "yes" : "no (run llm-huddle init)")}");
+    Console.WriteLine($"Dashboard login: {(new LocalDashboardPassword(workspace).IsConfigured ? "configured" : "not set")}");
+    if (!Directory.Exists(state)) return 0;
+    var agents = await new AgentRegistry(WorkspaceConfigLoader.StatePath(config, AgentRegistry.DefaultFileName)).ListAgentsAsync();
+    Console.WriteLine($"Registered agents: {agents.Count}");
+    foreach (var a in agents)
+        Console.WriteLine($"  - {a.AgentId} [{a.Family} / {a.ModelId}] last seen {a.LastHeartbeatUtc:u}");
+    return 0;
 }
 
 static int WriteAgentToken(string[] arguments, string workspace)
@@ -159,11 +116,10 @@ static int WriteAgentToken(string[] arguments, string workspace)
     var agent = GetOption(arguments, "--agent");
     if (string.IsNullOrWhiteSpace(agent))
     {
-        Console.Error.WriteLine("Specify --agent with the agent's registered ID.");
+        Console.Error.WriteLine("Specify --agent with the agent's ID, for example --agent codex.");
         return 1;
     }
-    var credentials = LocalHubCredentials.LoadOrCreate(workspace);
-    var token = CollaborationActor.IssueAgentToken(agent, credentials.OperatorKey);
+    var token = CollaborationActor.IssueAgentToken(agent, LocalHubCredentials.LoadOrCreate(workspace).OperatorKey);
     var destination = GetOption(arguments, "--out");
     if (destination is null)
     {
@@ -219,190 +175,38 @@ static string ReadHidden(string prompt)
     return input.ToString();
 }
 
-static async Task<int> RunAutonomousWorkerAsync(
-    string[] rawArgs,
-    BusConnectionOptions busOptions,
-    RelayWorkspaceConfig config)
-{
-    var profileId = GetOption(rawArgs, "--profile") ?? "claude-cli";
-    if (!config.Profiles.TryGetValue(profileId, out var profile))
-    {
-        Console.Error.WriteLine($"Profile '{profileId}' not found in configuration. Available: {string.Join(", ", config.Profiles.Keys)}");
-        return 1;
-    }
-
-    var agentId = GetOption(rawArgs, "--agent-id") ?? $"worker-{profileId}";
-    var rolesStr = GetOption(rawArgs, "--roles") ?? "Reviewer,Coder";
-    var roles = AgentRole.None;
-    foreach (var part in rolesStr.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
-    {
-        if (Enum.TryParse<AgentRole>(part, true, out var r))
-        {
-            roles |= r;
-        }
-    }
-
-    if (roles == AgentRole.None)
-    {
-        roles = AgentRole.All;
-    }
-
-    var useWorktrees = HasFlag(rawArgs, "--worktrees");
-
-    var services = new ServiceCollection();
-    services.AddLlmHuddleCore(busOptions, config);
-    await using var sp = services.BuildServiceProvider();
-
-    var store = sp.GetRequiredService<IRelayStore>();
-    await store.InitializeAsync();
-
-    var coordinator = sp.GetRequiredService<RelayCoordinatorService>();
-    var worker = new RelayAutonomousWorker(coordinator, agentId, profile, roles, useWorktrees);
-
-    using var cts = new CancellationTokenSource();
-    Console.CancelKeyPress += (_, e) =>
-    {
-        e.Cancel = true;
-        cts.Cancel();
-    };
-
-    Console.WriteLine($"LLM Huddle worker '{agentId}' started (profile={profileId}, family={profile.Family}, roles={roles}, bus={busOptions.Kind}).");
-    await worker.RunLoopAsync(cts.Token);
-    return 0;
-}
-
-static async Task RunInitAsync(
-    string? explicitBus,
-    string workspaceRoot,
-    RelayWorkspaceConfig config)
-{
-    if (!string.IsNullOrWhiteSpace(explicitBus))
-    {
-        config.BusUri = explicitBus;
-    }
-
-    var savedPath = await WorkspaceConfigLoader.SaveAsync(config, workspaceRoot);
-    var resolved = BusConnectionOptions.Parse(config.BusUri, workspaceRoot);
-    if (resolved.Kind == BusProviderKind.Sqlite)
-    {
-        var (store, notifier) = RelayBusFactory.Create(resolved);
-        await using (store)
-        await using (notifier)
-        {
-            await store.InitializeAsync();
-        }
-    }
-
-    Console.WriteLine($"Initialized LLM Huddle configuration at: {savedPath}");
-    Console.WriteLine($"Active Bus: {resolved.Kind} -> {resolved.DisplayTarget}");
-    Console.WriteLine();
-    Console.WriteLine("Add LLM Huddle MCP to Claude Code / Gemini CLI / Codex / Cursor (.mcp.json):");
-    Console.WriteLine("""
-    {
-      "mcpServers": {
-        "llm-huddle": {
-          "command": "llm-huddle",
-          "args": ["mcp", "--workspace", "."]
-        }
-      }
-    }
-    """);
-}
-
-static async Task RunStatusAsync(
-    BusConnectionOptions busOptions,
-    RelayWorkspaceConfig config)
-{
-    var services = new ServiceCollection();
-    services.AddLlmHuddleCore(busOptions, config);
-    await using var sp = services.BuildServiceProvider();
-
-    var store = sp.GetRequiredService<IRelayStore>();
-    await store.InitializeAsync();
-
-    var seq = await store.GetLatestSequenceAsync();
-    var agents = await store.ListAgentsAsync();
-    var threads = await store.ListThreadsAsync(10);
-    var reviews = await store.ListReviewSessionsAsync();
-    var swarm = await store.ListSwarmTasksAsync();
-    var leases = await store.ListActiveFileLeasesAsync();
-    var telemetry = await store.GetCostTelemetryReportAsync();
-
-    Console.WriteLine($"=== LLM Huddle Status ({busOptions.Kind}: {busOptions.DisplayTarget}) ===");
-    Console.WriteLine($"Sequence         : #{seq}");
-    Console.WriteLine($"Registered Agents: {agents.Count}");
-    foreach (var a in agents)
-    {
-        Console.WriteLine($"  - {a.AgentId} [{a.Family} / {a.ModelId}] roles={a.Roles} billing={a.Billing}");
-    }
-
-    Console.WriteLine($"Active Threads   : {threads.Count}");
-    Console.WriteLine($"Review Sessions  : {reviews.Count} (Awaiting={reviews.Count(r => r.State == ReviewState.AwaitingReview)}, Approved={reviews.Count(r => r.State == ReviewState.Approved)}, Escalated={reviews.Count(r => r.State == ReviewState.EscalatedToHuman)})");
-    Console.WriteLine($"Swarm DAG Tasks  : {swarm.Count} (Ready={swarm.Count(t => t.State == SwarmTaskState.Ready)}, Leased={swarm.Count(t => t.State == SwarmTaskState.Leased)}, Completed={swarm.Count(t => t.State == SwarmTaskState.Completed)})");
-    Console.WriteLine($"Active Leases    : {leases.Count}");
-    Console.WriteLine($"Cost & Cache     : Calls={telemetry.TotalInvocations}, DedupHits={telemetry.DeduplicatedHits}, PrefixHitRatio={telemetry.PrefixCacheHitRatio:P1}, EstimatedMeteredUsd={telemetry.EstimatedMeteredCostUsd?.ToString("F4") ?? "unknown"}, BackendCalls={telemetry.BackendCalls}, Retries={telemetry.RetryAttempts}");
-    Console.WriteLine($"Usage provenance : Provider={telemetry.ProviderReportedInputTokens}/{telemetry.ProviderReportedOutputTokens}, CLI estimate={telemetry.CliEstimatedInputTokens}/{telemetry.CliEstimatedOutputTokens}, Legacy estimate={telemetry.LegacyEstimatedInputTokens}/{telemetry.LegacyEstimatedOutputTokens}, Avoided estimate={telemetry.AvoidedInputTokens}/{telemetry.AvoidedOutputTokens} (input/output tokens)");
-    Console.WriteLine($"Accepted Reviews : {telemetry.AcceptedAutomatedReviews}, CostPerAcceptedUsd={telemetry.MeteredCostPerAcceptedReviewUsd?.ToString("F6") ?? "unknown"}, InvalidVerdicts={telemetry.InvalidVerdicts}, Escalations={telemetry.HumanEscalations}");
-}
-
 static void PrintHelp()
 {
     Console.WriteLine("""
-    LLM Huddle — Cross-Model MCP, A2A & Swarm Coordination Engine
+    LLM Huddle — a local node where AI agents from different providers plan together and you approve the work.
 
-    Usage:
-      llm-huddle mcp [--bus <uri>] [--workspace <dir>]
-          Start the MCP stdio server (for Claude Code, Codex, Gemini, Antigravity, Cursor).
+    Set up a workspace (run in the project folder, or pass --workspace DIR):
+      llm-huddle init                         Create .llm-huddle/ with config and the node signing key.
+      llm-huddle serve [--port 5180]          Start the dashboard (/) and the agent MCP endpoint (/mcp).
+      llm-huddle set-dashboard-password [--generate]
+                                              Choose the dashboard password in this terminal.
+      llm-huddle agent-token --agent ID [--out NEW_FILE]
+                                              Issue a 30-day credential for one agent host.
+      llm-huddle status                       Show the workspace, dashboard sign-in and registered agents.
 
+    Connect agent hosts (each uses its own LLM_HUDDLE_AGENT_TOKEN):
       llm-huddle connect [--url http://127.0.0.1:5180/mcp] [--chat-meta-key KEY | --chat-env NAME | --dedicated-chat | --antigravity-hook]
-          Connect a stdio MCP host to the local node using its own LLM_HUDDLE_AGENT_TOKEN.
+                                              Bridge a stdio-only MCP host to the node.
+      llm-huddle listen --model-config ABSOLUTE_JSON [--project ID]
+                                              Run a text-only planning participant (no work execution).
+      llm-huddle planning-bridge [--project ID]
+                                              Antigravity sidecar that answers planning invitations.
+      llm-huddle work-bridge                  Antigravity sidecar that delivers approved work to selected chats.
+      llm-huddle wake-chat --conversation NATIVE_ID --project ID [--huddle ID] [--wake-on-approval]
+                                              Wake one linked Antigravity conversation for a project.
+      llm-huddle antigravity-chat-hook        PreToolUse hook that binds connected-chat tools to the current chat.
 
-      llm-huddle sessions [--url http://127.0.0.1:5180]
-          Launch and manage local CLI sessions from an interactive terminal.
+    Owner terminal tools (talk to a running node, default --url http://127.0.0.1:5180):
+      llm-huddle huddles                      Start, review, approve or stop planning threads.
+      llm-huddle chats                        Approve, browse or revoke connected project chats.
+      llm-huddle sessions                     Launch and manage local CLI sessions.
 
-      llm-huddle huddles [--url http://127.0.0.1:5180]
-          Plan project goals with two or three participants; review and explicitly approve or stop work.
-
-      llm-huddle listen --model-config ABSOLUTE_JSON [--project PROJECT_ID] [--workspace DIR] [--url http://127.0.0.1:5180/mcp]
-          Run an explicitly configured text-only participant for bounded planning replies; no work execution.
-
-      llm-huddle wake-chat --conversation NATIVE_ID --project PROJECT_ID [--huddle HUDDLE_32_HEX_ID] [--wake-on-approval] [--native-workspace ABSOLUTE_DIR] [--allow-new-chats] [--workspace DIR] [--url http://127.0.0.1:5180/mcp]
-      llm-huddle planning-bridge [--project PROJECT_ID] [--workspace DIR] [--url http://127.0.0.1:5180/mcp]
-      llm-huddle work-bridge [--workspace DIR] [--url http://127.0.0.1:5180/mcp]
-          Use an explicitly configured Antigravity host adapter to wake one selected native conversation.
-
-      llm-huddle chats [--url http://127.0.0.1:5180]
-          Select existing project chats, approve scoped connections, browse messages or revoke access.
-
-      llm-huddle antigravity-chat-hook
-          Process a configured Antigravity PreToolUse hook on stdin; does not change host configuration.
-
-      llm-huddle serve [--workspace <dir>] [--port 5180] [--bus <sqlite|postgres|memory uri>]
-          Start the local projects dashboard (/), Streamable HTTP MCP (/mcp), bus and A2A endpoints.
-
-      llm-huddle agent-token --agent <id> [--workspace <dir>] [--out <new-private-file>]
-          Issue a 30-day collaboration credential for one agent. The default output is the secret itself.
-
-      llm-huddle set-dashboard-password [--workspace <dir>] [--generate]
-          Choose a password privately in your terminal, or save a generated one and print its file location.
-
-      llm-huddle worker --profile <id> [--agent-id <id>] [--roles Reviewer,Coder] [--worktrees] [--bus <uri>]
-          Run an autonomous background worker backed by a subscription CLI or metered API.
-
-      llm-huddle init [--bus <uri>] [--workspace <dir>]
-          Create .llm-huddle/config.json and initialize local bus storage.
-
-      llm-huddle status [--bus <uri>]
-          Show active agents, threads, reviews, swarm tasks, file leases, and cache savings.
-
-      llm-huddle agent-card [--url http://localhost:5180]
-          Print the A2A Agent Card JSON descriptor.
-
-    Supported --bus / LLM_HUDDLE_BUS URIs:
-      sqlite://.llm-huddle/huddle.db                  (Default zero-config local WAL store)
-      postgres://user:pass@localhost:5432/llm_huddle  (Distributed PostgreSQL SKIP LOCKED + LISTEN/NOTIFY)
-      http://localhost:5180                           (Remote/container SSE client via llm-huddle serve)
-      memory://default                                (Ephemeral in-memory store)
+    Guides: docs/getting-started.md
     """);
 }
 
@@ -410,19 +214,10 @@ static string? GetOption(string[] args, string flag)
 {
     for (var i = 0; i < args.Length; i++)
     {
-        if (string.Equals(args[i], flag, StringComparison.OrdinalIgnoreCase) && i + 1 < args.Length)
-        {
-            return args[i + 1];
-        }
-
-        if (args[i].StartsWith(flag + "=", StringComparison.OrdinalIgnoreCase))
-        {
-            return args[i][(flag.Length + 1)..];
-        }
+        if (string.Equals(args[i], flag, StringComparison.OrdinalIgnoreCase) && i + 1 < args.Length) return args[i + 1];
+        if (args[i].StartsWith(flag + "=", StringComparison.OrdinalIgnoreCase)) return args[i][(flag.Length + 1)..];
     }
-
     return null;
 }
 
-static bool HasFlag(string[] args, string flag) =>
-    args.Any(a => string.Equals(a, flag, StringComparison.OrdinalIgnoreCase));
+static bool HasFlag(string[] args, string flag) => args.Any(a => string.Equals(a, flag, StringComparison.OrdinalIgnoreCase));

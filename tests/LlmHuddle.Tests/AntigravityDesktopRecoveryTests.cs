@@ -2,7 +2,6 @@ using LlmHuddle.Cli.Server;
 using LlmHuddle.Core.Configuration;
 using LlmHuddle.Core.Protocol;
 using LlmHuddle.Infrastructure.Collaboration;
-using LlmHuddle.Infrastructure.Persistence.InMemory;
 
 namespace LlmHuddle.Tests;
 
@@ -28,9 +27,9 @@ public sealed class AntigravityDesktopRecoveryTests
             var routes=new NativeDestinationStore(Path.Combine(root,"routes.db"));
             var connections=new ProjectPlanningConnectionStore(Path.Combine(root,"connections.db"));
             var host=new AntigravityDestinationHost(root);var launcher=new Launcher();
-            var bus=new InMemoryRelayStore(new InMemoryBusHub());
-            await bus.UpsertAgentAsync(new("carbon","Carbon",ModelFamily.Gemini,"fixture",AgentRole.Coder,BillingMode.SubscriptionCli,[],root,DateTimeOffset.UtcNow,DateTimeOffset.UtcNow));
-            var service=new NativeDestinationService(routes,plans,bus,new RelayWorkspaceConfig{ResolvedWorkspaceRoot=root},[host],launcher,connections);
+            var bus=TestAgents.Create();
+            await bus.UpsertAgentAsync(new("carbon","Carbon",ModelFamily.Gemini,"fixture",BillingMode.SubscriptionCli,root,DateTimeOffset.UtcNow,DateTimeOffset.UtcNow));
+            var service=new NativeDestinationService(routes,plans,bus,new WorkspaceConfig{ResolvedWorkspaceRoot=root},[host],launcher,connections);
             var selected=new Dictionary<string,string>();var huddles=new List<PlanningHuddle>();
             string Id()=>Guid.NewGuid().ToString("N");
             foreach(var project in new[]{"first","second"})
@@ -81,10 +80,10 @@ public sealed class AntigravityDesktopRecoveryTests
         {
             string Id()=>Guid.NewGuid().ToString("N");
             var plans=new PlanningHuddleStore(Path.Combine(root,"plans.db"));var routes=new NativeDestinationStore(Path.Combine(root,"routes.db"));
-            var connections=new ProjectPlanningConnectionStore(Path.Combine(root,"connections.db"));var launcher=new Launcher();var bus=new InMemoryRelayStore(new InMemoryBusHub());
+            var connections=new ProjectPlanningConnectionStore(Path.Combine(root,"connections.db"));var launcher=new Launcher();var bus=TestAgents.Create();
             var folder=Directory.CreateDirectory(Path.Combine(root,"project")).FullName;
             routes.SetProjectWorkingFolder("project",condition=="wrong-folder"?root:folder);
-            await bus.UpsertAgentAsync(new("carbon","Carbon",condition=="wrong-family"?ModelFamily.Claude:ModelFamily.Gemini,"fixture",AgentRole.Coder,BillingMode.SubscriptionCli,[],condition=="wrong-node"?folder:root,DateTimeOffset.UtcNow,DateTimeOffset.UtcNow));
+            await bus.UpsertAgentAsync(new("carbon","Carbon",condition=="wrong-family"?ModelFamily.Claude:ModelFamily.Gemini,"fixture",BillingMode.SubscriptionCli,condition=="wrong-node"?folder:root,DateTimeOffset.UtcNow,DateTimeOffset.UtcNow));
             var c=connections.Set("project","carbon","antigravity",root,true);var chat=Guid.NewGuid().ToString("D");
             connections.CompleteNativeChat(c.ConnectionId,c.Generation,connections.ClaimNativeChat(c.ConnectionId,c.Generation)!,chat,true);
             if(condition=="disconnected")connections.Set("project","carbon","antigravity",root,false);
@@ -97,7 +96,7 @@ public sealed class AntigravityDesktopRecoveryTests
             var clock=new Clock();var host=new AntigravityDestinationHost(root,clock);
             if(condition is "fresh-bridge" or "stale-bridge")host.Heartbeat("project",h.HuddleId,"carbon",folder,chat,false);
             if(condition=="stale-bridge")clock.Now=clock.Now.AddSeconds(76);
-            var service=new NativeDestinationService(routes,plans,bus,new RelayWorkspaceConfig{ResolvedWorkspaceRoot=root},[host],launcher,connections);
+            var service=new NativeDestinationService(routes,plans,bus,new WorkspaceConfig{ResolvedWorkspaceRoot=root},[host],launcher,connections);
             await service.ListAsync("project",h.HuddleId,default);await service.RunOnce(default);
             Assert.Equal(condition=="stale-bridge"?1:0,launcher.Calls);Assert.Empty(routes.History("project",h.HuddleId));
         }

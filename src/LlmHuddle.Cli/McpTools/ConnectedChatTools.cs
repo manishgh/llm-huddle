@@ -3,7 +3,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using LlmHuddle.Cli.Security;
 using LlmHuddle.Infrastructure.Collaboration;
-using LlmHuddle.Infrastructure.Persistence;
+using LlmHuddle.Infrastructure;
 using Microsoft.AspNetCore.Http;
 using ModelContextProtocol;
 using ModelContextProtocol.Protocol;
@@ -49,7 +49,7 @@ public sealed class ConnectedChatTools(ChatConnectionStore store, CollaborationA
         var id = Value(meta, EndpointKey) ?? http.HttpContext?.Request.Headers["X-Huddle-Chat-Id"].FirstOrDefault();
         var proof = Value(meta, ProofKey) ?? http.HttpContext?.Request.Headers["X-Huddle-Chat-Proof"].FirstOrDefault();
         if (string.IsNullOrEmpty(id) || string.IsNullOrEmpty(proof)) throw new McpException(SetupHelp);
-        try { return JsonSerializer.Serialize(action(agent, id, proof), RelayJson.Options); }
+        try { return JsonSerializer.Serialize(action(agent, id, proof), HuddleJson.Options); }
         catch (UnauthorizedAccessException) { throw actor.Denied("chat_scope", "This chat does not have an active grant for that connection."); }
         catch (ArgumentException) { throw new McpException("Invalid chat connection or message."); }
         catch (KeyNotFoundException) { throw new McpException("This connection is unavailable."); }

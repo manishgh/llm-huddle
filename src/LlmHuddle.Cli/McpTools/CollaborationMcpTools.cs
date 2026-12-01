@@ -4,7 +4,7 @@ using ModelContextProtocol;
 using ModelContextProtocol.Server;
 using LlmHuddle.Core.Collaboration;
 using LlmHuddle.Cli.Security;
-using LlmHuddle.Infrastructure.Persistence;
+using LlmHuddle.Infrastructure;
 
 namespace LlmHuddle.Cli.McpTools;
 
@@ -116,5 +116,5 @@ public sealed class CollaborationMcpTools(ICollaborationService collaboration, C
     private static string Status(CollaborationInvitation invitation) => Serialize(new { invitation,
         workAuthorized = invitation.State == CollaborationState.Started,
         reminder = invitation.ConsentGrantId is null ? ApprovalReminder : "Both agents must accept current terms before an explicit start. Revoked or terminal invitations never authorize further work." });
-    private static string Serialize<T>(T value) => JsonSerializer.Serialize(value, RelayJson.IndentedOptions);
+    private static string Serialize<T>(T value) => JsonSerializer.Serialize(value, HuddleJson.IndentedOptions);
 }

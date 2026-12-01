@@ -20,7 +20,7 @@ public sealed class LocalHubCredentialCollection;
 [Collection("Local hub credentials")]
 public sealed class SharedHttpNodeTests
 {
-    private const string AgentKey = "test-agent-key-very-secret-1234567890";
+    private const string OtherNodeKey = "other-node-key-very-secret-1234567890";
     private const string HumanKey = "test-human-key-very-secret-9876543210";
 
     [Fact]
@@ -29,7 +29,7 @@ public sealed class SharedHttpNodeTests
         var token = CollaborationActor.IssueAgentToken("agent-one", HumanKey);
         Assert.Equal("agent-one", CollaborationActor.VerifyAgentToken(token, HumanKey));
         Assert.NotEqual(token, CollaborationActor.IssueAgentToken("agent-one", HumanKey));
-        Assert.Null(CollaborationActor.VerifyAgentToken(token, AgentKey));
+        Assert.Null(CollaborationActor.VerifyAgentToken(token, OtherNodeKey));
         Assert.Null(CollaborationActor.VerifyAgentToken(token.Replace("agent-one", "agent-two"), HumanKey));
         Assert.Throws<ArgumentException>(() => CollaborationActor.IssueAgentToken("@role:Reviewer", HumanKey));
     }
@@ -38,7 +38,6 @@ public sealed class SharedHttpNodeTests
     public async Task PersistentCredentialsPublishAtomicallyAndRemainOutsideWorkspace()
     {
         var previousDirectory = Environment.GetEnvironmentVariable("LLM_HUDDLE_CREDENTIALS_DIR");
-        var previousKey = Environment.GetEnvironmentVariable("LLM_HUDDLE_API_KEY");
         var temporary = Path.Combine(Path.GetTempPath(), $"huddle-credentials-{Guid.NewGuid():N}");
         try
         {
@@ -47,16 +46,13 @@ public sealed class SharedHttpNodeTests
             Assert.False(LocalHubCredentials.GetDirectory(workspace).StartsWith(workspace, StringComparison.OrdinalIgnoreCase));
             Assert.Equal(LocalHubCredentials.GetDirectory(workspace), LocalHubCredentials.GetDirectory(workspace + Path.DirectorySeparatorChar));
             Environment.SetEnvironmentVariable("LLM_HUDDLE_CREDENTIALS_DIR", temporary);
-            Environment.SetEnvironmentVariable("LLM_HUDDLE_API_KEY", null);
             for (var round = 0; round < 12; round++)
             {
                 var directory = Path.Combine(temporary, round.ToString());
                 Environment.SetEnvironmentVariable("LLM_HUDDLE_CREDENTIALS_DIR", directory);
                 var created = await Task.WhenAll(Enumerable.Range(0, 32).Select(_ => Task.Run(() => LocalHubCredentials.LoadOrCreate(workspace))));
-                Assert.Single(created.Select(c => c.AgentKey).Distinct());
                 Assert.Single(created.Select(c => c.OperatorKey).Distinct());
-                Assert.NotEqual(created[0].AgentKey, created[0].OperatorKey);
-                Assert.DoesNotContain(created[0].AgentKey, created[0].ToString());
+                Assert.DoesNotContain(created[0].OperatorKey, created[0].ToString());
                 Assert.Empty(Directory.EnumerateFiles(directory, "*.tmp"));
                 if (!OperatingSystem.IsWindows()) Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite, File.GetUnixFileMode(created[0].OperatorKeyPath));
             }
@@ -64,7 +60,6 @@ public sealed class SharedHttpNodeTests
         finally
         {
             Environment.SetEnvironmentVariable("LLM_HUDDLE_CREDENTIALS_DIR", previousDirectory);
-            Environment.SetEnvironmentVariable("LLM_HUDDLE_API_KEY", previousKey);
             if (Directory.Exists(temporary)) Directory.Delete(temporary, recursive: true);
         }
     }
@@ -74,15 +69,13 @@ public sealed class SharedHttpNodeTests
     {
         if (!OperatingSystem.IsWindows()) return;
         var oldDirectory = Environment.GetEnvironmentVariable("LLM_HUDDLE_CREDENTIALS_DIR");
-        var oldKey = Environment.GetEnvironmentVariable("LLM_HUDDLE_API_KEY");
         var root = Path.Combine(Path.GetTempPath(), "huddle-key-sharing-" + Guid.NewGuid().ToString("N"));
         try
         {
             Environment.SetEnvironmentVariable("LLM_HUDDLE_CREDENTIALS_DIR", root);
-            Environment.SetEnvironmentVariable("LLM_HUDDLE_API_KEY", null);
             var original = LocalHubCredentials.LoadOrCreate(root);
             Task<LocalHubCredentials> reader;
-            using (var locked = new FileStream(original.AgentKeyPath, FileMode.Open, FileAccess.Read, FileShare.None))
+            using (var locked = new FileStream(original.OperatorKeyPath, FileMode.Open, FileAccess.Read, FileShare.None))
             {
                 using var entered = new ManualResetEventSlim();
                 reader = Task.Factory.StartNew(() => { entered.Set(); return LocalHubCredentials.LoadOrCreate(root); },
@@ -92,15 +85,13 @@ public sealed class SharedHttpNodeTests
                 Assert.False(reader.IsCompleted);
             }
             var actual = await reader.WaitAsync(TimeSpan.FromSeconds(5));
-            Assert.Equal(original.AgentKey, actual.AgentKey);
             Assert.Equal(original.OperatorKey, actual.OperatorKey);
-            Assert.Equal(original.AgentKey, File.ReadAllText(original.AgentKeyPath));
+            Assert.Equal(original.OperatorKey, File.ReadAllText(original.OperatorKeyPath));
             Assert.Empty(Directory.EnumerateFiles(root, "*.tmp"));
         }
         finally
         {
             Environment.SetEnvironmentVariable("LLM_HUDDLE_CREDENTIALS_DIR", oldDirectory);
-            Environment.SetEnvironmentVariable("LLM_HUDDLE_API_KEY", oldKey);
             if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
         }
     }
@@ -112,24 +103,23 @@ public sealed class SharedHttpNodeTests
     [InlineData("https://[::]:5180")]
     [InlineData("https://example.com:5180")]
     public void InsecureNetworkListenersAreRejected(string address) => Assert.Throws<InvalidOperationException>(() =>
-        RelayHttpHub.BuildWebApplication(BusConnectionOptions.Parse("memory://unsafe"), new(), address, securityOptions: new(AgentKey, HumanKey)));
+        HuddleServer.BuildWebApplication(new(), address, securityOptions: new(HumanKey)));
 
     [Fact]
-    public async Task LegacyEmbeddingKeepsBusTestContractButNeverExposesUnauthenticatedMcpOrOperator()
+    public async Task NodeWithoutCredentialsServesNoMcpOrOwnerApi()
     {
-        await using var app = RelayHttpHub.BuildWebApplication(BusConnectionOptions.Parse($"memory://legacy-embedding-{Guid.NewGuid():N}"), new(), "http://127.0.0.1:0");
+        await using var app = HuddleServer.BuildWebApplication(new(), "http://127.0.0.1:0");
         await app.StartAsync();
         using var http = new HttpClient { BaseAddress = new Uri(app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.Single()) };
         Assert.Equal(HttpStatusCode.Unauthorized, (await http.PostAsync("/mcp", new StringContent("{}"))).StatusCode);
         Assert.Equal(HttpStatusCode.Unauthorized, (await http.GetAsync("/api/operator/status")).StatusCode);
-        Assert.Equal(HttpStatusCode.OK, (await http.GetAsync("/api/v1/threads")).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await http.GetAsync("/api/dashboard/setup")).StatusCode);
     }
 
     [Fact]
-    public async Task HttpNodeSeparatesOperatorAgentAndScopedIdentityAndRedactsLogs()
+    public async Task HttpNodeSeparatesOwnerAndScopedAgentIdentityAndRedactsLogs()
     {
-        await using var app = RelayHttpHub.BuildWebApplication(BusConnectionOptions.Parse($"memory://http-security-{Guid.NewGuid():N}"),
-            new(), "http://127.0.0.1:0", securityOptions: new(AgentKey, HumanKey));
+        await using var app = HuddleServer.BuildWebApplication(new(), "http://127.0.0.1:0", securityOptions: new(HumanKey));
         app.MapGet("/api/operator/security-probe", () => Results.Ok(new { secure = true }));
         var captured = new CapturedLogs();
         app.Services.GetRequiredService<ILoggerFactory>().AddProvider(captured);
@@ -137,22 +127,17 @@ public sealed class SharedHttpNodeTests
         var address = app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.Single();
         using var http = new HttpClient { BaseAddress = new Uri(address) };
         Assert.Equal(HttpStatusCode.OK, (await http.GetAsync("/")).StatusCode);
-        var denied = await http.GetAsync("/api/v1/threads?private=never-log-this");
+        var denied = await http.GetAsync("/api/operator/security-probe?private=never-log-this");
         Assert.Equal(HttpStatusCode.Unauthorized, denied.StatusCode);
         var deniedBody = await denied.Content.ReadAsStringAsync();
-        Assert.DoesNotContain(AgentKey, deniedBody);
+        Assert.DoesNotContain(HumanKey, deniedBody);
         using (var metadata = System.Text.Json.JsonDocument.Parse(deniedBody))
             Assert.False(string.IsNullOrWhiteSpace(metadata.RootElement.GetProperty("traceId").GetString()));
-        http.DefaultRequestHeaders.Authorization = new("Bearer", AgentKey);
-        Assert.Equal(HttpStatusCode.Unauthorized, (await http.PostAsync("/mcp", new StringContent("{}"))).StatusCode);
-        Assert.Equal(HttpStatusCode.OK, (await http.GetAsync("/api/v1/threads")).StatusCode);
-        Assert.Equal(HttpStatusCode.Unauthorized, (await http.GetAsync("/api/operator/security-probe")).StatusCode);
         http.DefaultRequestHeaders.Authorization = new("Bearer", HumanKey);
         Assert.Equal(HttpStatusCode.Unauthorized, (await http.PostAsync("/mcp", new StringContent("{}"))).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await http.GetAsync("/api/operator/security-probe")).StatusCode);
         var scoped = CollaborationActor.IssueAgentToken("agent-one", HumanKey);
         http.DefaultRequestHeaders.Authorization = new("Bearer", scoped);
-        Assert.Equal(HttpStatusCode.Unauthorized, (await http.GetAsync("/api/v1/threads")).StatusCode);
         Assert.Equal(HttpStatusCode.Unauthorized, (await http.GetAsync("/api/operator/security-probe")).StatusCode);
         using (var wrongHost = new HttpRequestMessage(HttpMethod.Get, "/"))
         {
@@ -169,15 +154,15 @@ public sealed class SharedHttpNodeTests
         var tools = await mcp.ListToolsAsync();
         Assert.Contains(tools, t => t.Name == "huddle_register");
         Assert.DoesNotContain(tools, t => t.Name == "huddle_ask_model");
-        Assert.All(tools, t => Assert.True(t.Name.StartsWith("huddle_collab_", StringComparison.Ordinal) || t.Name is "huddle_register" or "huddle_send" or "huddle_wait" or "huddle_chat_register" or "huddle_chat_inbox" or "huddle_chat_read" or "huddle_chat_send"
-            or "huddle_plan_inbox" or "huddle_plan_read" or "huddle_plan_discuss" or "huddle_plan_role" or "huddle_plan_accept" or "huddle_plan_wait" or "huddle_plan_invite" or "huddle_plan_suggest" or "huddle_plan_delivery"));
+        Assert.All(tools, t => Assert.Matches("^huddle_(register$|collab_|chat_|plan_)", t.Name));
+        Assert.DoesNotContain(tools, t => t.Name is "huddle_send" or "huddle_wait");
         var registered = await mcp.CallToolAsync("huddle_register", new Dictionary<string, object?> {
             ["agentId"] = "agent-one", ["modelFamily"] = "Claude", ["modelId"] = "test-model", ["roles"] = "Coder" });
         Assert.False(registered.IsError ?? false);
         await app.StopAsync();
         var logs = string.Join('\n', captured.Messages);
         Assert.Contains("Status=401", logs);
-        Assert.DoesNotContain(AgentKey, logs);
+        Assert.DoesNotContain(OtherNodeKey, logs);
         Assert.DoesNotContain(HumanKey, logs);
         Assert.DoesNotContain(scoped, logs);
         Assert.DoesNotContain("never-log-this", logs);

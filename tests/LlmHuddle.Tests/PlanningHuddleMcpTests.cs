@@ -7,7 +7,6 @@ using LlmHuddle.Cli.Server;
 using LlmHuddle.Core.Collaboration;
 using LlmHuddle.Core.Configuration;
 using LlmHuddle.Core.Interfaces;
-using LlmHuddle.Core.Services;
 using LlmHuddle.Core.Protocol;
 using LlmHuddle.Infrastructure.Collaboration;
 using Microsoft.AspNetCore.Builder;
@@ -145,7 +144,7 @@ public sealed class PlanningHuddleMcpTests
     }
 
     [Fact]
-    public async Task PlanningAndLegacyWaitsWakeForInvitationsWithoutWritingRelayMessages()
+    public async Task PlanningWaitWakesForInvitationsAndReleasesPresence()
     {
         await using var fixture = await Fixture.Open();
         await using var alpha = await fixture.Agent("alpha");
@@ -164,26 +163,6 @@ public sealed class PlanningHuddleMcpTests
         Assert.False(unchanged.GetProperty("changed").GetBoolean());
         Assert.Empty(unchanged.GetProperty("items").EnumerateArray());
 
-        var relay = fixture.App.Services.GetRequiredService<IRelayStore>();
-        var sequence = await relay.GetLatestSequenceAsync();
-        var legacy = Call(alpha, "huddle_wait", new { agentId = "alpha", afterSeqId = sequence, timeoutSeconds = 30 }, deadline.Token);
-        await Until(() => fixture.Listeners.IsListening("alpha"), deadline.Token);
-        await fixture.Create("alpha", "gamma");
-        var legacyResult = await legacy.WaitAsync(deadline.Token);
-        Assert.Equal(0, legacyResult.GetProperty("count").GetInt32());
-        Assert.Empty(legacyResult.GetProperty("messages").EnumerateArray());
-        Assert.Equal(sequence, legacyResult.GetProperty("nextAfterSeqId").GetInt64());
-        Assert.Equal(2, legacyResult.GetProperty("planningInvitations").GetArrayLength());
-        Assert.False(fixture.Listeners.IsListening("alpha"));
-        Assert.Empty(await relay.QueryMessagesAsync());
-
-        var tools = new RelayMcpTools(fixture.App.Services.GetRequiredService<RelayCoordinatorService>(), fixture.Planning, null, fixture.Listeners);
-        var timer = Stopwatch.StartNew();
-        var filtered = tools.WaitForMessagesAsync("alpha", threadId: "an-exact-thread-filter", timeoutSeconds: 1, ct: deadline.Token);
-        await fixture.Create("alpha", "delta");
-        using var filteredResult = JsonDocument.Parse(await filtered);
-        Assert.True(timer.Elapsed >= TimeSpan.FromMilliseconds(800));
-        Assert.False(filteredResult.RootElement.TryGetProperty("planningInvitations", out _));
         Assert.False(fixture.Listeners.IsListening("alpha"));
     }
 
@@ -221,13 +200,11 @@ public sealed class PlanningHuddleMcpTests
         await Rejected(managedIdentity, "huddle_plan_discuss", new { huddleId = huddle.HuddleId, message = "forged API progress", requestId = Id() });
         await Rejected(managedIdentity, "huddle_plan_role", new { huddleId = huddle.HuddleId, expectedRevision = 1, role = "forged", contribution = "forged", requestId = Id() });
         await Rejected(managedIdentity, "huddle_plan_accept", new { huddleId = huddle.HuddleId, expectedRevision = 1, requestId = Id() });
-        var legacy = await Call(managedIdentity, "huddle_wait", new { agentId = "api-openai", timeoutSeconds = 0 });
-        Assert.False(legacy.TryGetProperty("planningInvitations", out _));
         Assert.False(fixture.Listeners.IsListening("api-openai"));
     }
 
     [Fact]
-    public async Task UnchangedPlanningCursorDoesNotMaskLegacyOrPlanningTimeout()
+    public async Task UnchangedPlanningCursorWaitsForTheFullTimeout()
     {
         await using var fixture = await Fixture.Open();
         await using var alpha = await fixture.Agent("alpha");
@@ -235,12 +212,6 @@ public sealed class PlanningHuddleMcpTests
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(8));
         var initial = await Call(alpha, "huddle_plan_wait", new { timeoutSeconds = 0 }, deadline.Token);
         var timer = Stopwatch.StartNew();
-        var legacy = await Call(alpha, "huddle_wait", new { agentId = "alpha", timeoutSeconds = 1 }, deadline.Token);
-        Assert.True(timer.Elapsed >= TimeSpan.FromMilliseconds(800));
-        Assert.Empty(legacy.GetProperty("messages").EnumerateArray());
-        Assert.Single(legacy.GetProperty("planningInvitations").EnumerateArray());
-        Assert.False(fixture.Listeners.IsListening("alpha"));
-        timer.Restart();
         var planning = await Call(alpha, "huddle_plan_wait", new { afterCursor = initial.GetProperty("nextCursor").GetString(), timeoutSeconds = 1 }, deadline.Token);
         Assert.True(timer.Elapsed >= TimeSpan.FromMilliseconds(800));
         Assert.False(planning.GetProperty("changed").GetBoolean());
@@ -261,62 +232,6 @@ public sealed class PlanningHuddleMcpTests
         Assert.True(presence.IsListening("alpha"));
         second.Dispose();
         Assert.False(presence.IsListening("alpha"));
-    }
-
-    [Fact]
-    public async Task PlanOnlyWakeCannotSkipRelayMessageArrivingAfterItsEmptySnapshot()
-    {
-        await using var fixture = await Fixture.Open();
-        var inner = fixture.App.Services.GetRequiredService<IRelayStore>();
-        var wrapped = DispatchProxy.Create<IRelayStore, DeliveryRaceStore>();
-        var race = (DeliveryRaceStore)(object)wrapped;
-        race.Inner = inner;
-        race.ShouldInject = () => fixture.Planning.Inbox("alpha").Count > 0;
-        race.Inject = async () =>
-        {
-            await inner.AppendMessageAsync(new RelayMessage(Id(), 0, "parallel-thread", null, null, "sender-fixture", ModelFamily.Custom,
-                "alpha", MessageIntent.Chat, DebateMove.None, "arrived after empty read", "concurrent delivery", [], DateTimeOffset.UtcNow));
-        };
-        var coordinator = new RelayCoordinatorService(wrapped, fixture.App.Services.GetRequiredService<IRelayEventNotifier>(), [],
-            fixture.App.Services.GetRequiredService<IPreflightRunner>(), fixture.App.Services.GetRequiredService<IWorktreeManager>(),
-            new RelayWorkspaceConfig { Profiles = [] });
-        var http = new HttpContextAccessor { HttpContext = new DefaultHttpContext() };
-        http.HttpContext.Items[CollaborationActor.AgentItemKey] = "alpha";
-        var actor = new CollaborationActor(http, new(), requireHttpAgent: true);
-        var tools = new RelayMcpTools(coordinator, fixture.Planning, actor, fixture.Listeners);
-        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(8));
-        var waiting = tools.WaitForMessagesAsync("alpha", afterSeqId: 0, timeoutSeconds: 30, ct: deadline.Token);
-        await Until(() => fixture.Listeners.IsListening("alpha"), deadline.Token);
-        await fixture.Create("alpha", "beta");
-        using var notification = JsonDocument.Parse(await waiting);
-        Assert.True(race.Injected);
-        Assert.Equal(0, notification.RootElement.GetProperty("count").GetInt32());
-        Assert.Equal(0, notification.RootElement.GetProperty("nextAfterSeqId").GetInt64());
-        Assert.Equal(1, await inner.GetLatestSequenceAsync());
-        using var next = JsonDocument.Parse(await tools.WaitForMessagesAsync("alpha", afterSeqId: 0, timeoutSeconds: 0));
-        Assert.Equal("arrived after empty read", Assert.Single(next.RootElement.GetProperty("messages").EnumerateArray()).GetProperty("summary").GetString());
-        Assert.Equal(1, next.RootElement.GetProperty("nextAfterSeqId").GetInt64());
-    }
-
-    public class DeliveryRaceStore : DispatchProxy
-    {
-        public IRelayStore Inner = null!;
-        public Func<bool> ShouldInject = () => false;
-        public Func<Task> Inject = () => Task.CompletedTask;
-        private int _injected;
-        public bool Injected => Volatile.Read(ref _injected) != 0;
-        protected override object? Invoke(MethodInfo? targetMethod, object?[]? args)
-        {
-            var result = targetMethod!.Invoke(Inner, args);
-            return targetMethod.Name == nameof(IRelayStore.QueryMessagesAsync)
-                ? Observe((Task<IReadOnlyList<RelayMessage>>)result!) : result;
-        }
-        private async Task<IReadOnlyList<RelayMessage>> Observe(Task<IReadOnlyList<RelayMessage>> read)
-        {
-            var result = await read;
-            if (result.Count == 0 && ShouldInject() && Interlocked.CompareExchange(ref _injected, 1, 0) == 0) await Inject();
-            return result;
-        }
     }
 
     private static async Task Until(Func<bool> condition, CancellationToken ct)
@@ -345,8 +260,7 @@ public sealed class PlanningHuddleMcpTests
         public static async Task<Fixture> Open()
         {
             var root = Directory.CreateTempSubdirectory("planning-mcp-").FullName;
-            var app = RelayHttpHub.BuildWebApplication(BusConnectionOptions.Parse("memory://planning-" + Id()),
-                new RelayWorkspaceConfig { ResolvedWorkspaceRoot = root, Profiles = [] }, "http://127.0.0.1:0", securityOptions: new("test-bus-key", OwnerKey));
+            var app = HuddleServer.BuildWebApplication(new WorkspaceConfig { ResolvedWorkspaceRoot = root, Profiles = [] }, "http://127.0.0.1:0", securityOptions: new(OwnerKey));
             await app.StartAsync();
             return new(root, app);
         }

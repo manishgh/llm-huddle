@@ -1,7 +1,6 @@
 using LlmHuddle.Cli.Server;
 using LlmHuddle.Core.Configuration;
 using LlmHuddle.Infrastructure.Collaboration;
-using LlmHuddle.Infrastructure.Persistence.InMemory;
 
 namespace LlmHuddle.Tests;
 
@@ -66,7 +65,7 @@ public sealed class NativeProjectDestinationTests:IDisposable
         var clock=new Clock();var store=new NativeDestinationStore(Path.Combine(_root,"native.db"),clock);
         store.Save("p","source",Destination(),Key(),true);clock.Now=clock.Now.AddSeconds(1);
         var plans=new PlanningHuddleStore(Path.Combine(_root,"plans.db"),clock);
-        var h=plans.Create("p","Goal",["codex","claude"],Key());var service=new NativeDestinationService(store,plans,new InMemoryRelayStore(new InMemoryBusHub()),new RelayWorkspaceConfig{ResolvedWorkspaceRoot=_root},[]);
+        var h=plans.Create("p","Goal",["codex","claude"],Key());var service=new NativeDestinationService(store,plans,TestAgents.Create(),new WorkspaceConfig{ResolvedWorkspaceRoot=_root},[]);
         Assert.Single(service.ProjectDefaults("p",h.HuddleId));Assert.Empty(store.List("p",h.HuddleId));
         Assert.Throws<InvalidOperationException>(()=>service.ApproveWithDefaults("p",h.HuddleId,h.Revision,Key()));Assert.Empty(store.List("p",h.HuddleId));
         h=plans.ProposeRole("codex",h.HuddleId,h.Revision,"Research","Inspect",Key());h=plans.ProposeRole("claude",h.HuddleId,h.Revision,"Review","Verify",Key());h=plans.Accept("codex",h.HuddleId,h.Revision,Key());
@@ -80,7 +79,7 @@ public sealed class NativeProjectDestinationTests:IDisposable
         var clock=new Clock();var store=new NativeDestinationStore(Path.Combine(_root,"native.db"),clock);
         var plans=new PlanningHuddleStore(Path.Combine(_root,"plans.db"),clock);
         var author=plans.Create("p","Authoring huddle",["codex","claude"],Key());
-        var service=new NativeDestinationService(store,plans,new InMemoryRelayStore(new InMemoryBusHub()),new RelayWorkspaceConfig{ResolvedWorkspaceRoot=_root},[]);
+        var service=new NativeDestinationService(store,plans,TestAgents.Create(),new WorkspaceConfig{ResolvedWorkspaceRoot=_root},[]);
         Assert.Empty(service.ProjectDefaults("p",author.HuddleId));Assert.Empty(service.List("p",author.HuddleId));
         clock.Now=clock.Now.AddSeconds(1);store.Save("p",author.HuddleId,Destination(),Key(),useForFutureHuddles:true);
         Assert.Equal("codex",Assert.Single(service.ProjectDefaults("p",author.HuddleId)).Host);

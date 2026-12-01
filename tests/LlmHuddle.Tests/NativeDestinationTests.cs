@@ -14,7 +14,6 @@ using LlmHuddle.Core.Protocol;
 
 using LlmHuddle.Infrastructure.Collaboration;
 
-using LlmHuddle.Infrastructure.Persistence.InMemory;
 
 
 
@@ -135,11 +134,11 @@ public sealed class NativeDestinationTests:IDisposable
 
         Directory.CreateDirectory(_root);var work=Path.Combine(_root,"separate-project");Directory.CreateDirectory(work);
 
-        var plans=new PlanningHuddleStore(Path.Combine(_root,"plans.db"));var adapter=new Adapter();var bus=new InMemoryRelayStore(new InMemoryBusHub());
+        var plans=new PlanningHuddleStore(Path.Combine(_root,"plans.db"));var adapter=new Adapter();var bus=TestAgents.Create();
 
-        await bus.UpsertAgentAsync(new("codex","Codex",ModelFamily.CodexGpt,"fixture",AgentRole.Coder,BillingMode.SubscriptionCli,[],_root,DateTimeOffset.UtcNow,DateTimeOffset.UtcNow));
+        await bus.UpsertAgentAsync(new("codex","Codex",ModelFamily.CodexGpt,"fixture",BillingMode.SubscriptionCli,_root,DateTimeOffset.UtcNow,DateTimeOffset.UtcNow));
 
-        var service=new NativeDestinationService(Store(),plans,bus,new RelayWorkspaceConfig{ResolvedWorkspaceRoot=_root},[adapter]);
+        var service=new NativeDestinationService(Store(),plans,bus,new WorkspaceConfig{ResolvedWorkspaceRoot=_root},[adapter]);
 
         var h=plans.Create("p","PRIVATE goal",["codex","claude"],Key());
 
@@ -225,9 +224,9 @@ public sealed class NativeDestinationTests:IDisposable
     {
         Directory.CreateDirectory(_root);var plans=new PlanningHuddleStore(Path.Combine(_root,"plans.db"));
         var release=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);var adapter=new Adapter{Wait=()=>release.Task};
-        var bus=new InMemoryRelayStore(new InMemoryBusHub());
-        foreach(var agent in new[]{"codex","codex2"})await bus.UpsertAgentAsync(new(agent,agent,ModelFamily.CodexGpt,"fixture",AgentRole.Coder,BillingMode.SubscriptionCli,[],_root,DateTimeOffset.UtcNow,DateTimeOffset.UtcNow));
-        var service=new NativeDestinationService(Store(),plans,bus,new RelayWorkspaceConfig{ResolvedWorkspaceRoot=_root},[adapter]);
+        var bus=TestAgents.Create();
+        foreach(var agent in new[]{"codex","codex2"})await bus.UpsertAgentAsync(new(agent,agent,ModelFamily.CodexGpt,"fixture",BillingMode.SubscriptionCli,_root,DateTimeOffset.UtcNow,DateTimeOffset.UtcNow));
+        var service=new NativeDestinationService(Store(),plans,bus,new WorkspaceConfig{ResolvedWorkspaceRoot=_root},[adapter]);
         var h=plans.Create("p","PRIVATE goal",["codex","codex2"],Key());
         foreach(var agent in new[]{"codex","codex2"})
         {
@@ -249,8 +248,7 @@ public sealed class NativeDestinationTests:IDisposable
     {
         Directory.CreateDirectory(_root);var workspace=Path.Combine(_root,"workspace");Directory.CreateDirectory(workspace);
         var password=new LocalDashboardPassword(workspace,credentialDirectory:Path.Combine(_root,"credentials"));password.SetPassword("fixture-only password 9173");
-        await using var app=RelayHttpHub.BuildWebApplication(LlmHuddle.Core.Configuration.BusConnectionOptions.Parse("memory://native-owner-"+Key()),
-            new RelayWorkspaceConfig{ResolvedWorkspaceRoot=workspace},"http://127.0.0.1:0",securityOptions:new("fixture-agent","fixture-signing"){DashboardPassword=password});
+        await using var app=HuddleServer.BuildWebApplication(new WorkspaceConfig{ResolvedWorkspaceRoot=workspace},"http://127.0.0.1:0",securityOptions: new("fixture-signing"){DashboardPassword=password});
         await app.StartAsync();
         try
         {

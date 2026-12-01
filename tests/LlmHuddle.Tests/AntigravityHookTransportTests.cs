@@ -40,10 +40,9 @@ public sealed class AntigravityHookTransportTests
     {
         var workspace = Path.Combine(root, "workspace");
         Directory.CreateDirectory(workspace);
-        var config = new RelayWorkspaceConfig { ResolvedWorkspaceRoot = workspace };
+        var config = new WorkspaceConfig { ResolvedWorkspaceRoot = workspace };
         const string ownerKey = "disposable-hook-test-owner-credential";
-        await using var app = RelayHttpHub.BuildWebApplication(BusConnectionOptions.Parse("memory://hook-" + Guid.NewGuid().ToString("N")),
-            config, "http://127.0.0.1:0", securityOptions: new("disposable-hook-bus-key", ownerKey));
+        await using var app = HuddleServer.BuildWebApplication(config, "http://127.0.0.1:0", securityOptions: new(ownerKey));
         await app.StartAsync();
         var origin = new Uri(app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.Single());
         var environment = StdioClientTransportOptions.GetDefaultEnvironmentVariables();

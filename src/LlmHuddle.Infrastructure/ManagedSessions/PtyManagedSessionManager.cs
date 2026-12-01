@@ -6,7 +6,7 @@ using System.Text.Json;
 using Microsoft.Data.Sqlite;
 using Porta.Pty;
 using LlmHuddle.Core.ManagedSessions;
-using LlmHuddle.Infrastructure.Persistence;
+using LlmHuddle.Infrastructure;
 
 namespace LlmHuddle.Infrastructure.ManagedSessions;
 
@@ -71,7 +71,7 @@ public sealed class PtyManagedSessionManager : IManagedSessionManager
         using (var reader = command.ExecuteReader())
             while (reader.Read())
             {
-                var info = RelayJson.Deserialize<ManagedSessionInfo>(reader.GetString(0));
+                var info = HuddleJson.Deserialize<ManagedSessionInfo>(reader.GetString(0));
                 // Prior processes are never attached or automatically relaunched.
                 if (Live(info.State)) info = info with { State = ManagedSessionState.Interrupted, ExitedAtUtc = DateTimeOffset.UtcNow, ProcessId = null };
                 info = info with { FirstCursor = info.NextCursor };
@@ -93,7 +93,7 @@ public sealed class PtyManagedSessionManager : IManagedSessionManager
                 (SELECT sequence FROM managed_session_events WHERE session_id=$id ORDER BY sequence DESC LIMIT 256);
             """;
         command.Parameters.AddWithValue("$id", info.SessionId); command.Parameters.AddWithValue("$owner", _owner);
-        command.Parameters.AddWithValue("$json", JsonSerializer.Serialize(info, RelayJson.Options));
+        command.Parameters.AddWithValue("$json", JsonSerializer.Serialize(info, HuddleJson.Options));
         command.Parameters.AddWithValue("$kind", kind); command.Parameters.AddWithValue("$at", DateTimeOffset.UtcNow.ToString("O"));
         command.ExecuteNonQuery(); transaction.Commit();
     }

@@ -916,12 +916,6 @@ summary:hover { color: var(--ink); }
 }
 .example-chip:hover { border-color: var(--accent); background: var(--accent-soft); color: var(--accent-ink); }
 
-.zero-projects-callout {
-  margin: 0 0 18px; padding: 14px 16px; border: 1px dashed var(--accent-line); border-radius: var(--radius);
-  background: var(--accent-soft); display: grid; gap: 6px;
-}
-.zero-projects-callout strong { color: var(--accent-ink); font-size: 14px; }
-
 .folder-inline-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; margin-top: 4px; }
 .folder-inline-controls > label.remember { margin: 0; }
 .compact-browse-btn { width: auto; min-height: 30px; padding: 4px 11px; font-size: 12.5px; }

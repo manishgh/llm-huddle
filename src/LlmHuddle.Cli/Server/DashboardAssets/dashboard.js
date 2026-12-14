@@ -45,32 +45,14 @@ async function overviewPage(version) {
   const actions=node('div',undefined,'page-actions'),newProject=node('a','+ New project','button-link primary-link');
   newProject.href='#new-project';newProject.title='Create a project for a local codebase folder and connect Claude, Gemini / Antigravity, or Codex.';
   append(actions,newProject);view.append(actions);
-  const onboarding=node('section',undefined,'zero-projects-callout');
-  const quickWorkspace=node('button','Use current workspace folder as project');quickWorkspace.type='button';
-  quickWorkspace.title='Instantly create a project backed by the folder where this Huddle server is running.';
-  quickWorkspace.onclick=async()=>{
-    quickWorkspace.disabled=true;
-    try{
-      const created=await api('/workspace-project',{method:'POST',body:'{}'});
-      await workspaceRefreshProjects(true);
-      if(version===routeVersion)location.hash=fragment('project',created.projectId);
-    }catch(error){notice(error.message);quickWorkspace.disabled=false}
-  };
-  append(onboarding,
-    node('strong','Start by creating your first project'),
-    node('p','A project links a local repository folder on your machine. Inside a project, you start multi-model threads where Claude, Google Gemini (Neon / Carbon), and OpenAI (Codex / Astra) elect a leader, negotiate roles, work on shared folders or Git worktrees, and review each other’s code.','help'),
-    append(node('div',undefined,'planning-participant-actions'),quickWorkspace)
-  );
-  onboarding.hidden=true;
-  view.append(onboarding);
   const columns=node('div',undefined,'overview-columns');
   const projectSection=node('section'), projectList=node('div',undefined,'project-list');
   append(projectSection,append(node('div',undefined,'field-heading-row'),node('h3','Projects'),infoTip('Open any project to view its multi-model threads, start a new thread, or configure folder & approval settings.')),projectList);
   const moreProjectsHint=node('p','Find more projects in the sidebar.','help');projectSection.append(moreProjectsHint);
-  const updateProjects=snapshot=>{if(version!==routeVersion||!projectList.isConnected)return false;onboarding.hidden=(snapshot.items||[]).length>0;workspaceReconcileRows(projectList,snapshot.items,project=>project.projectId,
+  const updateProjects=snapshot=>{if(version!==routeVersion||!projectList.isConnected)return false;workspaceReconcileRows(projectList,snapshot.items,project=>project.projectId,
     ()=>{const link=node('a',undefined,'project-tile');append(link,node('small',undefined,'field-label'),node('strong'),node('p',undefined,'muted'));return link},
     (link,project)=>{link.href=fragment('project',project.projectId);link.children[0].textContent=project.kind+(project.branch?' · '+project.branch:'');link.children[1].textContent=project.name;link.children[2].textContent=project.description||'Open project to view or start multi-model threads →'},
-    'No projects yet. Choose "+ New project" or "Use current workspace folder as project" above.');moreProjectsHint.hidden=snapshot.nextOffset==null;return true};
+    'No projects yet. Choose "+ New project" above, or projects appear here when a connected agent creates one.');moreProjectsHint.hidden=snapshot.nextOffset==null;return true};
   const attention=node('section',undefined,'inbox-preview'), pending=node('div');
   append(attention,node('h3','Invitations awaiting your decision'),pending);
   for(const item of inbox.items) {

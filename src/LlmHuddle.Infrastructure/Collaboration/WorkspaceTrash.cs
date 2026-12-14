@@ -43,6 +43,7 @@ public sealed partial class PlanningHuddleStore
             INSERT INTO workspace_trash VALUES($project,$thread,$title,$owner,$deleted,1)
             ON CONFLICT(project,thread) DO UPDATE SET title=excluded.title,owner=excluded.owner,deleted=excluded.deleted,active=1
             """, ("$project", project), ("$thread", thread ?? ""), ("$title", title), ("$owner", owner), ("$deleted", now.ToString("O")));
+        _mutatedInTx = true;
         return save.ExecuteNonQuery();
     });
 
@@ -51,6 +52,8 @@ public sealed partial class PlanningHuddleStore
         if (thread is not null) RequireVisibleProject(db, tx, project);
         using var restore = Command(db, tx, "UPDATE workspace_trash SET active=0 WHERE project=$p AND thread=$t AND owner=$o AND active=1",
             ("$p", project), ("$t", thread ?? ""), ("$o", owner));
-        return restore.ExecuteNonQuery() == 1;
+        var restored = restore.ExecuteNonQuery() == 1;
+        if (restored) _mutatedInTx = true;
+        return restored;
     });
 }

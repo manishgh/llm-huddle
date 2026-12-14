@@ -154,7 +154,7 @@ public sealed class SharedHttpNodeTests
         var tools = await mcp.ListToolsAsync();
         Assert.Contains(tools, t => t.Name == "huddle_register");
         Assert.DoesNotContain(tools, t => t.Name == "huddle_ask_model");
-        Assert.All(tools, t => Assert.Matches("^huddle_(register$|collab_|chat_|plan_)", t.Name));
+        Assert.All(tools, t => Assert.Matches("^huddle_(register$|collab_|chat_|plan_|blackboard_)", t.Name));
         Assert.DoesNotContain(tools, t => t.Name is "huddle_send" or "huddle_wait");
         var registered = await mcp.CallToolAsync("huddle_register", new Dictionary<string, object?> {
             ["agentId"] = "agent-one", ["modelFamily"] = "Claude", ["modelId"] = "test-model", ["roles"] = "Coder" });

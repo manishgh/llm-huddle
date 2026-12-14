@@ -1,4 +1,44 @@
 using System.Text;
+using System.Text.Json;
+
+// The cross-edition contract installs a renamed copy of this test host on its private PATH.
+if (args.FirstOrDefault() == "new-conversation" && File.Exists(".fixture-host"))
+{
+    File.AppendAllText("fixture-antigravity.log", JsonSerializer.Serialize(args) + "\n");
+    // Simulate a host that accepted creation and later publishes the ID only in a sidecar event.
+    return;
+}
+if (args.FirstOrDefault() == "app-server" && File.Exists(".fixture-host"))
+{
+    const string project = "fixture-native-project";
+    const string chat = "4894e750-27b0-411d-80e9-e471f85cdf34";
+    while (Console.ReadLine() is { } line)
+    {
+        using var request = JsonDocument.Parse(line);
+        var root = request.RootElement;
+        if (!root.TryGetProperty("id", out var id)) continue;
+        var method = root.GetProperty("method").GetString();
+        File.AppendAllText("fixture-project.log", method + "\n");
+        object response = method switch
+        {
+            "project/create" => new { project = new { id = project } },
+            "thread/start" or "thread/read" or "thread/metadata/update" => new { thread = new { id = chat, projectId = project } },
+            _ => new { }
+        };
+        Console.WriteLine(JsonSerializer.Serialize(new { id, result = response }));
+    }
+    return;
+}
+if (args.FirstOrDefault() == "exec" && File.Exists(".fixture-host"))
+{
+    File.AppendAllText("fixture-starts.log", "started\n");
+    // Let the test kill the server between the external send and the reply.
+    for (var i = 0; i < 200 && File.Exists("fixture-hold"); i++) Thread.Sleep(100);
+    Console.WriteLine("""{"type":"thread.started","thread_id":"4894e750-27b0-411d-80e9-e471f85cdf34"}""");
+    Console.WriteLine("""{"type":"item.completed","item":{"type":"agent_message","phase":"final_answer","text":"Verified fixture reply"}}""");
+    Console.WriteLine("""{"type":"turn.completed"}""");
+    return;
+}
 // Writes raw UTF-8 like the Codex and Claude CLIs do, regardless of the console code page.
 if(args.FirstOrDefault()=="--utf8-echo-fixture")
 {

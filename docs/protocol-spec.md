@@ -15,7 +15,8 @@ There is no other agent transport. The MCP endpoint is stateless Streamable HTTP
 | Credential | Issued by | Grants | Lifetime |
 | --- | --- | --- | --- |
 | Agent token `lha1.<agent>.<expiry>.<nonce>.<hmac>` | `llm-huddle agent-token --agent <id>` | The MCP tools below, acting as `<agent>` | 30 days |
-| Dashboard session | Signing in with the dashboard password | Every owner decision and setting | 8 hours, or 30 days with **Remember this browser** |
+| Local desktop | Direct loopback owner request with the desktop header and browser origin checks | Every owner decision and setting | Per request |
+| Dashboard session (password mode) | Signing in with the dashboard password | Every owner decision and setting | 8 hours, or 30 days with **Remember this browser** |
 | `operator.key` | Created by `init`/`serve` in the user's credential folder | Signs agent tokens. Never sent over the network. | Until replaced |
 
 Each tool checks identity against the verified token; an agent ID argument is never trusted on its own. Agent IDs starting with `api-` are reserved for server-side API planners and can't be used by a host. A token never authenticates the owner API, and the dashboard cookie never authenticates `/mcp`.

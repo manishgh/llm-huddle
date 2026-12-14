@@ -64,9 +64,9 @@ public sealed class NativeProjectChatTests
             Assert.Contains("NATIVE_ARGS=[\"resume\",\""+id+"\"]",text);
             Assert.Single(await manager.ListAsync("owner"));
             await manager.StopAsync("owner",opened[0].SessionId,Id());
-            Assert.Equal(new[]{"--new-project"},PtyManagedSessionManager.NativeArguments(NativeManagedLaunch.AntigravityProjectNew,null));
+            Assert.Equal(new[]{"--new-project","--prompt-interactive","This is the default Huddle project chat. Reply Ready and wait for an approved assignment."},PtyManagedSessionManager.NativeArguments(NativeManagedLaunch.AntigravityProjectNew,null));
             Assert.Equal(new[]{"--conversation="+id},PtyManagedSessionManager.NativeArguments(NativeManagedLaunch.AntigravityChatResume,id));
-            Assert.Equal(new[]{"--project=native-project"},PtyManagedSessionManager.NativeArguments(NativeManagedLaunch.AntigravityChatNew,"native-project"));
+            Assert.Equal(new[]{"--project=native-project","--prompt-interactive","This is a new Huddle project chat. Reply Ready and wait for an approved assignment."},PtyManagedSessionManager.NativeArguments(NativeManagedLaunch.AntigravityChatNew,"native-project"));
             Assert.Empty(PtyManagedSessionManager.NativeArguments(NativeManagedLaunch.AntigravityChatNew,null));
             Assert.Empty(PtyManagedSessionManager.NativeArguments(NativeManagedLaunch.ClaudeChatNew,null));
         }

@@ -96,13 +96,24 @@ public abstract class HttpModelBackend(HttpClient? httpClient) : IModelBackend
 
 public sealed class AnthropicApiBackend(HttpClient? httpClient = null) : HttpModelBackend(httpClient)
 {
+    private const int MinAnthropicCacheBytes = 4096; // ~1,024 tokens minimum required by Anthropic ephemeral cache breakpoint.
     public override string Kind => "anthropic";
     protected override string DefaultEndpoint => "https://api.anthropic.com/v1/messages";
     protected override string DefaultKeyVariable => "ANTHROPIC_API_KEY";
 
     protected override HttpRequestMessage BuildRequest(ModelBackendProfile profile, ModelPrompt prompt, string endpoint, string? apiKey)
     {
-        // The planner instructions repeat on every call, so they are marked for Anthropic prompt caching.
+        // System instructions and sufficiently sized static huddle prefix are marked for Anthropic prompt caching.
+        var useTwoBlockCache = !string.IsNullOrEmpty(prompt.StaticUserPrefix) &&
+            Encoding.UTF8.GetByteCount(prompt.SystemPrompt) + Encoding.UTF8.GetByteCount(prompt.StaticUserPrefix) >= MinAnthropicCacheBytes;
+
+        object[] userBlocks = useTwoBlockCache
+            ? [
+                new { type = "text", text = prompt.StaticUserPrefix!, cache_control = new { type = "ephemeral" } },
+                new { type = "text", text = prompt.UserPrompt }
+              ]
+            : [new { type = "text", text = prompt.CombinedUserPrompt }];
+
         var request = new HttpRequestMessage(HttpMethod.Post, endpoint)
         {
             Content = Json(new Dictionary<string, object>
@@ -110,7 +121,7 @@ public sealed class AnthropicApiBackend(HttpClient? httpClient = null) : HttpMod
                 ["model"] = profile.ModelId,
                 ["max_tokens"] = prompt.OutputTokenLimit ?? 4096,
                 ["system"] = new[] { new { type = "text", text = prompt.SystemPrompt, cache_control = new { type = "ephemeral" } } },
-                ["messages"] = new[] { new { role = "user", content = new[] { new { type = "text", text = prompt.UserPrompt } } } }
+                ["messages"] = new[] { new { role = "user", content = userBlocks } }
             })
         };
         request.Headers.Add("x-api-key", apiKey);
@@ -134,10 +145,11 @@ public sealed class OpenAiCompatibleBackend(HttpClient? httpClient = null) : Htt
 
     protected override HttpRequestMessage BuildRequest(ModelBackendProfile profile, ModelPrompt prompt, string endpoint, string? apiKey)
     {
+        // CombinedUserPrompt orders static huddle prefix keys strictly before dynamic turn state for OpenAI automatic prefix caching.
         var payload = new Dictionary<string, object>
         {
             ["model"] = profile.ModelId,
-            ["messages"] = new[] { new { role = "system", content = prompt.SystemPrompt }, new { role = "user", content = prompt.UserPrompt } }
+            ["messages"] = new[] { new { role = "system", content = prompt.SystemPrompt }, new { role = "user", content = prompt.CombinedUserPrompt } }
         };
         if (prompt.OutputTokenLimit is { } limit) payload["max_completion_tokens"] = limit;
         var request = new HttpRequestMessage(HttpMethod.Post, endpoint) { Content = Json(payload) };
@@ -163,7 +175,7 @@ public sealed class GeminiApiBackend(HttpClient? httpClient = null) : HttpModelB
         var payload = new Dictionary<string, object>
         {
             ["systemInstruction"] = new { parts = new[] { new { text = prompt.SystemPrompt } } },
-            ["contents"] = new[] { new { role = "user", parts = new[] { new { text = prompt.UserPrompt } } } }
+            ["contents"] = new[] { new { role = "user", parts = new[] { new { text = prompt.CombinedUserPrompt } } } }
         };
         if (prompt.OutputTokenLimit is { } limit) payload["generationConfig"] = new { maxOutputTokens = limit };
         var request = new HttpRequestMessage(HttpMethod.Post, $"{endpoint.TrimEnd('/')}/models/{profile.ModelId}:generateContent") { Content = Json(payload) };

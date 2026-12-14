@@ -1,5 +1,5 @@
 'use strict';
-async function renderProjectAccess(project,version,mount) {
+async function renderProjectAccess(project,version,mount,refreshProjectLinks) {
   const section=node('section',undefined,'project-access'),status=node('p','Loading project permissions…','help');append(section,node('h3','Project settings'),status);mount.append(section);const base='/projects/'+encodeURIComponent(project.projectId),current=()=>signedIn&&version===routeVersion&&section.isConnected;
   try{const [initial,catalog,hosts,folder,initialPolicy]=await Promise.all([api(base+'/work-destinations'),api('/planning-participants'),api('/native-hosts'),api(base+'/working-folder'),api(base+'/auto-approval-policy')]);if(!current())return;status.textContent='';let destinations=initial.items||[],policy=initialPolicy.policy||null;
     const progressSettings = node('details', undefined, 'project-access-section');
@@ -55,7 +55,7 @@ async function renderProjectAccess(project,version,mount) {
               hint.textContent = item.workspacePath === folder.workspacePath ? 'Applies to approved work in the project folder.' : 'For approved work in ';
               if (item.workspacePath !== folder.workspacePath) hint.append(node('code', item.workspacePath));
             }
-            message.textContent = saved.enabled ? 'Saved · on for future work' : 'Saved · off for future work';
+            message.textContent = name + (saved.enabled ? ' progress enabled for future assignments.' : ' progress disabled for future assignments.');
           } catch (error) {
             toggle.checked = item.enabled;
             message.textContent = 'Could not confirm the change. ' + error.message;
@@ -67,7 +67,7 @@ async function renderProjectAccess(project,version,mount) {
       }
     }
     showProgress(initial.progressPermissions);
-    const nameFor=id=>id==='carbon'?'Carbon':catalog.items.find(item=>item.agentId===id)?.displayName||nativeHostName(id);
+    const nameFor=id=>catalog.items.find(item=>item.agentId===id)?.displayName||agentName(id);
     let folderRow;function refreshFolderRow(){if(typeof projectFolderSettings!=='function')return;const next=projectFolderSettings(project,folder,destinations,policy,async()=>{if(current())await renderRoute()});if(folderRow){section.insertBefore(next,folderRow);folderRow.remove()}else section.append(next);folderRow=next}refreshFolderRow();
     const reusable=node('details',undefined,'project-access-section'),saved=node('div'),form=node('form',undefined,'project-access-form'),agentLabel=node('label','Participant'),agent=node('select'),hostLabel=node('label','App'),host=node('select'),modeLabel=node('label','Chat for future threads'),mode=node('select'),pathLabel=node('label','Work folder'),path=node('input'),idLabel=node('label','Existing native chat ID'),nativeId=node('input'),editsLabel=node('label',undefined,'remember'),edits=node('input'),ackLabel=node('label',undefined,'remember'),ack=node('input'),save=node('button','Save work chat'),formStatus=node('p',undefined,'help'),capability=node('p',undefined,'help');
     const destinationStatus=node('p',undefined,'help'),cancel=node('button','Cancel');
@@ -204,7 +204,7 @@ async function renderProjectAccess(project,version,mount) {
         updateSave();
       }
     };
-    const automatic=node('details',undefined,'project-access-section'),policyState=node('p',undefined,'help'),policyTerms=node('div'),policyForm=node('form',undefined,'project-access-form'),candidates=node('fieldset'),policyAckLabel=node('label',undefined,'remember'),policyAck=node('input'),enable=node('button','Enable project automatic approval'),disable=node('button','Disable project automatic approval'),policyStatus=node('p',undefined,'help');append(automatic,node('summary','Automatic approval'),node('p','Start work when the selected agents agree on the same plan, using their saved chats and folder access.','help'),policyState,policyTerms,policyForm);section.append(automatic);const switchLabel=node('label',undefined,'remember project-policy-switch'),policyToggle=node('input');policyToggle.type='checkbox';policyToggle.setAttribute('role','switch');policyToggle.setAttribute('aria-label','Automatic approval');append(switchLabel,policyToggle);automatic.children[0].append(switchLabel);switchLabel.onclick=event=>event.stopPropagation();policyForm.hidden=true;policyToggle.onchange=()=>{if(policy?.enabled){policyToggle.checked=true;return decidePolicy(false)}automatic.open=true;policyForm.hidden=false;policyToggle.checked=false;resetPolicyConsent()};policyAck.type='checkbox';enable.type='submit';disable.type='button';enable.disabled=disable.disabled=true;append(policyAckLabel,policyAck,node('span','Automatically approve future huddles in '+project.name+' only for the selected exact participant set and displayed work scopes.'));append(policyForm,candidates,policyAckLabel,enable);automatic.append(policyStatus);let policyChoices=[],policyFingerprint='',policyRequestId='';
+    const automatic=node('details',undefined,'project-access-section'),policyState=node('p',undefined,'help'),policyTerms=node('div'),policyForm=node('form',undefined,'project-access-form'),candidates=node('fieldset'),policyAckLabel=node('label',undefined,'remember'),policyAck=node('input'),enable=node('button','Enable project automatic approval'),disable=node('button','Disable project automatic approval'),policyStatus=node('p',undefined,'help');append(automatic,node('summary','Automatic approval'),node('p','Agents can start work when they agree on a plan within the permissions you choose.','help'),policyState,policyTerms,policyForm);section.append(automatic);const switchLabel=node('label',undefined,'remember project-policy-switch'),policyToggle=node('input');policyToggle.type='checkbox';policyToggle.setAttribute('role','switch');policyToggle.setAttribute('aria-label','Automatic approval');append(switchLabel,policyToggle);automatic.children[0].append(switchLabel);switchLabel.onclick=event=>event.stopPropagation();policyForm.hidden=true;policyToggle.onchange=()=>{if(policy?.enabled){policyToggle.checked=true;return decidePolicy(false)}automatic.open=true;policyForm.hidden=false;policyToggle.checked=false;resetPolicyConsent()};policyAck.type='checkbox';enable.type='submit';disable.type='button';enable.disabled=disable.disabled=true;append(policyAckLabel,policyAck,node('span','Automatically approve future huddles in '+project.name+' only for the selected exact participant set and displayed work scopes.'));append(policyForm,candidates,policyAckLabel,enable);automatic.append(policyStatus);let policyChoices=[],policyFingerprint='',policyRequestId='';
     const setupHint=node('div',undefined,'project-approval-setup'),setupMessage=node('p',undefined,'help'),setupAction=node('button','Choose work chats');setupAction.type='button';append(setupHint,setupMessage,setupAction);automatic.insertBefore(setupHint,policyForm);
     function newWorkChat(agentId=''){
       if(saving)return;
@@ -212,17 +212,17 @@ async function renderProjectAccess(project,version,mount) {
       path.value=folder.workspacePath||''; showFormFolder(); folderChoice.open=!folder.workspacePath;
       invalidate(true);agent.focus();
     }
-    setupAction.onclick=()=>{reusable.open=true;newWorkChat()};
+    setupAction.onclick=()=>{automatic.open=false;reusable.open=true;newWorkChat()};
     function resetPolicyConsent(){
       const selected=policyChoices.filter(entry=>entry.check.checked).length;
-      policyAck.checked=false;policyAck.disabled=selected<2||selected>3;enable.disabled=true;
+      policyAck.checked=false;policyAck.disabled=selected<2||selected>8;enable.disabled=true;
     }
     function policyFields(){
       const missing=Math.max(0,2-destinations.length);
       setupHint.hidden=missing===0;
-      setupMessage.textContent=missing===2?'Choose work chats for at least two agents to turn this on.':missing===1?'Choose a work chat for one more agent to turn this on.':'';
+      setupMessage.textContent=missing===2?'Automatic approval needs two agents with saved work chats.':missing===1?'Save a work chat for one more agent.':'';
       candidates.hidden=policyAckLabel.hidden=enable.hidden=missing>0;
-      candidates.replaceChildren(node('legend','Choose exactly two or three saved participants'));policyChoices=[];for(const item of destinations){const label=node('label',undefined,'remember'),check=node('input');check.type='checkbox';check.value=item.agentId;check.checked=policy?.participants?.some(scope=>scope.agentId===item.agentId)||(!policy?.enabled&&destinations.length===2);append(label,check,node('span',nameFor(item.agentId)+' · '+nativeHostName(item.host)+' · '+item.workspacePath+' · '+(item.mode==='new'?'new chat per huddle':'existing '+item.nativeId)+(item.allowWorkspaceEdits?' · workspace edits':' · read-only')));check.onchange=resetPolicyConsent;candidates.append(label);policyChoices.push({check,item})}resetPolicyConsent()}
+      candidates.replaceChildren(node('legend','Choose 2 to 8 saved participants'));policyChoices=[];for(const item of destinations){const label=node('label',undefined,'remember'),check=node('input');check.type='checkbox';check.value=item.agentId;check.checked=policy?.participants?.some(scope=>scope.agentId===item.agentId)||(!policy?.enabled&&destinations.length===2);append(label,check,node('span',nameFor(item.agentId)+' · '+nativeHostName(item.host)+' · '+item.workspacePath+' · '+(item.mode==='new'?'new chat per huddle':'existing '+item.nativeId)+(item.allowWorkspaceEdits?' · workspace edits':' · read-only')));check.onchange=resetPolicyConsent;candidates.append(label);policyChoices.push({check,item})}resetPolicyConsent()}
     function renderPolicy() {
       refreshFolderRow();
       const participantsSummary = reusable.children[0];
@@ -235,8 +235,8 @@ async function renderProjectAccess(project,version,mount) {
         ['agentId','host','workspacePath','mode'].every(key => scope[key] === item[key]) &&
         (scope.nativeId || null) === (item.nativeId || null) &&
         (!item.allowWorkspaceEdits || scope.allowWorkspaceEdits));
-      const active = policy?.enabled && members.length >= 2 && members.length <= 3 && members.every(matches);
-      let description = 'Off · You approve each new plan';
+      const active = policy?.enabled && members.length >= 2 && members.length <= 8 && members.every(matches);
+      let description = 'Off · You review each plan';
       if (active) description = 'On · When ' + members.map(item => nameFor(item.agentId)).join(' + ') + ' agree';
       else if (policy?.enabled) description = 'Review needed · Saved destinations changed';
 
@@ -246,7 +246,7 @@ async function renderProjectAccess(project,version,mount) {
       policyToggle.checked = Boolean(policy?.enabled);
       policyToggle.title = policy?.enabled ? 'Turn off and withdraw current automatic approvals' : 'Review automatic approval';
       status.textContent = '';
-      policyState.textContent = active ? 'Automatic approval is enabled for this project.' : '';
+      policyState.textContent = '';
       if (policy?.enabled && !active) policyState.textContent = 'Turn automatic approval off and review the saved destinations before enabling it again.';
       policyTerms.replaceChildren();
       if (policy?.enabled) {
@@ -310,14 +310,14 @@ async function renderProjectAccess(project,version,mount) {
       const add=node('button','Choose a work chat');add.type='button';add.onclick=()=>newWorkChat();saved.append(add);
     }
     policyAck.onchange=()=>enable.disabled=policyAck.disabled||!policyAck.checked;
-    async function decidePolicy(enabled){try{if(!current())return;if(enabled&&!policyAck.checked)return;const selected=policyChoices.filter(entry=>entry.check.checked).map(entry=>entry.item);if(enabled&&(selected.length<2||selected.length>3))throw new Error('Choose exactly two or three saved participants.');const payload={enabled,expectedVersion:policy?.version||0,...(enabled?{participants:selected.map(item=>({agentId:item.agentId,host:item.host,workspacePath:item.workspacePath,mode:item.mode,nativeId:item.nativeId||null,allowWorkspaceEdits:Boolean(item.allowWorkspaceEdits)})),acknowledgeAutomaticApproval:true}:{})},serialized=JSON.stringify(payload);if(serialized!==policyFingerprint){policyFingerprint=serialized;policyRequestId=crypto.randomUUID()}policyToggle.disabled=true;enable.disabled=disable.disabled=true;const result=await api(base+'/auto-approval-policy',{method:'PUT',body:JSON.stringify({...payload,requestId:policyRequestId})});if(!current())return;policy=result.policy||result;policyToggle.disabled=false;renderPolicy();policyForm.hidden=true;policyAck.checked=false;enable.disabled=true;policyStatus.textContent=enabled?'Project automatic approval enabled for the displayed scope.':'Automatic approval disabled. Current automatic approvals are withdrawn; specific manual approvals remain.'}catch(error){if(!current())return;policyToggle.disabled=false;policyStatus.textContent=error.message;try{const latest=await api(base+'/auto-approval-policy');if(!current())return;policy=latest.policy||null;renderPolicy();policyFields()}catch{}enable.disabled=true;disable.disabled=false}}
+    async function decidePolicy(enabled){try{if(!current())return;if(enabled&&!policyAck.checked)return;const selected=policyChoices.filter(entry=>entry.check.checked).map(entry=>entry.item);if(enabled&&(selected.length<2||selected.length>8))throw new Error('Choose 2 to 8 saved participants.');const payload={enabled,expectedVersion:policy?.version||0,...(enabled?{participants:selected.map(item=>({agentId:item.agentId,host:item.host,workspacePath:item.workspacePath,mode:item.mode,nativeId:item.nativeId||null,allowWorkspaceEdits:Boolean(item.allowWorkspaceEdits)})),acknowledgeAutomaticApproval:true}:{})},serialized=JSON.stringify(payload);if(serialized!==policyFingerprint){policyFingerprint=serialized;policyRequestId=crypto.randomUUID()}policyToggle.disabled=true;enable.disabled=disable.disabled=true;const result=await api(base+'/auto-approval-policy',{method:'PUT',body:JSON.stringify({...payload,requestId:policyRequestId})});if(!current())return;policy=result.policy||result;policyToggle.disabled=false;renderPolicy();policyForm.hidden=true;policyAck.checked=false;enable.disabled=true;policyStatus.textContent=enabled?'Project automatic approval enabled for the displayed scope.':'Automatic approval disabled. Current automatic approvals are withdrawn; specific manual approvals remain.'}catch(error){if(!current())return;policyToggle.disabled=false;policyStatus.textContent=error.message;try{const latest=await api(base+'/auto-approval-policy');if(!current())return;policy=latest.policy||null;renderPolicy();policyFields()}catch{}enable.disabled=true;disable.disabled=false}}
     policyForm.onsubmit=event=>{event.preventDefault();return decidePolicy(true)};disable.onclick=()=>decidePolicy(false);updateDestinationsView();
     const manual=node('details',undefined,'project-access-section native-project-workspace');
-    manual.append(node('summary','Open a chat manually'));
+    manual.append(node('summary','Agent chats'));
     manual.ontoggle=()=>{
       if(!manual.open)return;
       manual.ontoggle=null;
-      renderProjectHostWorkspace(project,version,manual);
+      renderProjectHostWorkspace(project,version,manual,refreshProjectLinks);
     };
     section.append(manual);
   }catch(error){if(current())status.textContent='Project permissions could not be loaded. '+error.message}

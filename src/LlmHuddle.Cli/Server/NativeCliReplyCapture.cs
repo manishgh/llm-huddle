@@ -36,6 +36,16 @@ internal sealed class NativeCliReplyCapture(string host,string? expectedId,bool 
                     SetReply(String(item,"text"));
                 if(type=="turn.completed")_completed=true;
             }
+            else if(host is "gemini" or "agy")
+            {
+                if(type=="message"&&String(root,"role")=="assistant")SetReply(String(root,"content")??String(root,"text"));
+                else if(type=="result")
+                {
+                    var ok=(String(root,"status")=="success"||String(root,"subtype")=="success")&&!_failed;
+                    if(ok){if(String(root,"result") is {} res)SetReply(res);_completed=true;}
+                    else _failed=true;
+                }
+            }
             else if(type=="result")
             {
                 if(String(root,"subtype")=="success"&&!_failed){SetReply(String(root,"result"));_completed=true;}

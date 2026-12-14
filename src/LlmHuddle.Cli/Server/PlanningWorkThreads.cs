@@ -34,7 +34,9 @@ internal static class PlanningWorkThreads
         var huddle = conversation.Huddle;
         var active = huddle.WorkAuthorized && huddle.Revision == revision;
         var events = conversation.Events.Where(e => e.Revision == revision &&
-            (e.Kind == "work.approved" || e.Kind == "work.progress" || e.Kind == "work.native_reply")).OrderBy(e => e.Sequence).ToArray();
+            (e.Kind is "work.approved" or "work.progress" or "work.native_reply" ||
+             (e.Sequence > approval.Sequence && e.Kind is "owner.message" or "work.review" or "work.checkpoint_requested" or "work.checkpoint_resolved" or "blackboard.published")))
+            .OrderBy(e => e.Sequence).ToArray();
         return new($"{huddle.HuddleId}:work:{revision}", huddle.HuddleId, huddle.ProjectId, revision,
             huddle.Revision, approval.CreatedAtUtc, terms.Goal, terms.OwnerFeedback, terms.Roles, events,
             huddle.State, active, active ? "active" : huddle.State == PlanningHuddleState.Stopped ? "stopped" :

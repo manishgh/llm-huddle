@@ -28,9 +28,12 @@ public static class HuddleServer
         });
     }
 
-    private static void MapDashboardAuthentication(WebApplication app, LocalDashboardPassword? passwords, Uri listener)
+    private static void MapDashboardAuthentication(WebApplication app, HubSecurityOptions? security, Uri listener)
     {
-        app.MapGet("/api/dashboard/setup", () => Results.Ok(new { configured = passwords?.IsConfigured == true }));
+        var passwords = security?.DashboardPassword;
+        app.MapGet("/api/dashboard/setup", (HttpContext context) => Results.Ok(new {
+            configured = passwords?.IsConfigured == true, localDesktop = security?.AcceptsLocalDesktop(context, listener) == true
+        }));
         var firstRun = passwords is null ? null : new DashboardFirstRun(passwords, TimeProvider.System);
         app.MapPost("/api/dashboard/setup/open", (HttpContext context) =>
         {
@@ -59,6 +62,8 @@ public static class HuddleServer
         });
         app.MapGet("/api/dashboard/status", (HttpContext context) =>
         {
+            if (security?.AcceptsLocalDesktop(context, listener) == true)
+                return Results.Ok(new { authenticated = true, localDesktop = true, expiresAtUtc = (DateTimeOffset?)null });
             var expiry = default(DateTimeOffset);
             var authenticated = passwords?.VerifySession(context.Request.Cookies[DashboardCookieName], out expiry) == true;
             return Results.Ok(new { authenticated, expiresAtUtc = authenticated ? (DateTimeOffset?)expiry : null });
@@ -176,7 +181,7 @@ public static class HuddleServer
                 var auth = ctx.Request.Headers.Authorization.ToString();
                 var token = auth.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase) ? auth[7..] : "";
                 var isOperator = !mcpRoute && activeSecurity is not null && (activeSecurity.DashboardPassword is { } passwords
-                    ? operatorRoute && passwords.VerifySession(ctx.Request.Cookies[DashboardCookieName], out _)
+                    ? operatorRoute && (activeSecurity.AcceptsLocalDesktop(ctx, listener) || passwords.VerifySession(ctx.Request.Cookies[DashboardCookieName], out _))
                     : LocalHubCredentials.FixedEquals(token, activeSecurity.OperatorKey));
                 var scopedAgent = !operatorRoute && (mcpRoute || path == ConnectedChatEndpoints.EnrollmentPath) && activeSecurity is not null
                     ? CollaborationActor.VerifyAgentToken(token, activeSecurity.OperatorKey) : null;
@@ -209,7 +214,7 @@ public static class HuddleServer
             bool IsPublicLandingAllowed() => HubSecurityOptions.IsLoopbackHost(listener.Host);
         });
 
-        MapDashboardAuthentication(app, activeSecurity?.DashboardPassword, listener);
+        MapDashboardAuthentication(app, activeSecurity, listener);
         if (activeSecurity is not null) app.MapMcp("/mcp");
         PlanningHuddleEndpoints.Map(app);
         ProjectAccessEndpoints.Map(app);

@@ -233,7 +233,9 @@ public sealed class PlanningHuddleStoreTests : IDisposable
         Assert.Throws<UnauthorizedAccessException>(() => store.Read("outsider", first.HuddleId));
         Assert.Throws<UnauthorizedAccessException>(() => store.ProposeRole("outsider", first.HuddleId, first.Revision, "Hijack", "Change work", Key()));
         Assert.Throws<ArgumentException>(() => store.Create("project", "Duplicate IDs", ["carbon", "CARBON"], Key()));
-        Assert.Throws<ArgumentException>(() => store.Create("project", "Too many", ["carbon", "codex", "claude", "gemini"], Key()));
+        var four = store.Create("project", "Four participants", ["carbon", "codex", "claude", "gemini"], Key());
+        Assert.Equal(4, four.Participants.Count);
+        Assert.Throws<ArgumentException>(() => store.Create("project", "Too many", ["a1", "a2", "a3", "a4", "a5", "a6", "a7", "a8", "a9"], Key()));
     }
 
     [Fact]

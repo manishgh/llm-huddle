@@ -2,7 +2,7 @@
 
 Expand the project in the sidebar and choose **New thread**. For a configured project, the form names the saved participants and shows the folder and approval rule. Enter a goal, for example “Check whether a creator can preview a draft before publishing,” then choose **Create thread**. You can follow the shared conversation from the project.
 
-When creating a project with two or more hosts that have planning participants, enter an **Initial planning goal** to start a shared thread during project setup. Huddle connects eligible planners for that project. Use **Skip the shared planning thread for now** to save the project and host contexts without starting planning.
+Each host can have its own project chat. To start a shared Huddle thread during setup, select two or more planning participants and enter an **Initial planning goal**. [Host project and chat choices](host-setup.md#create-a-project-and-its-first-chat)
 
 Expand **Change for this huddle** to choose a different team or destination. A one-off work assignment requires your approval. To change what future huddles inherit, use **Project settings** on the project page. [Project settings](project-permissions.md)
 

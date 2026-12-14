@@ -6,9 +6,11 @@ using LlmHuddle.Core.Collaboration;
 using LlmHuddle.Core.Configuration;
 using LlmHuddle.Core.ManagedSessions;
 using LlmHuddle.Infrastructure.Collaboration;
+using LlmHuddle.Infrastructure.ManagedSessions;
 using Microsoft.AspNetCore.Hosting.Server;
 using Microsoft.AspNetCore.Hosting.Server.Features;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Data.Sqlite;
 
 namespace LlmHuddle.Tests;
 
@@ -44,22 +46,17 @@ public sealed class HostProjectBackendTests:IDisposable
         var project=Project();var folder=Path.Combine(_root,"new-project");
         await Assert.ThrowsAsync<ArgumentException>(()=>service.CreateAsync(project,"claude","folder",folder,Key(),CancellationToken.None));Assert.False(Directory.Exists(folder));
         var bound=await service.CreateAsync(project,"claude","folder",folder,Key(),CancellationToken.None,createFolder:true);
-        Assert.True(Directory.Exists(folder));Assert.Equal("folder-bound",bound.Status);Assert.Null(bound.NativeProjectId);Assert.Contains("explicit chat start",bound.Detail);
+        Assert.True(Directory.Exists(folder));Assert.Equal("folder-bound",bound.Status);Assert.Null(bound.NativeProjectId);Assert.Equal("Project folder linked.",bound.Detail);
         var missingParent=Path.Combine(_root,"absent-parent","child");
         await Assert.ThrowsAsync<ArgumentException>(()=>service.CreateAsync(Project(),"claude","folder",missingParent,Key(),CancellationToken.None,true));Assert.False(Directory.Exists(Path.GetDirectoryName(missingParent)));
         var unsupported=Path.Combine(_root,"must-not-create");await Assert.ThrowsAsync<InvalidOperationException>(()=>service.CreateAsync(Project(),"claude","native",unsupported,Key(),CancellationToken.None,true));Assert.False(Directory.Exists(unsupported));
         var automatic=await service.CreateAsync(Project(),"claude","folder",null,Key(),CancellationToken.None,true);Assert.Equal(_root,Path.GetDirectoryName(automatic.WorkspacePath));Assert.True(Directory.Exists(automatic.WorkspacePath));
     }
-    private sealed class Desktop:ICodexDesktopLauncher
-    {
-        public bool Available {get;set;}=true;public int Calls;public string? Folder;
-        public Task<bool> OpenAsync(string workspace,CancellationToken ct){Calls++;Folder=workspace;return Task.FromResult(true);}
-    }
     private sealed class Sessions:IManagedSessionManager
     {
-        public int Starts;public NativeManagedLaunch? Purpose;public string? Workspace;
+        public int Starts;public NativeManagedLaunch? Purpose;public string? Workspace;public string? NativeId;
         public Task<ManagedSessionInfo> StartNativeAsync(string owner,NativeManagedLaunch purpose,string workspace,string? nativeId,string name,string requestId,int columns=100,int rows=30,CancellationToken ct=default)
-        {Starts++;Purpose=purpose;Workspace=workspace;Assert.Null(nativeId);return Task.FromResult(new ManagedSessionInfo("fixture-agy-session",owner,"antigravity","Antigravity",name,workspace,ManagedSessionState.Running,columns,rows,123,null,DateTimeOffset.UtcNow,null,0,0));}
+        {Starts++;Purpose=purpose;Workspace=workspace;NativeId=nativeId;return Task.FromResult(new ManagedSessionInfo("fixture-agy-session",owner,"antigravity","Antigravity",name,workspace,ManagedSessionState.Running,columns,rows,123,null,DateTimeOffset.UtcNow,null,0,0));}
         public ValueTask DisposeAsync()=>ValueTask.CompletedTask;
         public Task<IReadOnlyList<ManagedProviderInfo>> ListProvidersAsync(string owner,CancellationToken ct=default)=>throw new NotSupportedException();
         public Task<IReadOnlyList<ManagedSessionInfo>> ListAsync(string owner,CancellationToken ct=default)=>throw new NotSupportedException();
@@ -75,19 +72,123 @@ public sealed class HostProjectBackendTests:IDisposable
     {
         Directory.CreateDirectory(_root);var sessions=new Sessions();var service=Service(new AntigravityHostProjectAdapter(sessions,installedOverride:true));var project=Project();
         var result=await service.CreateAsync(project,"antigravity","native",_root,Key(),CancellationToken.None);
-        Assert.Equal(NativeManagedLaunch.AntigravityProjectNew,sessions.Purpose);Assert.Equal(_root,sessions.Workspace);Assert.Equal(1,sessions.Starts);
+        Assert.Equal(NativeManagedLaunch.AntigravityProjectNew,sessions.Purpose);Assert.Null(sessions.NativeId);Assert.Equal(_root,sessions.Workspace);Assert.Equal(1,sessions.Starts);
         Assert.Equal("opened",result.Status);Assert.Null(result.NativeProjectId);Assert.Equal("fixture-agy-session",result.ManagedSessionId);
         await service.CreateAsync(project,"antigravity","native",_root,Key(),CancellationToken.None);Assert.Equal(1,sessions.Starts);
         var missing=Service(new AntigravityHostProjectAdapter(sessions,installedOverride:false));await Assert.ThrowsAsync<InvalidOperationException>(()=>missing.CreateAsync(Project(),"antigravity","native",_root,Key(),CancellationToken.None));Assert.Equal(1,sessions.Starts);
     }
     [Fact]
-    public async Task ExplicitCodexDesktopActionIsCapabilityGatedAndDurableWithoutSubmittingPrompts()
+    public void AntigravityLinksOnlyOneMarkedChatInAnOrdinaryProjectWithTheExactFolder()
     {
-        Directory.CreateDirectory(_root);var desktop=new Desktop();var adapter=new CodexHostProjectAdapter(desktop);var service=Service(adapter);var project=Project();
-        var result=await service.CreateAsync(project,"codex","native",_root,Key(),CancellationToken.None);Assert.Equal("opened",result.Status);Assert.Null(result.NativeProjectId);Assert.Equal(_root,desktop.Folder);Assert.Equal(1,desktop.Calls);
-        await service.CreateAsync(project,"codex","native",_root,Key(),CancellationToken.None);Assert.Equal(1,desktop.Calls);
-        desktop.Available=false;
-        await Assert.ThrowsAsync<InvalidOperationException>(()=>service.CreateAsync(Project(),"codex","native",_root,Key(),CancellationToken.None));Assert.Equal(1,desktop.Calls);
+        var workspace = Path.Combine(_root, "shared folder");
+        var configs = Directory.CreateDirectory(Path.Combine(_root, "config", "projects")).FullName;
+        var index = Directory.CreateDirectory(Path.Combine(_root, "antigravity")).FullName;
+        var binding = Store().Begin("p", "antigravity", "native", workspace, Key()).Binding;
+        var launch = PtyManagedSessionManager.NativeArguments(NativeManagedLaunch.AntigravityProjectNew, null, "host-project-" + binding.BindingId);
+        Assert.StartsWith("Huddle setup " + binding.BindingId + ".", launch[2]);
+        using var db = new SqliteConnection(new SqliteConnectionStringBuilder
+            {DataSource=Path.Combine(index,"conversation_summaries.db"), Pooling=false}.ToString());
+        db.Open();
+        using var schema = db.CreateCommand();
+        schema.CommandText = "CREATE TABLE conversation_summaries(project_id,conversation_id); CREATE TABLE conversations_fts(conversation_id,user_body)";
+        schema.ExecuteNonQuery();
+        string AddProject(string path, bool sidecar=false, bool git=false)
+        {
+            var id = Guid.NewGuid().ToString();
+            var folder = new {folderUri=new Uri(path).AbsoluteUri};
+            object resource = git ? new {gitFolder=folder} : folder;
+            var config = new Dictionary<string,object> {["id"]=id, ["name"]="Original", ["projectResources"]=new {resources=new[]{resource}}};
+            if (sidecar) config["sidecar"] = new {sidecarId="helper"};
+            File.WriteAllText(Path.Combine(configs,id+".json"),JsonSerializer.Serialize(config));
+            return id;
+        }
+        string AddChat(string project, string prompt)
+        {
+            var chat = Guid.NewGuid().ToString();
+            using var cmd = db.CreateCommand();
+            cmd.CommandText="INSERT INTO conversation_summaries VALUES($p,$c); INSERT INTO conversations_fts VALUES($c,$text)";
+            cmd.Parameters.AddWithValue("$p",project);cmd.Parameters.AddWithValue("$c",chat);cmd.Parameters.AddWithValue("$text",prompt);
+            cmd.ExecuteNonQuery();return chat;
+        }
+        AddChat(AddProject(workspace,true),launch[2]);
+        AddChat(AddProject(workspace+"-other"),launch[2]);
+        var original=AddProject(workspace,git:true);
+        Assert.Equal(original,AntigravityDesktopIndex.ExistingProject(workspace,"Original",_root));
+        var reused = PtyManagedSessionManager.NativeArguments(NativeManagedLaunch.AntigravityChatNew, original, "host-project-" + binding.BindingId);
+        Assert.Equal(new[]{"--project="+original,"--prompt-interactive",launch[2]},reused);
+        AddChat(original,"An unrelated chat");
+        Assert.Null(AntigravityDesktopIndex.FindDefault(binding,_root));
+        var chat=AddChat(original,launch[2]);
+        Assert.Equal((original,chat),AntigravityDesktopIndex.FindDefault(binding,_root));
+        AddChat(original,launch[2]);
+        Assert.Null(AntigravityDesktopIndex.FindDefault(binding,_root));
+    }
+
+    [Fact]
+    public async Task AntigravityExistingChatResumesTheSelectedIdWithoutCreatingAProject()
+    {
+        Directory.CreateDirectory(_root);
+        var sessions = new Sessions();
+        var service = Service(new AntigravityHostProjectAdapter(sessions, installedOverride: true));
+        var project = Project();
+        var thread = Guid.NewGuid().ToString();
+        var request = Key();
+        var binding = await service.CreateAsync(project, "antigravity", "existing", null, request, CancellationToken.None, threadId: thread);
+        Assert.Equal(thread, binding.SelectedThreadId);
+        Assert.Equal(thread, sessions.NativeId);
+        Assert.Equal(NativeManagedLaunch.AntigravityChatResume, sessions.Purpose);
+        await service.CreateAsync(project, "antigravity", "existing", null, request, CancellationToken.None, threadId: thread);
+        Assert.Equal(1, sessions.Starts);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => service.CreateAsync(project, "antigravity", "existing",
+            null, request, CancellationToken.None, threadId: Guid.NewGuid().ToString()));
+    }
+    [Fact]
+    public void UpgradingAnExistingBindingClaimsOneNewProjectAndPreservesTheOldTerminal()
+    {
+        var store = Store();
+        var binding = store.Complete(store.Begin("p", "codex", "native", _root, Key()), "opened", "Folder opened");
+        store.RecordDefaultChat(binding, "previous-terminal");
+        var upgrade = store.ClaimCodexUpgrade("p");
+        Assert.NotNull(upgrade.Claim);
+        Assert.Null(Store().ClaimCodexUpgrade("p").Claim);
+        var thread = Guid.NewGuid().ToString();
+        store.Complete(upgrade, "confirmed", "Ready", "project-id", defaultThreadId: thread);
+        var repeated = Store().ClaimCodexUpgrade("p");
+        Assert.Null(repeated.Claim);
+        Assert.Equal(thread, repeated.Binding.DefaultThreadId);
+        Assert.Equal("previous-terminal", repeated.Binding.DefaultChatSessionId);
+    }
+    [Theory]
+    [InlineData("native")]
+    [InlineData("existing")]
+    [InlineData("move")]
+    public async Task CodexUsesExactProjectAndChatWithoutStartingAModelTurn(string mode)
+    {
+        var thread = Guid.NewGuid().ToString();
+        var binding = new HostProjectBinding(Key(), "project", "codex", mode, "requested", null, _root, "",
+            DateTimeOffset.UtcNow, DateTimeOffset.UtcNow) { SelectedThreadId = mode == "native" ? null : thread };
+        var responses = new List<object> { new {} };
+        if (mode != "native") responses.Add(new { thread = new { id = thread } });
+        if (mode != "existing")
+        {
+            responses.Add(new { project = new { id = "native-project" } });
+            if (mode == "native") responses.Add(new { thread = new { id = thread, projectId = "native-project" } });
+            responses.Add(mode == "move" ? new { thread = new { id = thread, projectId = "native-project" } } : (object)new {});
+        }
+        var input = string.Join("\n", responses.Select((result, index) => JsonSerializer.Serialize(new { id = index + 1, result })));
+        using var sent = new StringWriter();
+        var receipt = await CodexHostProjectAdapter.ConfigureAsync(binding, "Example", new StringReader(input), sent, CancellationToken.None);
+        Assert.Equal("confirmed", receipt.Status);
+        Assert.Equal(thread, receipt.DefaultThreadId);
+        Assert.Equal(mode == "existing" ? null : "native-project", receipt.NativeProjectId);
+        var calls = sent.ToString().Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries)
+            .Select(line => JsonSerializer.Deserialize<JsonElement>(line)).ToArray();
+        var methods = calls.Select(call => call.GetProperty("method").GetString()).ToArray();
+        Assert.Equal(mode == "native", methods.Contains("thread/start"));
+        Assert.Equal(mode == "move", methods.Contains("thread/metadata/update"));
+        Assert.Equal(mode != "existing", methods.Contains("project/create"));
+        Assert.DoesNotContain("turn/start", methods);
+        if (mode == "move") Assert.Equal(thread, calls[^1].GetProperty("params").GetProperty("threadId").GetString());
     }
     [Fact]
     public async Task OwnerProjectCreationAndHostBindingStaySeparateIdempotentAndAuthenticated()

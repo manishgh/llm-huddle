@@ -113,6 +113,41 @@ internal sealed class AntigravityDestinationHost : INativeHostAdapter
             p.Participants.Any(member=>member.AgentId==agent&&member.AcceptedRevision==p.Revision);
         var current=await read(ct);if(!Eligible(current.Huddle))return false;
         var revision=current.Huddle.Revision;
+        if(destination.DispatchedRevision==revision)
+        {
+            if(destination.Status!="completed"||destination.NativeId is null)return false;
+            if(PlanningHuddleStore.LatestTargetedFollowUp(current,agent) is not {} followUp||
+               followUp.TargetSequence<=destinations.LastFollowUpSequence(project,huddle,agent,revision))return false;
+            if(destinations.ClaimFollowUp(project,huddle,agent,revision,followUp.TargetSequence,destination) is not {} followClaim)return false;
+            try
+            {
+                var latest=await read(ct);
+                if(!Eligible(latest.Huddle)||latest.Huddle.Revision!=revision||bindingIsCurrent?.Invoke(destination)==false)
+                {destinations.CompleteFollowUp(project,huddle,agent,revision,followUp.TargetSequence,followClaim,"cancelled","Approval changed before follow-up dispatch; no native turn started.");return false;}
+                ValidateBinding(project,huddle,agent,"existing",destination.NativeId,workspace);
+                var effective=destination with {Mode="existing"};
+                var instruction=AntigravityPlanningWake.FollowUpInvitation(huddle,revision,agent,followUp.TargetSequence,followUp.DeltaFromSequence)+
+                    " Act only as participant "+agent+". Your selected project folder is "+JsonSerializer.Serialize(destination.WorkspacePath)+".";
+                Task<NativeDispatchResult> StartFollowUp()=>dispatch(new(project,huddle,agent,revision),effective,instruction,ct);
+                var automatic=latest.Events.Any(e=>e.Revision==revision&&e.Kind=="work.approved"&&StandingApproval(e.DataJson));
+                var authority=File.Exists(_planningFile)?new PlanningHuddleStore(_planningFile):null;
+                if(automatic&&(authority is null||!authority.HasAutomaticApproval(huddle,revision)))throw new InvalidOperationException("Standing approval authority is unavailable; no native call was started.");
+                Task<NativeDispatchResult> pendingFollowUp;
+                if(automatic||authority?.HasAutomaticApproval(huddle,revision)==true)
+                    pendingFollowUp=destinations.WithApprovalRouting(latest.Huddle,(routing,curr)=>
+                    {
+                        if(!routing.Any(d=>d.AgentId==destination.AgentId&&d.Host==destination.Host&&d.AllowWorkspaceEdits==destination.AllowWorkspaceEdits&&NativeDestinationService.SameFolder(d.WorkspacePath,destination.WorkspacePath)))
+                            throw new InvalidOperationException("Destination changed before standing-policy follow-up dispatch.");
+                        return authority!.WithAuthorizedWorkStart(project,huddle,revision,destination,StartFollowUp,curr);
+                    });
+                else pendingFollowUp=StartFollowUp();
+                var followResult=await pendingFollowUp;
+                destinations.CompleteFollowUp(project,huddle,agent,revision,followUp.TargetSequence,followClaim,followResult.Success?"completed":"uncertain",followResult.Detail,destination.NativeId);
+                return followResult.Success;
+            }
+            catch(Exception ex) when(ex is IOException or InvalidOperationException or OperationCanceledException or System.ComponentModel.Win32Exception)
+            {destinations.CompleteFollowUp(project,huddle,agent,revision,followUp.TargetSequence,followClaim,"uncertain","Native follow-up dispatch could not be confirmed; inspect the host.");if(ex is OperationCanceledException)throw;return false;}
+        }
         if(destinations.Claim(project,huddle,agent,revision,destination) is not {} claim)return false;
         try
         {

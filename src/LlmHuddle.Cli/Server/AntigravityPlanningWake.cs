@@ -102,8 +102,12 @@ internal static class AntigravityPlanningWake
                                         return HuddleJson.Deserialize<PlanningHuddleConversation>(read.GetProperty("conversation").GetRawText()).Huddle;
                                     }
                                     var current=await ReadApproved(ct);var revision=current.Revision;
-                                    if(current.ProjectId!=projectId||!current.WorkAuthorized||message!=ApprovalInvitation(huddleId!,revision))return false;
-                                    var requestId="approved-wake-"+huddleId+"-"+revision;
+                                    var isInitial=message==ApprovalInvitation(huddleId!,revision);
+                                    var isFollowUp=!isInitial&&message.StartsWith($"Approved follow-up handoff: read huddle {huddleId}, revision {revision}",StringComparison.Ordinal);
+                                    if(current.ProjectId!=projectId||!current.WorkAuthorized||(!isInitial&&!isFollowUp))return false;
+                                    var requestId=isInitial
+                                        ? "approved-wake-"+huddleId+"-"+revision
+                                        : "approved-followup-"+Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(huddleId+":"+revision+":"+message)))[..24];
                                     var claimed=await Tool("huddle_plan_delivery",new {huddleId,expectedRevision=revision,requestId,mode="antigravity-approved",status="attempted"},ct);
                                     if(!claimed.GetProperty("acquired").GetBoolean())return false;
                                     var lease=claimed.GetProperty("lease").GetString();
@@ -221,18 +225,36 @@ internal static class AntigravityPlanningWake
         if (!Eligible(current.Huddle)) return false;
         var revision = current.Huddle.Revision;
         var row = huddleId + ":approved:" + revision.ToString(System.Globalization.CultureInfo.InvariantCulture);
-        if (ledger.Claim(row, "approved") is not { } lease) return false;
-        var success = false; var definiteFailure = false;
+        if (ledger.Claim(row, "approved") is { } lease)
+        {
+            var success = false; var definiteFailure = false;
+            try
+            {
+                var latest = await read(ct);
+                if (!Eligible(latest.Huddle) || latest.Huddle.Revision != revision) return false;
+                success = await send(ApprovalInvitation(huddleId, revision), ct); definiteFailure = !success; return success;
+            }
+            catch (OperationCanceledException) { throw; }
+            catch (Exception ex) when (ex is IOException or InvalidOperationException or System.ComponentModel.Win32Exception)
+            { definiteFailure = true; return false; }
+            finally { ledger.Complete(row, lease, success, definiteFailure); }
+        }
+        if (PlanningHuddleStore.LatestTargetedFollowUp(current, agent) is not { } followUp) return false;
+        var followRow = $"{huddleId}:approved-followup:{revision}:{followUp.TargetSequence}";
+        if (ledger.Claim(followRow, "followup") is not { } followLease) return false;
+        var followSuccess = false; var followFailure = false;
         try
         {
             var latest = await read(ct);
             if (!Eligible(latest.Huddle) || latest.Huddle.Revision != revision) return false;
-            success = await send(ApprovalInvitation(huddleId, revision), ct); definiteFailure = !success; return success;
+            followSuccess = await send(FollowUpInvitation(huddleId, revision, agent, followUp.TargetSequence, followUp.DeltaFromSequence), ct);
+            followFailure = !followSuccess;
+            return followSuccess;
         }
         catch (OperationCanceledException) { throw; }
         catch (Exception ex) when (ex is IOException or InvalidOperationException or System.ComponentModel.Win32Exception)
-        { definiteFailure = true; return false; }
-        finally { ledger.Complete(row, lease, success, definiteFailure); }
+        { followFailure = true; return false; }
+        finally { ledger.Complete(followRow, followLease, followSuccess, followFailure); }
     }
 
     internal static string ApprovalInvitation(string id, int revision)
@@ -241,14 +263,22 @@ internal static class AntigravityPlanningWake
         return $"Approved milestone handoff: read huddle {id}, revision {revision} with huddle_plan_read. Verify this exact revision remains approved, read the scope and your own contribution, and start your approved milestone in this linked chat using your normal native permissions. If stopped, revoked or changed, do not start. Post tangible progress and evidence with huddle_plan_discuss using approvedRevision={revision}; do not merely acknowledge this notice.";
     }
 
+    internal static string FollowUpInvitation(string id, int revision, string agent, long targetSequence, long afterSequence)
+    {
+        if (!Guid.TryParseExact(id, "N", out _) || revision < 1) throw new ArgumentException("Invalid approved reference.");
+        return $"Approved follow-up handoff: read huddle {id}, revision {revision} using huddle_plan_read with afterSequence={afterSequence} and compact=true. New peer review or owner guidance addressed @{agent} (through sequence {targetSequence}). Verify revision {revision} remains approved and post your updated progress or review response with huddle_plan_discuss using approvedRevision={revision}.";
+    }
+
     internal static string? WakeKey(string agent, PlanningHuddleConversation conversation)
     {
         var h = conversation.Huddle;
         if (h.State is not (PlanningHuddleState.Planning or PlanningHuddleState.ChangesRequested) || h.PlanningExpiresAtUtc <= DateTimeOffset.UtcNow) return null;
         var own = h.Participants.FirstOrDefault(p => p.AgentId == agent);
         if (own is null || own.AcceptedRevision == h.Revision || own.RemainingContributions == 0) return null;
-        var peers = conversation.Events.Where(e => e.ActorKind == PlanningActorKind.Agent && e.ActorId != agent &&
-            (e.Kind is "planning.discussion" or "plan.role_proposed" || e.Kind=="plan.role_suggested" && TargetedSuggestion(e.DataJson,agent)))
+        var peers = conversation.Events.Where(e =>
+            (e.ActorKind == PlanningActorKind.Agent && e.ActorId != agent &&
+             (e.Kind is "planning.discussion" or "plan.role_proposed" || e.Kind=="plan.role_suggested" && TargetedSuggestion(e.DataJson,agent))) ||
+            (e.ActorKind == PlanningActorKind.Owner && e.Kind == "owner.message"))
             .Select(e => e.Sequence).DefaultIfEmpty(0).Max();
         if (own.Role is not null && !h.AllRolesProposed && peers == 0) return null;
         return h.Revision.ToString(System.Globalization.CultureInfo.InvariantCulture) + ":" + peers;

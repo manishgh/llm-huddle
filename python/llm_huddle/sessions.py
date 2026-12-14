@@ -1,0 +1,313 @@
+"""Owner-only PTYs with durable metadata and bounded, in-memory terminal output."""
+
+import asyncio
+from contextlib import suppress
+from hashlib import sha256
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+from uuid import UUID, uuid4
+
+from .native import environment, folder
+from .storage import Conflict, OWNER, bounded, compact, fingerprint, now
+
+LIVE = {"Starting", "Running", "Stopping"}
+PURPOSES = [
+    "CodexChatNew",
+    "CodexChatResume",
+    "ClaudeChatNew",
+    "ClaudeChatResume",
+    "AntigravityProjectNew",
+    "AntigravityChatNew",
+    "AntigravityChatResume",
+    "GeminiChatNew",
+    "GeminiChatResume",
+    "AgyChatNew",
+    "AgyChatResume",
+]
+
+
+def dimensions(cols, rows):
+    if type(cols) != int or type(rows) != int or not 20 <= cols <= 400 or not 5 <= rows <= 200:
+        raise ValueError("Choose 20–400 columns and 5–200 rows.")
+
+
+def view(info):
+    return {
+        k: v for k, v in info.items() if k not in ("processId", "ownerUserId", "workspace", "nativeChatId")
+    }
+
+
+class Sessions:
+    def __init__(self, store):
+        self.store = store
+        config = store.state / "config.json"
+        cfg = json.loads(config.read_text(encoding="utf-8-sig")) if config.exists() else {}
+        providers = cfg.get(
+            "managedCliProviders",
+            [
+                dict(providerId=h, displayName=("Antigravity CLI" if h == "agy" else h.title() + " CLI"), command=h, arguments=[])
+                for h in ("claude", "codex", "gemini", "agy")
+            ],
+        )
+        self.providers = {p["providerId"]: p for p in providers}
+        self.live = {}
+        self.history = {}
+        with store.transaction("managed-sessions") as db:
+            db.execute(
+                "CREATE TABLE IF NOT EXISTS managed_sessions(session_id TEXT PRIMARY KEY,owner_id TEXT NOT NULL,payload_json TEXT NOT NULL)"
+            )
+            db.execute(
+                "CREATE TABLE IF NOT EXISTS managed_session_events(sequence INTEGER PRIMARY KEY AUTOINCREMENT,session_id TEXT NOT NULL,kind TEXT NOT NULL,at_utc TEXT NOT NULL)"
+            )
+            db.execute(
+                "CREATE TABLE IF NOT EXISTS managed_session_commands(request_key TEXT PRIMARY KEY,fingerprint TEXT NOT NULL,session_id TEXT NOT NULL)"
+            )
+            for (raw,) in db.execute(
+                "SELECT payload_json FROM managed_sessions WHERE owner_id=?", (OWNER,)
+            ).fetchall():
+                info = json.loads(raw)
+                if info["state"] in LIVE:
+                    info.update(state="Interrupted", exitedAtUtc=now(), processId=None)
+                info["firstCursor"] = info["nextCursor"]
+                self.history[info["sessionId"]] = info
+                self.save(db, info, "server.observed")
+        self.output = {}
+
+    @staticmethod
+    def save(db, info, kind):
+        db.execute(
+            "INSERT OR REPLACE INTO managed_sessions VALUES(?,?,?)",
+            (info["sessionId"], OWNER, compact(info)),
+        )
+        db.execute(
+            "INSERT INTO managed_session_events(session_id,kind,at_utc) VALUES(?,?,?)",
+            (info["sessionId"], kind, now()),
+        )
+
+    def get(self, sid):
+        if sid not in self.history:
+            raise LookupError("Session unavailable.")
+        return self.history[sid]
+
+    def command(self, db, op, terms, request, sid=None):
+        key = sha256((OWNER + "\n" + bounded(request, 256)).encode()).hexdigest()
+        digest = fingerprint(dict(operation=op, terms=terms), include_null=True)
+        row = db.execute(
+            "SELECT fingerprint,session_id FROM managed_session_commands WHERE request_key=?", (key,)
+        ).fetchone()
+        if row:
+            if row[0] != digest:
+                raise Conflict("Request ID reused with different session terms.")
+            return self.get(row[1])
+        if sid:
+            if db.execute("SELECT count(*) FROM managed_session_commands").fetchone()[0] >= 200000:
+                raise Conflict("Session command limit reached.")
+            db.execute("INSERT INTO managed_session_commands VALUES(?,?,?)", (key, digest, sid))
+
+    def native(self, host, mode, workspace, native_id, name, request):
+        prefix = {
+            "codex": "Codex",
+            "claude": "Claude",
+            "antigravity": "Antigravity",
+            "gemini": "Gemini",
+            "agy": "Agy",
+        }[host]
+        purpose = prefix + (
+            "ProjectNew" if mode == "project" else "ChatResume" if mode == "existing" else "ChatNew"
+        )
+        if purpose not in PURPOSES:
+            raise ValueError("Unsupported native launch.")
+        args = []
+        setup = re.fullmatch(r"host-project-([0-9a-f]{32})", request)
+        default_prompt = (f"Huddle setup {setup[1]}. " if setup else "") + (
+            "This is the default Huddle project chat. Reply Ready and wait for an approved assignment.")
+        if mode == "existing":
+            native_id = str(UUID(native_id))
+            args = (
+                ["resume", native_id]
+                if host == "codex"
+                else ["--resume", native_id]
+                if host in ("claude", "gemini")
+                else ["--conversation=" + native_id]
+            )
+        elif mode == "project":
+            args = ["--new-project", "--prompt-interactive", default_prompt]
+        elif native_id:
+            if host != "antigravity" or not re.fullmatch("[a-zA-Z0-9_-]{1,128}", native_id):
+                raise ValueError("Invalid native project ID.")
+            args = ["--project=" + native_id, "--prompt-interactive",
+                    default_prompt if setup else "This is a new Huddle project chat. Reply Ready and wait for an approved assignment."]
+        return self.start(host, name, request, native=(purpose, str(folder(workspace)), native_id, args))
+
+    def start(self, host, name, request, cols=100, rows=30, native=None):
+        bounded(name, 100)
+        dimensions(cols, rows)
+        terms = dict(providerId=host, name=name, columns=cols, rows=rows)
+        path, extra = self.store.workspace, []
+        intent = None
+        if native:
+            purpose, path, intent, extra = native
+            terms["nativeTerms"] = dict(purpose=PURPOSES.index(purpose), workspace=path, nativeId=intent)
+        provider = self.providers.get(host)
+        if native and host in ("antigravity", "agy"):
+            provider = dict(command="agy", displayName="Antigravity", arguments=[])
+        with self.store.transaction("managed-sessions") as db:
+            old = self.command(db, "start", terms, request)
+            if old:
+                return old
+            if not provider:
+                raise ValueError("Choose a configured provider.")
+            exe = shutil.which(provider["command"])
+            if not exe or not Path(path).is_dir() or os.name == "nt" and Path(exe).suffix.lower() != ".exe":
+                raise Conflict("The configured native executable or folder is unavailable.")
+            if len(self.live) >= 8:
+                raise Conflict("Eight terminals are already active.")
+            resume = intent if native and purpose.endswith("Resume") else None
+            if resume:
+                for sid in self.live:
+                    item = self.get(sid)
+                    if (
+                        item.get("nativeChatId") == resume
+                        and item["providerId"] == host
+                        and folder(item["workspace"]) == folder(str(path))
+                    ):
+                        self.command(db, "start", terms, request, sid)
+                        return item
+            sid = uuid4().hex
+            info = dict(
+                sessionId=sid,
+                ownerUserId=OWNER,
+                providerId=host,
+                providerName=provider["displayName"],
+                name=name,
+                workspace=str(path),
+                state="Starting",
+                columns=cols,
+                rows=rows,
+                createdAtUtc=now(),
+                firstCursor=0,
+                nextCursor=0,
+                nativeChatId=resume,
+            )
+            self.save(db, info, "session.launch_requested")
+            self.command(db, "start", terms, request, sid)
+        self.history[sid] = info
+        try:
+            if os.name == "nt":
+                from winpty import PtyProcess as Terminal
+            else:
+                from ptyprocess import PtyProcessUnicode as Terminal
+            allowed = environment()
+            allowed.update(TERM="xterm-256color", COLORTERM="truecolor")
+            proc = Terminal.spawn(
+                [exe, *provider.get("arguments", []), *extra],
+                cwd=str(path),
+                env=allowed,
+                dimensions=(rows, cols),
+            )
+            info.update(state="Running", processId=proc.pid)
+            self.output[sid] = ""
+            self.live[sid] = (proc, asyncio.create_task(self.pump(sid, proc)))
+        except Exception:
+            info.update(state="Failed", exitedAtUtc=now())
+            with self.store.transaction("managed-sessions") as db:
+                self.save(db, info, "session.launch_failed")
+            raise Conflict("The terminal could not start.")
+        with self.store.transaction("managed-sessions") as db:
+            self.save(db, info, "session.started")
+            for old in sorted(self.history.values(), key=lambda i: i["createdAtUtc"]):
+                if len(self.history) <= 100:
+                    break
+                expired = old["sessionId"]
+                if expired in self.live:
+                    continue
+                self.history.pop(expired)
+                self.output.pop(expired, None)
+                db.execute("DELETE FROM managed_sessions WHERE session_id=?", (expired,))
+                db.execute("DELETE FROM managed_session_events WHERE session_id=?", (expired,))
+                db.execute("DELETE FROM managed_session_commands WHERE session_id=?", (expired,))
+        return info
+
+    async def pump(self, sid, proc):
+        info = self.get(sid)
+        try:
+            while True:
+                data = await asyncio.to_thread(proc.read, 8192)
+                if not data:
+                    break
+                self.output[sid] = (self.output[sid] + data)[-262144:]
+                info["nextCursor"] += len(data)
+                info["firstCursor"] = info["nextCursor"] - len(self.output[sid])
+        except (EOFError, OSError, ValueError):
+            pass
+        finally:
+            with suppress(Exception):
+                await asyncio.to_thread(proc.close, True)
+            info.update(
+                state="Stopped" if info["state"] == "Stopping" else "Exited",
+                processId=None,
+                exitedAtUtc=now(),
+                exitCode=proc.exitstatus,
+            )
+            with self.store.transaction("managed-sessions") as db:
+                self.save(db, info, "session.exited")
+            self.live.pop(sid, None)
+
+    def read(self, sid, after, limit):
+        i = self.get(sid)
+        start = min(i["nextCursor"], max(i["firstCursor"], after))
+        value = self.output.get(sid, "")[start - i["firstCursor"] : start - i["firstCursor"] + limit]
+        return dict(
+            sessionId=sid,
+            text=value,
+            firstCursor=i["firstCursor"],
+            nextCursor=start + len(value),
+            truncated=after < i["firstCursor"],
+            hasMore=start + len(value) < i["nextCursor"],
+            state=i["state"],
+        )
+
+    async def act(self, sid, op, b):
+        info = self.get(sid)
+        proc, task = self.live.get(sid, (None, None))
+        if op == "resize":
+            cols, rows = b["columns"], b["rows"]
+            dimensions(cols, rows)
+            if not proc:
+                raise Conflict("Terminal is closed.")
+            proc.setwinsize(rows, cols)
+            info.update(columns=cols, rows=rows)
+        else:
+            terms = dict(sessionId=sid)
+            if op == "input":
+                data = b["input"]
+                if not isinstance(data, str) or not 1 <= len(data) <= 16384:
+                    raise ValueError("Invalid terminal input.")
+                terms["InputHash"] = sha256(data.encode()).hexdigest()
+            with self.store.transaction("managed-sessions") as db:
+                old = self.command(db, op, terms, b["requestId"])
+                if old:
+                    return old
+                if op == "input" and not proc:
+                    raise Conflict("Terminal is closed.")
+                self.command(db, op, terms, b["requestId"], sid)
+            if op == "input":
+                proc.write(data)
+            elif proc:
+                info["state"] = "Stopping"
+                await asyncio.to_thread(proc.terminate, True)
+                await asyncio.wait_for(asyncio.shield(task), 10)
+        with self.store.transaction("managed-sessions") as db:
+            self.save(db, info, "session." + op)
+        return info
+
+    async def close(self):
+        for sid, (proc, task) in list(self.live.items()):
+            self.get(sid)["state"] = "Stopping"
+            with suppress(Exception):
+                await asyncio.to_thread(proc.terminate, True)
+            with suppress(TimeoutError):
+                await asyncio.wait_for(asyncio.shield(task), 5)

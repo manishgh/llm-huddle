@@ -29,8 +29,16 @@ internal sealed class AntigravityWorkBridge(string agent, ProjectPlanningConnect
             if (!routes.TryGetValue(project,out var route)) continue;
             var saved=destinations.List(project,huddle).SingleOrDefault(d=>d.AgentId==agent);
             if(saved is not {Host:"antigravity",Mode:"existing"} || saved.Status=="dispatching") continue;
-            var plan=plans.Get(project,huddle)?.Huddle;
-            if(plan is not {WorkAuthorized:true} || saved.DispatchedRevision==plan.Revision) continue;
+            var conversation=plans.Get(project,huddle);
+            var plan=conversation?.Huddle;
+            if(conversation is null || plan is not {WorkAuthorized:true}) continue;
+            if(saved.DispatchedRevision==plan.Revision)
+            {
+                if(saved.Status!="completed" || saved.NativeId is null ||
+                   PlanningHuddleStore.LatestTargetedFollowUp(conversation,agent) is not {} followUp ||
+                   followUp.TargetSequence<=destinations.LastFollowUpSequence(project,huddle,agent,plan.Revision))
+                    continue;
+            }
             bool Matches(NativeDestination choice)
             {
                 var current = connections.Find(route.Connection.ConnectionId);

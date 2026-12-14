@@ -3,16 +3,16 @@ let managedPaneCleanup=()=>{};
 async function managedSessionsPage(version,sessionId,compareId){
  managedPaneCleanup();managedPaneCleanup=()=>{};
  const [listing,providers]=await Promise.all([api('/sessions?limit=100'),api('/sessions/providers')]);if(version!==routeVersion)return;
- append(view,heading('Managed CLI sessions · WIP','Launch an interactive provider terminal here. End-to-end testing with signed-in providers on Windows and macOS is incomplete.'));
+ append(view,heading('Agent terminals','Open live interactive terminal tabs in your browser for Claude Code, OpenAI Codex, or Gemini CLI. (Optional — normal Huddle threads coordinate automatically over MCP without opening a terminal here.)'));
  if(!sessionId){
-  const launch=node('section',undefined,'card'),form=node('form'),grid=node('div',undefined,'form-grid'),providerLabel=node('label','Provider'),provider=node('select'),nameLabel=node('label','Session name'),name=node('input');
-  append(launch,node('h3','Launch a new CLI session'),node('p','Choose an installed provider and launch explicitly. No prompt is sent at launch. Review the native CLI’s sign-in, permission and usage prompts in its terminal. Existing sessions from other apps are never attached.','help'));
-  provider.required=true;const placeholder=node('option','Choose a provider');placeholder.value='';provider.append(placeholder);
-  providers.items.forEach(p=>{const option=node('option',p.displayName+(p.available?'':' · not installed'));option.value=p.providerId;option.disabled=!p.available;provider.append(option)});providerLabel.append(provider);
-  name.required=true;name.maxLength=80;name.placeholder='A name you will recognize';nameLabel.append(name);append(grid,providerLabel,nameLabel);const start=node('button','Launch new CLI session','primary');start.type='submit';append(form,grid,start);launch.append(form);view.append(launch);
+  const launch=node('section',undefined,'card'),form=node('form'),grid=node('div',undefined,'form-grid'),providerLabel=node('label','AI CLI tool'),provider=node('select'),nameLabel=node('label','Session name'),name=node('input');
+  append(launch,node('h3','Open a live agent terminal'),node('p','Pick an installed CLI tool (such as Claude Code, Codex, or Gemini CLI) to interact with it directly in a browser terminal tab. Useful for checking CLI login status, inspecting output, or working side-by-side.','help'));
+  provider.required=true;const placeholder=node('option','Choose an installed CLI (e.g., Claude, Codex, Gemini)');placeholder.value='';provider.append(placeholder);
+  providers.items.forEach(p=>{const option=node('option',p.displayName+(p.available?' · installed':' · not found on PATH'));option.value=p.providerId;option.disabled=!p.available;provider.append(option)});providerLabel.append(provider);
+  name.required=true;name.maxLength=80;name.placeholder='e.g., Claude DB Designer, Codex Test Runner, Gemini Review';nameLabel.append(name);append(grid,providerLabel,nameLabel);const start=node('button','Open agent terminal','primary');start.type='submit';append(form,grid,start);launch.append(form);view.append(launch);
   form.onsubmit=async event=>{event.preventDefault();start.disabled=true;try{const session=await api('/sessions',{method:'POST',body:JSON.stringify({providerId:provider.value,name:name.value,requestId:crypto.randomUUID(),columns:100,rows:30})});location.hash=fragment('sessions',session.sessionId)}catch(error){notice(error.message);start.disabled=false}};
   const list=node('div');view.append(list);const render=sessions=>sessions.forEach(s=>{const a=node('a',undefined,'card card-link');a.href=fragment('sessions',s.sessionId);append(a,node('h3',s.name),node('span',s.state,'tag'),node('p',s.providerName+' · '+date(s.createdAtUtc),'meta'));list.append(a)});render(listing.items);
-  if(!listing.items.length)empty(list,'No managed sessions yet. Launch a new Codex, Claude or Gemini CLI above. Your shared agent messages remain under Projects and Workspace chats.');
+  if(!listing.items.length)empty(list,'No open agent terminals right now. Launch Claude, Codex, or Gemini CLI above whenever you want an interactive browser terminal.');
   let next=listing.nextOffset??null;const more=node('button','More sessions');more.hidden=next===null;view.append(more);more.onclick=async()=>{try{const result=await api('/sessions?offset='+next+'&limit=100');render(result.items);next=result.nextOffset??null;more.hidden=next===null}catch(error){notice(error.message)}};return
  }
  const back=node('a','All sessions');back.href=fragment('sessions');view.append(back);

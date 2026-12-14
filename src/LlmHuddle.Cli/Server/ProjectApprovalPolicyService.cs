@@ -17,8 +17,8 @@ internal sealed class ProjectApprovalPolicyService(PlanningHuddleStore plans,Nat
         if(enabled)
         {
             if(!acknowledge)throw new ArgumentException("Explicitly acknowledge automatic approval of future agreed huddles in this project.");
-            if(participants is null||participants.Count is not (2 or 3)||participants.Select(p=>p.AgentId).Distinct(StringComparer.Ordinal).Count()!=participants.Count)
-                throw new ArgumentException("Choose the exact two or three registered native participants.");
+            if(participants is null||participants.Count is < PlanningHuddleStore.MinParticipants or > PlanningHuddleStore.MaxParticipants||participants.Select(p=>p.AgentId).Distinct(StringComparer.Ordinal).Count()!=participants.Count)
+                throw new ArgumentException("Choose between two and eight registered native participants.");
             var registrations=await bus.ListAgentsAsync(ct);var destinations=native.ProjectWorkDestinations(project);var node=config.ResolvedWorkspaceRoot??Environment.CurrentDirectory;
             foreach(var scope in participants)
             {

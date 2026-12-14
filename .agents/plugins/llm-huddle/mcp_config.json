@@ -6,8 +6,8 @@
       "variables": [
         {
           "name": "LLM_HUDDLE_CARBON_TOKEN",
-          "title": "Carbon's llm-huddle agent credential",
-          "description": "Enter the token issued for carbon by the local operator."
+          "title": "Huddle agent token",
+          "description": "Enter the token issued for this Antigravity participant."
         }
       ]
     }

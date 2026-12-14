@@ -35,17 +35,37 @@ public static class ServiceRegistration
         services.AddSingleton(_ => new HostProjectStore(State("native-destinations.db")));
         services.AddSingleton(_ => new ProjectPlanningConnectionStore(State("project-planning.db")));
 
-        services.AddSingleton<ICodexDesktopLauncher, CodexDesktopLauncher>();
-        services.AddSingleton<IHostProjectAdapter, CodexHostProjectAdapter>();
-        services.AddSingleton<IHostProjectAdapter>(_ => new FolderHostProjectAdapter("claude", "Claude Code", "claude"));
         services.AddSingleton<IHostProjectAdapter, AntigravityHostProjectAdapter>();
+        services.AddSingleton<IHostProjectAdapter>(_ => new FolderHostProjectAdapter("gemini", "Gemini CLI", "gemini", "Google"));
+        services.AddSingleton<IHostProjectAdapter, CodexHostProjectAdapter>();
+        services.AddSingleton<IHostProjectAdapter>(_ => new FolderHostProjectAdapter("claude", "Claude / Claude CLI", "claude", "Anthropic"));
+        foreach (var extra in new[] { ("cursor", "Cursor", "cursor", "Cursor"), ("ollama", "Ollama", "ollama", "Local") })
+        {
+            var (hostId, hostLabel, cmd, vendor) = extra;
+            if (LocalHostDiscovery.HasDesktop(hostId) || LocalHostDiscovery.HasCli(cmd))
+                services.AddSingleton<IHostProjectAdapter>(_ => new FolderHostProjectAdapter(hostId, hostLabel, cmd, vendor));
+        }
+        foreach (var custom in config.ManagedCliProviders)
+        {
+            if (custom.ProviderId is "codex" or "claude" or "gemini" or "antigravity" or "agy" or "cursor" or "ollama") continue;
+            var customId = custom.ProviderId;
+            var customName = custom.DisplayName;
+            var customCmd = custom.Command;
+            services.AddSingleton<IHostProjectAdapter>(_ => new FolderHostProjectAdapter(customId, customName, customCmd, "Custom"));
+        }
         services.AddSingleton<HostProjectService>();
         services.AddSingleton<INativePlanningCaller, CodexPlanningCaller>();
+        services.AddSingleton<INativePlanningCaller, ClaudePlanningCaller>();
+        services.AddSingleton<INativePlanningCaller>(_ => new GeminiCliPlanningCaller("gemini"));
+        services.AddSingleton<INativePlanningCaller>(_ => new GeminiCliPlanningCaller("agy"));
         services.AddSingleton<INativeHostAdapter>(provider => new InstalledCliNativeAdapter("codex", InstalledCliNativeAdapter.ResolveInstalled("codex"),
             Path.Combine(Environment.GetEnvironmentVariable("CODEX_HOME") ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".codex"), "sessions"),
             allowsProgress: provider.GetRequiredService<NativeDestinationStore>().AllowsCodexProgress));
         services.AddSingleton<INativeHostAdapter>(_ => new InstalledCliNativeAdapter("claude", InstalledCliNativeAdapter.ResolveInstalled("claude"),
             Path.Combine(Environment.GetEnvironmentVariable("CLAUDE_CONFIG_DIR") ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".claude"), "projects")));
+        services.AddSingleton<INativeHostAdapter>(_ => new InstalledCliNativeAdapter("gemini",
+            InstalledCliNativeAdapter.ResolveInstalled("gemini") ?? InstalledCliNativeAdapter.ResolveInstalled("agy"),
+            Path.Combine(Environment.GetEnvironmentVariable("GEMINI_CONFIG_DIR") ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".gemini"), "sessions")));
         services.AddSingleton<INativeHostAdapter>(_ => new AntigravityDestinationHost(root));
         services.AddSingleton<IAntigravityDesktopLauncher, AntigravityDesktopLauncher>();
         services.AddSingleton<NativeDestinationService>();

@@ -2,8 +2,30 @@ using LlmHuddle.Core.Configuration;
 
 namespace LlmHuddle.Core.Interfaces;
 
-/// <summary>A single text-only request: stable instructions plus the current conversation input.</summary>
-public sealed record ModelPrompt(string SystemPrompt, string UserPrompt, int? OutputTokenLimit = null);
+/// <summary>A single text-only request: stable instructions, optional cacheable static huddle prefix, plus dynamic turn state.</summary>
+public sealed record ModelPrompt(string SystemPrompt, string UserPrompt, int? OutputTokenLimit = null, string? StaticUserPrefix = null)
+{
+    public string CombinedUserPrompt
+    {
+        get
+        {
+            if (string.IsNullOrEmpty(StaticUserPrefix)) return UserPrompt;
+            var left = StaticUserPrefix.Trim();
+            var right = UserPrompt.Trim();
+            if (left.Length >= 2 && right.Length >= 2 &&
+                left.StartsWith('{') && left.EndsWith('}') &&
+                right.StartsWith('{') && right.EndsWith('}'))
+            {
+                var leftInner = left[1..^1].Trim();
+                var rightInner = right[1..^1].Trim();
+                if (leftInner.Length == 0) return right;
+                if (rightInner.Length == 0) return left;
+                return "{" + leftInner + "," + rightInner + "}";
+            }
+            return StaticUserPrefix + "\n" + UserPrompt;
+        }
+    }
+}
 
 public sealed record ModelExecutionResult(
     bool Success,

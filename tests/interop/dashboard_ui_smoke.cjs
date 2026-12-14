@@ -1,7 +1,7 @@
 // Isolated DOM/control-flow smoke test. No browser, process launch, model call or real credentials.
 const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm'),assert=require('node:assert/strict');
-const source=fs.readFileSync(path.join(__dirname,'../../src/LlmHuddle.Cli/Server/CollaborationDashboard.cs'),'utf8');
-const html=source.match(/private const string Html = """\r?\n([\s\S]*?)\r?\n""";/)[1];
+const source=fs.readFileSync(path.join(__dirname,'../../src/LlmHuddle.Cli/Server/DashboardAssets/index.html'),'utf8');
+const html=source;
 // The page shell loads its boot and main scripts from DashboardAssets; evaluate them in the same order as the browser.
 const inline=['dashboard-boot.js','dashboard.js'].map(name=>fs.readFileSync(path.join(__dirname,'../../src/LlmHuddle.Cli/Server/DashboardAssets',name),'utf8'));
 const sessions=fs.readFileSync(path.join(__dirname,'../../src/LlmHuddle.Cli/Server/DashboardAssets/managed-sessions.js'),'utf8');
@@ -50,16 +50,10 @@ async function scenario(hash,authenticated,fixture={}){
    else if(url.endsWith('/auto-approval-policy')){if(options.method==='PUT'){const value=JSON.parse(options.body);if(value.expectedVersion!==(fixture.approvalPolicy?.version||0))return{ok:false,status:409,json:async()=>({error:'Permissions changed; refresh before deciding.'})};fixture.approvalPolicy={...fixture.approvalPolicy,...value,version:value.expectedVersion+1};body=fixture.approvalPolicy}else body={policy:fixture.approvalPolicy||null}}
    else if(url==='/api/operator/projects'&&options.method==='POST'){body={projectId:'created-project',kind:'Implementation',...JSON.parse(options.body)};fixture.projects=(fixture.projects||[]).filter(item=>item.projectId!==body.projectId).concat(body)}
    else if(/\/host-projects\/[^/]+\/chats$/.test(url)){if(options.method==='POST'){
-    const request=JSON.parse(options.body);
-    if(request.projectDefault){
-      const binding=fixture.hostBindings.find(item=>item.host==='codex');
-      assert.equal(binding.mode,'native');
-      binding.defaultChatSessionId='opened-native-session';
-      if(fixture.loseDefaultTerminalResponseOnce){fixture.loseDefaultTerminalResponseOnce=false;return{ok:false,status:503,json:async()=>({error:'Terminal response unavailable'})}}
-    }
     body={workflow:'interactive-chat',sessionId:'opened-native-session'};
    }else body=fixture.hostChats||{items:[],canStartNew:false,canOpenExisting:false}}
    else if(/\/host-projects\/[^/]+$/.test(url)&&options.method==='POST'){if(fixture.failHostBindingOnce){fixture.failHostBindingOnce=false;return{ok:false,status:503,json:async()=>({error:'Host setup unavailable'})}}const request=JSON.parse(options.body),host=url.split('/').at(-1);body={bindingId:'binding',host,kind:request.mode,status:request.mode==='native'?'opened':'folder-bound',...request};if(fixture.uncertainHostBinding===host)Object.assign(body,{status:'uncertain',detail:'Fixture native startup receipt is uncertain.'});fixture.hostBindings=(fixture.hostBindings||[]).filter(item=>item.host!==body.host).concat(body)}
+   else if(url.endsWith('/mapped-chats'))body={items:fixture.mappedChats||[]};
    else if(url.endsWith('/host-projects'))body={items:fixture.hostBindings||[]};
    else if(url.includes('/planning-connections/')){if(fixture.failConnectionOnce){fixture.failConnectionOnce=false;return{ok:false,status:503,json:async()=>({error:'Planning host unavailable'})}}const agentId=url.split('/').at(-1),value={connectionId:'connection-'+agentId,agentId,projectId:'one',host:agentId==='codex'?'codex':'antigravity',workspacePath:'C:/fixture/node',enabled:JSON.parse(options.body).enabled,status:'waiting',ready:false};fixture.planningConnections=(fixture.planningConnections||[]).filter(item=>item.agentId!==agentId).concat(value);body=value}
    else if(url.endsWith('/planning-connections'))body={items:fixture.planningConnections||[]};
@@ -84,6 +78,59 @@ async function scenario(hash,authenticated,fixture={}){
    else if(url.includes('/huddles/')&&url.endsWith('/launch'))body={sessionId:'launched-session',invitationText:'Read this huddle using huddle_plan_read.'};
    else if(/\/huddles\/[^/]+\/work\/\d+$/.test(url))body=fixture.work||{};
    else if(url.includes('/huddles/')&&url.endsWith('/decision')){const decision=JSON.parse(options.body);if(fixture.planning&&decision.decision==='Approve'){fixture.planning.huddle.state='Approved';fixture.planning.huddle.workAuthorized=true}body=fixture.planning?.huddle||{}}
+   else if(url.includes('/huddles/')&&url.endsWith('/messages')&&options.method==='POST'){
+    const payload=JSON.parse(options.body||'{}'),h=fixture.planning?.huddle;
+    if(h){
+     const ids=(h.participants||[]).map(p=>p.agentId.toLowerCase()),rawTokens=[...(payload.mentions||[]).map(m=>String(m).toLowerCase()),...Array.from(String(payload.message||'').matchAll(/@([a-z0-9_-]+)/gi),m=>m[1].toLowerCase())];
+     const expanded=rawTokens.flatMap(token=>token==='all'?ids:token==='leader'?(h.leaderAgentId?[h.leaderAgentId.toLowerCase()]:[]):[token]);
+     const mentions=[...new Set(expanded.filter(token=>ids.includes(token)))].sort();
+     (fixture.planning.events||(fixture.planning.events=[])).push({sequence:fixture.planning.events.length+1,eventId:'msg-'+calls.length,huddleId:h.huddleId,revision:h.revision,actorKind:'Owner',actorId:'test-user',kind:'owner.message',message:payload.message,dataJson:JSON.stringify({mentions,...(payload.replyToEventId?{replyToEventId:payload.replyToEventId}:{})}),createdAtUtc:'2026-12-13T20:30:00Z'});
+    }
+    body=h||{};
+   }
+   else if(url.includes('/huddles/')&&url.endsWith('/leader')&&options.method==='PUT'){
+    const payload=JSON.parse(options.body||'{}'),h=fixture.planning?.huddle;
+    if(h){
+     h.leaderAgentId=payload.leaderAgentId;
+     (fixture.planning.events||(fixture.planning.events=[])).push({sequence:fixture.planning.events.length+1,eventId:'leader-'+calls.length,huddleId:h.huddleId,revision:h.revision,actorKind:'Owner',actorId:'test-user',kind:'huddle.leader_elected',message:null,dataJson:JSON.stringify({leaderAgentId:payload.leaderAgentId,source:'owner-override'}),createdAtUtc:'2026-12-13T20:31:00Z'});
+    }
+    body=h||{};
+   }
+   else if(url.includes('/huddles/')&&url.endsWith('/workspace-mode')&&options.method==='PUT'){
+    const payload=JSON.parse(options.body||'{}'),h=fixture.planning?.huddle;
+    if(h){
+     h.workspaceMode=payload.workspaceMode;
+     if(payload.pathLeases!==undefined)h.pathLeases=payload.pathLeases;
+     (fixture.planning.events||(fixture.planning.events=[])).push({sequence:fixture.planning.events.length+1,eventId:'mode-'+calls.length,huddleId:h.huddleId,revision:h.revision,actorKind:'Owner',actorId:'test-user',kind:'huddle.workspace_mode_updated',message:null,dataJson:JSON.stringify({workspaceMode:payload.workspaceMode,...(payload.pathLeases?{pathLeases:payload.pathLeases}:{})}),createdAtUtc:'2026-12-13T20:31:30Z'});
+    }
+    body=h||{};
+   }
+   else if(/\/huddles\/[^/]+\/checkpoints\/[^/]+\/resolve$/.test(url)&&options.method==='POST'){
+    const payload=JSON.parse(options.body||'{}'),checkpointEventId=decodeURIComponent(url.split('/').at(-2)),h=fixture.planning?.huddle;
+    if(h){
+     const sourceEvent=(fixture.planning.events||[]).find(e=>e.eventId===checkpointEventId);
+     const targetAgentId=sourceEvent?.actorId||null;
+     (fixture.planning.events||(fixture.planning.events=[])).push({sequence:fixture.planning.events.length+1,eventId:'cp-res-'+calls.length,huddleId:h.huddleId,revision:h.revision,actorKind:'Owner',actorId:'test-user',kind:'work.checkpoint_resolved',message:payload.note||(payload.decision==='approve'?'Approved next step':payload.decision==='reject'?'Rejected next step':'Guidance provided'),dataJson:JSON.stringify({checkpointEventId,decision:payload.decision,targetAgentId,mentions:targetAgentId?[targetAgentId]:[]}),createdAtUtc:'2026-12-13T20:32:00Z'});
+    }
+    body=h||{};
+   }
+   else if(url.includes('/huddles/')&&url.endsWith('/worktrees')&&options.method==='POST'){
+    if(!fixture.workingFolder)return{ok:false,status:400,json:async()=>({error:'Working folder is required to provision worktrees.'})};
+    const h=fixture.planning?.huddle;
+    if(h)h.workspaceMode='worktree';
+    body=fixture.worktrees||{workspaceMode:'worktree',items:(h?.participants||[]).map(p=>({agentId:p.agentId,branch:'huddle/'+(h?.huddleId||'plan').slice(0,8)+'/'+p.agentId,path:fixture.workingFolder+'/.llm-huddle/worktrees/'+(h?.huddleId||'plan').slice(0,8)+'/'+p.agentId,provisioned:true,detail:'Git worktree ready'}))};
+   }
+   else if(/\/huddles\/[^/]+\/blackboard\/[^/?]+$/.test(url)){
+    const key=decodeURIComponent(url.split('/').at(-1));
+    const entry=(fixture.blackboardEntries||{})[key]||(fixture.planning?.blackboard||[]).find(item=>item.key===key);
+    if(!entry)return{ok:false,status:404,json:async()=>({error:'Blackboard entry not found'})};
+    body={content:'# Shared contract '+key,...entry};
+   }
+   else if(url.includes('/huddles/')&&url.endsWith('/blackboard'))body={items:fixture.planning?.blackboard||[]};
+   else if(/\/huddles\/[^/]+\/events\?/.test(url)){
+    const after=Number(new URL(url,'http://fixture').searchParams.get('afterSequence')||0),events=(fixture.planning?.events||[]).filter((e,i)=>(e.sequence??(i+1))>after);
+    body={huddle:fixture.planning?.huddle||{},events,lastEventSequence:fixture.planning?.huddle?.lastEventSequence||events.at(-1)?.sequence||after};
+   }
    else if(url.includes('/huddles/'))body=fixture.planning||{};
    else if(url==='/api/operator/connected-chats')body={items:fixture.chats||[]};
    else if(/^\/api\/operator\/projects\/[^/?]+$/.test(url))body=fixture.project||(fixture.projects||[]).find(project=>project.projectId===url.split('/').at(-1))||{projectId:'one',name:'Desktop project'};

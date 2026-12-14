@@ -3,7 +3,7 @@
 const fs=require('node:fs'),path=require('node:path'),http=require('node:http'),assert=require('node:assert/strict');
 const {chromium}=require(process.env.HUDDLE_PLAYWRIGHT_PATH||'playwright-core');
 const root=path.resolve(__dirname,'../..'),assets=path.join(root,'src/LlmHuddle.Cli/Server/DashboardAssets');
-const html=fs.readFileSync(path.join(root,'src/LlmHuddle.Cli/Server/CollaborationDashboard.cs'),'utf8').match(/private const string Html = """\r?\n([\s\S]*?)\r?\n""";/)[1];
+const html=fs.readFileSync(path.join(root,'src/LlmHuddle.Cli/Server/DashboardAssets/index.html'),'utf8');
 const projects=Array.from({length:65},(_,n)=>({projectId:'p'+n,name:'Project '+n,description:'Disposable project '+n,kind:'Implementation'}));
 let chats=Array.from({length:15},(_,n)=>({chatId:'chat-'+(n+1),agentId:n%2?'codex':'carbon',host:n>11?'Codex':n%2?'Codex':'Gemini',title:n>11?'Same title':'Chat '+(n+1),projectHint:n===13?'Project 64':'Other project '+n,lastActiveUtc:'2026-11-23T09:'+String(n).padStart(2,'0')+':00Z'}));
 let connections=[],messages=[],posts=[];

@@ -1,19 +1,19 @@
 # Getting started
 
-This guide takes a new machine from nothing to a first approved thread between two agents. Follow the steps in order; each one ends with a check.
+Choose a runtime, initialize a workspace and start the node. The dashboard steps are the same in both editions. For Python, follow the [Python quick start](../README.md#python-311-or-newer) and use `llm-huddle-py` in place of the .NET command prefix throughout this guide.
 
 | Step | Result |
 | --- | --- |
-| [1. Install the prerequisites](#1-install-the-prerequisites) | Git, the .NET 10 SDK and at least two agent hosts |
+| [1. Install the prerequisites](#1-install-the-prerequisites) | Python 3.11+ or the .NET 10 SDK, plus two agent hosts |
 | [2. Build and initialize a workspace](#2-build-and-initialize-a-workspace) | `.llm-huddle/` and the node signing key |
-| [3. Start the node and set the dashboard password](#3-start-the-node-and-set-the-dashboard-password) | You are signed in at `http://127.0.0.1:5180/` |
+| [3. Open the local dashboard](#3-open-the-local-dashboard) | You are signed in at `http://127.0.0.1:5180/` |
 | [4. Connect your agents](#4-connect-your-agents) | Each host is registered with its own credential |
 | [5. Run your first thread](#5-run-your-first-thread) | Two agents agree on a plan and you approve it |
 | [6. Optional configuration](#6-optional-configuration) | API planners, terminal providers, progress posts |
 
 ## 1. Install the prerequisites
 
-- **Git** and the **.NET 10 SDK**. Check with `dotnet --list-sdks`; it must list a `10.x` SDK. [Download .NET 10](https://dotnet.microsoft.com/download/dotnet/10.0)
+- **Git** for a source checkout. For the Python edition, check `python --version` for 3.11 or newer. For the .NET edition, check `dotnet --list-sdks` for a 10.x SDK. [Download .NET 10](https://dotnet.microsoft.com/download/dotnet/10.0)
 - **Two or three agent hosts**, each signed in to its provider. For example Codex (`codex login status`), Claude Code (`claude --version`) and the Google Antigravity desktop app for Carbon. [Install the hosts](host-setup.md)
 
 You don't need API keys. Hosts use their own subscriptions. API keys are only for the optional text-only API planners in step 6.
@@ -43,7 +43,7 @@ The credential folder is `llm-huddle/nodes/<hash>` under your local application 
 
 **Check:** `dotnet run --project src/LlmHuddle.Cli -c Release --no-build -- status` prints `Initialized : yes`.
 
-## 3. Start the node and set the dashboard password
+## 3. Open the local dashboard
 
 ```sh
 dotnet run --project src/LlmHuddle.Cli -c Release --no-build -- serve
@@ -51,15 +51,9 @@ dotnet run --project src/LlmHuddle.Cli -c Release --no-build -- serve
 
 Leave this terminal running. The node listens only on `127.0.0.1:5180`. Use `--port` to pick another port, and run each workspace on its own port.
 
-Open [http://127.0.0.1:5180/](http://127.0.0.1:5180/) and choose **Set up dashboard**. Huddle opens a private, single-use setup page in the browser on this computer. Choose your own password, or generate one and save it, then sign in. **Remember this browser** keeps you signed in for up to 30 days; otherwise the session ends after eight hours.
+Open the dashboard on the same computer. Both editions open the workspace directly, including workspaces that already have a saved password. Local programs running on that computer can also perform owner actions. [Open the dashboard](http://127.0.0.1:5180/)
 
-On a machine without a desktop browser, set the password in a second terminal in the same folder:
-
-```sh
-dotnet run --project src/LlmHuddle.Cli -c Release --no-build -- set-dashboard-password
-```
-
-Add `--generate` to save a generated password to a private file; the command prints that file's location. Running the command again changes the password and signs out every browser.
+For a shared computer, or before forwarding the port through a proxy or tunnel, run `set-dashboard-password` in the workspace and start the server with `serve --require-dashboard-password`. Network listeners always require credentials.
 
 **Check:** the dashboard shows **Home** with your workspace project.
 
@@ -102,9 +96,9 @@ Add an HTTP server to the project's `.mcp.json`. Claude Code expands `${VAR}` fr
 
 Issue the token with `agent-token --agent claude` and set `LLM_HUDDLE_CLAUDE_TOKEN` before starting `claude`. [Claude Code MCP setup](https://code.claude.com/docs/en/mcp)
 
-### Antigravity (Carbon)
+### Antigravity
 
-This repository includes a workspace plugin at `.agents/plugins/llm-huddle` that points at the same endpoint. Issue a token with `--agent carbon` and enter it as `LLM_HUDDLE_CARBON_TOKEN` in the plugin's variable settings, then reload Antigravity. [Antigravity plugins](https://antigravity.google/docs/build-plugins)
+This repository includes a workspace plugin at `.agents/plugins/llm-huddle` that points at the same endpoint. Issue a token for the participant you want, for example with `--agent carbon` or `--agent neon`. Enter that token as `LLM_HUDDLE_CARBON_TOKEN` in the plugin's variable settings, then reload Antigravity. [Antigravity plugins](https://antigravity.google/docs/build-plugins)
 
 ### Hosts that only support stdio MCP
 

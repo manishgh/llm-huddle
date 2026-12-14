@@ -1,7 +1,7 @@
 // Real desktop sidebar + distinct transcript fixture. No live node data or writes.
 const fs=require('node:fs'),path=require('node:path'),http=require('node:http'),assert=require('node:assert/strict');
 const {chromium}=require(process.env.HUDDLE_PLAYWRIGHT_PATH||'playwright-core');
-const root=path.resolve(__dirname,'../..'),assets=path.join(root,'src/LlmHuddle.Cli/Server/DashboardAssets'),html=fs.readFileSync(path.join(root,'src/LlmHuddle.Cli/Server/CollaborationDashboard.cs'),'utf8').match(/private const string Html = """\r?\n([\s\S]*?)\r?\n""";/)[1];
+const root=path.resolve(__dirname,'../..'),assets=path.join(root,'src/LlmHuddle.Cli/Server/DashboardAssets'),html=fs.readFileSync(path.join(root,'src/LlmHuddle.Cli/Server/DashboardAssets/index.html'),'utf8');
 const id='12345678123442348234123456789abc',project={projectId:id,name:'News',kind:'Implementation'},other={projectId:'second-project',name:'Influence',kind:'Implementation'};let writes=0;
 const server=http.createServer((request,response)=>{if(request.method!=='GET')writes++;const url=new URL(request.url,'http://fixture'),json=body=>{response.writeHead(200,{'Content-Type':'application/json'});response.end(JSON.stringify(body))};
  if(url.pathname==='/'){response.writeHead(200,{'Content-Type':'text/html'});return response.end(html)}
@@ -11,7 +11,7 @@ const server=http.createServer((request,response)=>{if(request.method!=='GET')wr
  if(url.pathname.endsWith('/huddles'))return json({items:[{huddleId:'planning',goal:'News project planning request. Ask everyone to identify who should check the calendar before approving the plan.',revision:1,state:'Planning',participants:[]}]});if(url.pathname.endsWith('/huddles/planning'))return json({workThreads:[]});return json({items:[]});
 });
 (async()=>{await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));const browser=await chromium.launch({executablePath:process.env.HUDDLE_BROWSER_PATH||'C:/Program Files/Google/Chrome/Application/chrome.exe',headless:true});try{const page=await browser.newPage({viewport:{width:1280,height:720}}),errors=[];page.on('pageerror',e=>errors.push(e.message));await page.goto('http://127.0.0.1:'+server.address().port);await page.getByRole('heading',{name:'Workspace overview',exact:true}).waitFor();
- const sidebar=page.getByRole('complementary',{name:'Workspace navigation'});for(const label of ['Home','CLI sessions · WIP'])assert.equal(await sidebar.getByRole('link',{name:label,exact:true}).count(),1);assert.equal(await sidebar.getByRole('link',{name:'Approvals',exact:true}).count(),0);assert.equal(await sidebar.getByRole('link',{name:'New thread',exact:true}).count(),0);assert.equal(await sidebar.locator('.nav-link small').count(),0);assert.equal(await sidebar.locator('#chats').count(),0);
+ const sidebar=page.getByRole('complementary',{name:'Workspace navigation'});for(const label of ['Home','Agent terminals'])assert.equal(await sidebar.getByRole('link',{name:label,exact:true}).count(),1);assert.equal(await sidebar.getByRole('link',{name:'Approvals',exact:true}).count(),0);assert.equal(await sidebar.getByRole('link',{name:'New thread',exact:true}).count(),0);assert.equal(await sidebar.locator('.nav-link small').count(),0);assert.equal(await sidebar.locator('#chats').count(),0);
  for(const width of [1024,1440]){
   await page.setViewportSize({width,height:820});
   const group=sidebar.getByRole('region',{name:'Projects',exact:true});

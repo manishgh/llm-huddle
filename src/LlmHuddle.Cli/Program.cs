@@ -56,16 +56,13 @@ static async Task<int> InitAsync(string workspace)
     var path = await WorkspaceConfigLoader.SaveAsync(config, workspace);
     _ = new AgentRegistry(WorkspaceConfigLoader.StatePath(config, AgentRegistry.DefaultFileName));
     LocalHubCredentials.LoadOrCreate(workspace);
-    var password = new LocalDashboardPassword(workspace);
     Console.WriteLine($"Workspace ready: {workspace}");
     Console.WriteLine($"  Configuration: {path}");
     Console.WriteLine($"  Node state:    {Path.Combine(workspace, WorkspaceConfigLoader.StateDirectoryName)}");
     Console.WriteLine();
     Console.WriteLine("Next steps:");
     Console.WriteLine("  1. llm-huddle serve                      start the node and dashboard on http://127.0.0.1:5180/");
-    Console.WriteLine(password.IsConfigured
-        ? "  2. Sign in to the dashboard with your existing password."
-        : "  2. Open the dashboard and choose Set up dashboard (or run: llm-huddle set-dashboard-password).");
+    Console.WriteLine("  2. Open the local dashboard in your browser.");
     Console.WriteLine("  3. llm-huddle agent-token --agent codex  issue a credential for each agent host, then connect it (docs/getting-started.md).");
     return 0;
 }
@@ -80,16 +77,33 @@ static async Task<int> ServeAsync(string[] args, string workspace)
         return 1;
     }
     var listenUrl = GetOption(args, "--url") ?? new UriBuilder("http", bind, port).Uri.GetLeftPart(UriPartial.Authority);
+    var nodeLockPath = WorkspaceConfigLoader.StatePath(config, "server-lock.db");
+    Directory.CreateDirectory(Path.GetDirectoryName(nodeLockPath)!);
+    using var nodeLock = new Microsoft.Data.Sqlite.SqliteConnection(new Microsoft.Data.Sqlite.SqliteConnectionStringBuilder
+        { DataSource = nodeLockPath, Pooling = false, DefaultTimeout = 1 }.ToString());
+    nodeLock.Open();
+    try
+    {
+        using var acquire = nodeLock.CreateCommand();
+        acquire.CommandText = "BEGIN IMMEDIATE";
+        acquire.ExecuteNonQuery();
+    }
+    catch (Microsoft.Data.Sqlite.SqliteException e) when (e.SqliteErrorCode is 5 or 6)
+    {
+        Console.Error.WriteLine("A Huddle server is already running in this workspace.");
+        return 1;
+    }
     var credentials = LocalHubCredentials.LoadOrCreate(workspace);
     var password = new LocalDashboardPassword(workspace);
+    var localDesktop = !args.Contains("--require-dashboard-password") && HubSecurityOptions.IsLoopbackHost(new Uri(listenUrl).Host);
     await using var app = HuddleServer.BuildWebApplication(config, listenUrl,
-        new HubSecurityOptions(credentials.OperatorKey) { DashboardPassword = password });
+        new HubSecurityOptions(credentials.OperatorKey) { DashboardPassword = password, AllowLocalDesktop = localDesktop });
 
     Console.WriteLine($"LLM Huddle node for {workspace}");
     Console.WriteLine($"  Dashboard     : {listenUrl}/");
     Console.WriteLine($"  MCP endpoint  : {listenUrl}/mcp");
     Console.WriteLine($"  Owner account : {Environment.UserName}");
-    Console.WriteLine(password.IsConfigured
+    Console.WriteLine(localDesktop ? "  Open the dashboard on this desktop. No password is required." : password.IsConfigured
         ? "  Dashboard sign-in is configured."
         : "  First sign-in: open the dashboard and choose Set up dashboard, or run set-dashboard-password in another terminal.");
     await app.RunAsync();
@@ -182,7 +196,8 @@ static void PrintHelp()
 
     Set up a workspace (run in the project folder, or pass --workspace DIR):
       llm-huddle init                         Create .llm-huddle/ with config and the node signing key.
-      llm-huddle serve [--port 5180]          Start the dashboard (/) and the agent MCP endpoint (/mcp).
+      llm-huddle serve [--port 5180] [--require-dashboard-password]
+                                              Start the local dashboard (/) and the agent MCP endpoint (/mcp).
       llm-huddle set-dashboard-password [--generate]
                                               Choose the dashboard password in this terminal.
       llm-huddle agent-token --agent ID [--out NEW_FILE]

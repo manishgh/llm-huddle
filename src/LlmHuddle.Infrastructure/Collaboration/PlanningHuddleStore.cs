@@ -18,34 +18,48 @@ public sealed record PlanningHuddle(string HuddleId, string ProjectId, string Go
     DateTimeOffset UpdatedAtUtc, DateTimeOffset PlanningExpiresAtUtc, decimal PlanningBudgetUsd,
     IReadOnlyDictionary<string, string> ModelProfiles, long LastEventSequence = 0)
 {
+    private readonly string _workspaceMode = "auto";
     public bool AllRolesProposed => Participants.All(p => p.Role is not null && p.Contribution is not null);
     public bool AllAccepted => AllRolesProposed && Participants.All(p => p.AcceptedRevision == Revision);
     public bool WorkAuthorized => State == PlanningHuddleState.Approved;
-    public bool RequiresFreshApproval {get;init;}
+    public bool RequiresFreshApproval { get; init; }
     public string? Title { get; init; }
-    public bool RequireManualApproval {get;init;}
+    public bool RequireManualApproval { get; init; }
+    public string? LeaderAgentId { get; init; }
+    public string WorkspaceMode
+    {
+        get => _workspaceMode;
+        init => _workspaceMode = string.IsNullOrWhiteSpace(value) ? "auto" : value;
+    }
+    public IReadOnlyDictionary<string, string[]>? PathLeases { get; init; }
 }
 public sealed record PlanningHuddleEvent(long Sequence, string EventId, string HuddleId, int Revision,
     PlanningActorKind ActorKind, string ActorId, string Kind, string? Message, string? DataJson, DateTimeOffset CreatedAtUtc);
 public sealed record PlanningHuddleConversation(PlanningHuddle Huddle, IReadOnlyList<PlanningHuddleEvent> Events);
 
-/// <summary>Goal-first planning among 2–3 authenticated agent identities. The host verifies participant IDs
+/// <summary>Goal-first planning among 2–8 authenticated agent identities. The host verifies participant IDs
 /// before owner creation and binds every agentId argument to its authenticated credential; labels are not identity.
 /// Owner operations require human authentication at the host boundary. No invitations launch work or copy native history.
 /// Every plan edit, acceptance, approval and transcript append is serialized in a SQLite immediate transaction.</summary>
 public sealed partial class PlanningHuddleStore
 {
+    public const int MinParticipants = 2;
+    public const int MaxParticipants = 8;
     public const int AgentContributionLimit = 20;
     public const int ActiveHuddleLimit = 128;
     private readonly string _connectionString;
     private readonly TimeProvider _clock;
     private readonly TimeSpan _planningTtl;
+    private readonly PlanningInboxSignal _signal;
+    [ThreadStatic] private static bool _mutatedInTx;
     internal string DatabasePath => new SqliteConnectionStringBuilder(_connectionString).DataSource;
+    public PlanningInboxSignal Signal => _signal;
 
-    public PlanningHuddleStore(string dbPath, TimeProvider? clock = null, TimeSpan? planningTtl = null)
+    public PlanningHuddleStore(string dbPath, TimeProvider? clock = null, TimeSpan? planningTtl = null, PlanningInboxSignal? signal = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(dbPath);
         _clock = clock ?? TimeProvider.System; _planningTtl = planningTtl ?? TimeSpan.FromHours(24);
+        _signal = signal ?? PlanningInboxSignal.Shared;
         if (_planningTtl <= TimeSpan.Zero || _planningTtl > TimeSpan.FromDays(7)) throw new ArgumentException("Planning TTL must be positive and at most seven days.");
         var path = Path.GetFullPath(dbPath); Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         _connectionString = new SqliteConnectionStringBuilder { DataSource = path, Pooling = false, DefaultTimeout = 5 }.ToString();
@@ -60,6 +74,17 @@ public sealed partial class PlanningHuddleStore
                 CREATE TABLE IF NOT EXISTS planning_huddle_requests(request_id TEXT PRIMARY KEY,fingerprint TEXT NOT NULL,huddle_id TEXT NOT NULL);
                 CREATE TABLE IF NOT EXISTS workspace_trash(project TEXT NOT NULL,thread TEXT NOT NULL,title TEXT NOT NULL,owner TEXT NOT NULL,
                     deleted TEXT NOT NULL,active INTEGER NOT NULL,PRIMARY KEY(project,thread));
+                CREATE TABLE IF NOT EXISTS planning_blackboard(
+                    huddle_id TEXT NOT NULL,
+                    entry_key TEXT NOT NULL,
+                    version INTEGER NOT NULL,
+                    author_id TEXT NOT NULL,
+                    title TEXT NOT NULL,
+                    content_type TEXT NOT NULL,
+                    content TEXT NOT NULL,
+                    updated_at_utc TEXT NOT NULL,
+                    PRIMARY KEY(huddle_id, entry_key)
+                );
                 CREATE VIEW IF NOT EXISTS visible_huddles AS SELECT h.* FROM planning_huddles h WHERE NOT EXISTS
                     (SELECT 1 FROM workspace_trash t WHERE t.project=h.project_id AND t.thread IN ('',h.huddle_id) AND t.active=1);
                 """;
@@ -69,7 +94,8 @@ public sealed partial class PlanningHuddleStore
 
     public PlanningHuddle Create(string projectId, string goal, IReadOnlyList<string> verifiedAgentIds, string requestId,
         decimal planningBudgetUsd = 0, IReadOnlyDictionary<string, string>? modelProfiles = null, string? initiatingAgentId = null,
-        bool requireManualApproval = false)
+        bool requireManualApproval = false, string? leaderAgentId = null, string? workspaceMode = null,
+        IReadOnlyDictionary<string, string[]>? pathLeases = null)
     {
         Text(projectId, 256); Text(goal, 20000); ArgumentNullException.ThrowIfNull(verifiedAgentIds);
         var agents = verifiedAgentIds.Select(Agent).Order(StringComparer.Ordinal).ToArray();
@@ -79,8 +105,8 @@ public sealed partial class PlanningHuddleStore
             if(!agents.Contains(initiatingAgentId,StringComparer.Ordinal) || planningBudgetUsd!=0 || modelProfiles?.Count>0)
                 throw new ArgumentException("Agent invitations require the initiator and native participants with no API budget.");
         }
-        if (agents.Length is < 2 or > 3 || agents.Distinct(StringComparer.Ordinal).Count() != agents.Length)
-            throw new ArgumentException("Select two or three distinct verified agent identities.");
+        if (agents.Length is < MinParticipants or > MaxParticipants || agents.Distinct(StringComparer.Ordinal).Count() != agents.Length)
+            throw new ArgumentException("Select between two and eight distinct verified agent identities.");
         if (planningBudgetUsd < 0) throw new ArgumentException("Planning budget must be nonnegative.");
         var profiles = new SortedDictionary<string, string>(StringComparer.Ordinal);
         foreach (var entry in modelProfiles ?? new Dictionary<string, string>())
@@ -89,10 +115,25 @@ public sealed partial class PlanningHuddleStore
             if (!agents.Contains(agent, StringComparer.Ordinal)) throw new ArgumentException("Model profiles may only target invited agent IDs.");
             if (!profiles.TryAdd(agent, entry.Value)) throw new ArgumentException("Model profile policy contains a duplicate agent identity.");
         }
+        string? explicitLeader = null;
+        if (!string.IsNullOrWhiteSpace(leaderAgentId))
+        {
+            explicitLeader = Agent(leaderAgentId);
+            if (!agents.Contains(explicitLeader, StringComparer.Ordinal))
+                throw new ArgumentException("Leader must be one of the selected participants.");
+            if (explicitLeader.StartsWith("api-", StringComparison.Ordinal) && agents.Any(a => !a.StartsWith("api-", StringComparison.Ordinal)))
+                throw new ArgumentException("Choose a native participant as leader when native agents are present.");
+        }
+        var electedLeader = explicitLeader ?? ElectDefaultLeader(agents, profiles);
+        var normalizedMode = NormalizeWorkspaceMode(workspaceMode);
+        var normalizedLeases = NormalizePathLeases(pathLeases, agents);
+
         object fingerprint=initiatingAgentId is null ? new { projectId, goal, agents, planningBudgetUsd, profiles } :
             new { projectId, goal, agents, planningBudgetUsd, profiles, initiatingAgentId };
-        // Keep the original fingerprint for retries of requests made before manual-only huddles.
+        // Keep the original fingerprint for retries of requests made before manual-only or unified huddle options.
         if (requireManualApproval) fingerprint = new { creation = fingerprint, requireManualApproval };
+        if (explicitLeader is not null || normalizedMode != "auto" || normalizedLeases is not null)
+            fingerprint = new { creation = fingerprint, leaderAgentId = explicitLeader, workspaceMode = normalizedMode, pathLeases = normalizedLeases };
         return Change(initiatingAgentId is null?"owner.create":"agent.create", requestId, fingerprint, (db, tx) =>
         {
             RequireVisibleProject(db, tx, projectId);
@@ -103,7 +144,12 @@ public sealed partial class PlanningHuddleStore
             var huddle = new PlanningHuddle(NewId(), projectId, goal, 1, PlanningHuddleState.Planning,
                 agents.Select(id => new PlanningParticipant(id, null, null, null, 0, 0, null)).ToArray(), null, now, now, now.Add(_planningTtl),
                 planningBudgetUsd, new System.Collections.ObjectModel.ReadOnlyDictionary<string, string>(profiles))
-                { RequireManualApproval = requireManualApproval };
+                {
+                    RequireManualApproval = requireManualApproval,
+                    LeaderAgentId = electedLeader,
+                    WorkspaceMode = normalizedMode,
+                    PathLeases = normalizedLeases
+                };
             Save(db, tx, huddle); huddle = Event(db, tx, huddle, initiatingAgentId is null?PlanningActorKind.Owner:PlanningActorKind.Agent,
                 initiatingAgentId??Environment.UserName, "huddle.created", null, PlanData(huddle));
             return huddle;
@@ -157,19 +203,25 @@ public sealed partial class PlanningHuddleStore
         return start();
     }
 
-    public PlanningHuddle Discuss(string agentId, string huddleId, string message, string requestId) =>
-        DiscussCore(agentId, huddleId, message, requestId, null);
+    public PlanningHuddle Discuss(string agentId, string huddleId, string message, string requestId, IReadOnlyList<string>? mentions = null) =>
+        DiscussCore(agentId, huddleId, message, requestId, null, null, mentions);
 
-    public PlanningHuddle DiscussPlanning(string agentId, string huddleId, int expectedRevision, string message, string requestId) =>
-        DiscussCore(agentId, huddleId, message, requestId, expectedRevision);
+    public PlanningHuddle DiscussPlanning(string agentId, string huddleId, int expectedRevision, string message, string requestId, IReadOnlyList<string>? mentions = null) =>
+        DiscussCore(agentId, huddleId, message, requestId, expectedRevision, null, mentions);
 
-    public PlanningHuddle DiscussApproved(string agentId,string huddleId,int approvedRevision,string message,string requestId)=>
-        DiscussCore(agentId,huddleId,message,requestId,null,approvedRevision);
+    public PlanningHuddle DiscussApproved(string agentId, string huddleId, int approvedRevision, string message, string requestId, IReadOnlyList<string>? mentions = null) =>
+        DiscussCore(agentId, huddleId, message, requestId, null, approvedRevision, mentions);
 
-    private PlanningHuddle DiscussCore(string agentId, string huddleId, string message, string requestId, int? planningRevision,int? approvedRevision=null)
+    private PlanningHuddle DiscussCore(string agentId, string huddleId, string message, string requestId, int? planningRevision, int? approvedRevision = null,
+        IReadOnlyList<string>? mentions = null)
     {
         agentId = Agent(agentId); Text(message, 8000);
-        object fingerprint=approvedRevision is null?new {agentId,huddleId,message,planningRevision}:new {agentId,huddleId,message,approvedRevision};
+        var normalizedMentions = NormalizeRawMentions(mentions);
+        object fingerprint = approvedRevision is null
+            ? new { agentId, huddleId, message, planningRevision }
+            : new { agentId, huddleId, message, approvedRevision };
+        if (normalizedMentions is not null)
+            fingerprint = new { discussion = fingerprint, mentions = normalizedMentions };
         return Change(approvedRevision is not null?"agent.discuss_approved":planningRevision is null ? "agent.discuss" : "agent.discuss_planning", requestId, fingerprint, (db, tx) =>
         {
             var huddle = Participant(db, tx, agentId, huddleId); RequireOpen(huddle);
@@ -180,8 +232,10 @@ public sealed partial class PlanningHuddleStore
             participant = participant with { DiscussionCount = participant.DiscussionCount + 1, LastActiveUtc = _clock.GetUtcNow() };
             huddle = Replace(huddle, participant) with { UpdatedAtUtc = _clock.GetUtcNow() };
             Save(db, tx, huddle);
+            var parsedMentions = ExtractMentions(huddle, message, normalizedMentions);
+            var dataJson = parsedMentions.Length > 0 ? Json(new { mentions = parsedMentions }) : null;
             huddle = Event(db, tx, huddle, PlanningActorKind.Agent, agentId,
-                huddle.State == PlanningHuddleState.Approved ? "work.progress" : "planning.discussion", message, null);
+                huddle.State == PlanningHuddleState.Approved ? "work.progress" : "planning.discussion", message, dataJson);
             return huddle;
         });
     }
@@ -366,6 +420,7 @@ public sealed partial class PlanningHuddleStore
     {
         using var command = Command(db, tx, "INSERT INTO planning_huddles(huddle_id,project_id,payload_json) VALUES($id,$project,$json) ON CONFLICT(huddle_id) DO UPDATE SET payload_json=excluded.payload_json;",
             ("$id", huddle.HuddleId), ("$project", huddle.ProjectId), ("$json", Json(huddle))); command.ExecuteNonQuery();
+        _mutatedInTx = true;
     }
     private PlanningHuddle Event(SqliteConnection db, SqliteTransaction tx, PlanningHuddle huddle, PlanningActorKind actorKind, string actorId, string kind, string? message, string? data,int? eventRevision=null)
     {
@@ -377,7 +432,22 @@ public sealed partial class PlanningHuddleStore
     private static string PlanData(PlanningHuddle huddle) => Json(new { huddle.Revision, huddle.Goal, huddle.OwnerFeedback,
         Roles = huddle.Participants.Select(p => new { p.AgentId, p.Role, p.Contribution }) });
     private T Transaction<T>(Func<SqliteConnection, SqliteTransaction, T> action) => Retry(() =>
-    { using var db = Open(); using var tx = db.BeginTransaction(deferred: false); var result = action(db, tx); tx.Commit(); return result; });
+    {
+        _mutatedInTx = false;
+        using var db = Open();
+        using var tx = db.BeginTransaction(deferred: false);
+        var result = action(db, tx);
+        var mutated = _mutatedInTx;
+        _mutatedInTx = false;
+        tx.Commit();
+        if (mutated) PulseSignal();
+        return result;
+    });
+    private void PulseSignal()
+    {
+        _signal.Pulse();
+        if (!ReferenceEquals(_signal, PlanningInboxSignal.Shared)) PlanningInboxSignal.Shared.Pulse();
+    }
     private SqliteConnection Open()
     { var db = new SqliteConnection(_connectionString); try { db.Open(); return db; } catch { db.Dispose(); throw; } }
     private static T Retry<T>(Func<T> action)

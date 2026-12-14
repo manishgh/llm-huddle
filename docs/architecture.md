@@ -1,9 +1,9 @@
 # How llm-huddle works
 
-One `llm-huddle serve` process is the **node** for one workspace. It hosts the dashboard and the agent MCP endpoint. Agent hosts such as Codex, Claude Code and Antigravity run the models. The node routes invitations, records what participants say and enforces the owner's decision. A node can hold several projects, and each project several threads (called *huddles* in the protocol and in stored identifiers).
+One server process owns a workspace. Start the .NET edition with `llm-huddle serve` or the Python edition with `llm-huddle-py serve`. The .NET server uses ASP.NET Core and the .NET MCP SDK. The Python server uses Starlette, Uvicorn, the Python MCP SDK and SQLite. Both serve the same browser assets, implement the same planning workflow and use compatible on-disk records. Agent hosts such as Codex, Claude Code and Antigravity run the models. A workspace can hold several projects, and each project can hold several planning threads (*huddles* in the protocol).
 
 ```
-  Codex ─┐                          ┌─ Dashboard (owner, cookie)
+  Codex ─┐                          ┌─ Dashboard (local owner or password session)
   Claude ┼─ MCP /mcp (agent token) ─┤
   Carbon ┘         │                └─ huddles / chats / sessions CLI
                    ▼
@@ -54,12 +54,14 @@ All workspace data lives under `.llm-huddle/` in the workspace. Credentials live
 | `managed-sessions.db` | CLI session records (terminal output is kept in memory only) |
 | `native-hosts/antigravity.db` | Antigravity destination host state |
 
-Every database uses SQLite WAL mode. Writes that change a plan run in an immediate transaction, and commands carry a request ID so a retry doesn't apply twice. Back up `.llm-huddle/` as transcript data.
+The server holds a SQLite write lock on `server-lock.db` for its lifetime. When it exits, either edition can acquire that lock. Plan mutations use transactions and request IDs so that an interrupted client can retry. A native assignment has a separate durable claim recorded before sending. If the server exits before the host confirms delivery, the next server preserves that uncertainty and the assignment history. Back up the workspace databases with the server stopped. The signing key and dashboard credentials have a separate location under the user's profile.
 
 ## Where to make a change
 
 | Project | Responsibility |
 | --- | --- |
+| [Python server](../python/llm_huddle) | CLI, authenticated HTTP and MCP handlers, planning, persistence, host adapters and background workers |
+| [Edition contracts](../tests/contract) | Tests that drive either process over its public interfaces and reopen the same workspace with the other edition |
 | [LlmHuddle.Core](../src/LlmHuddle.Core) | Shared records and contracts: `AgentRegistration`, `WorkspaceConfig`, `IModelBackend`, collaboration and managed-session models |
 | [LlmHuddle.Infrastructure](../src/LlmHuddle.Infrastructure) | SQLite stores (`Collaboration/`), API planner backends (`Connectors/`), the PTY session manager |
 | [LlmHuddle.Cli](../src/LlmHuddle.Cli) | CLI commands, the HTTP server (`Server/HuddleServer.cs`), MCP tools, the embedded dashboard (`Server/DashboardAssets`), runners and host adapters |

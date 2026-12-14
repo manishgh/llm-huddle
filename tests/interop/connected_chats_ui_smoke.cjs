@@ -19,7 +19,7 @@ const fixtures=()=>({chats:[
  await more.onclick();await more.onclick();assert.equal(more.hidden,true);
  assert(nodes(picker).some(node=>node.href==='#project/project-64/connect-chats'));
  const emptyProject=await scenario('#project/one',true);
- assert(nodes(emptyProject).some(node=>node.tagName==='a'&&node.textContent==='Use an existing chat…'&&node.href==='#project/one/connect-chats'));
+ assert(nodes(emptyProject).some(node=>node.tagName==='a'&&node.textContent==='Connect existing agent chats'&&node.href==='#project/one/connect-chats'));
  assert(nodes(emptyProject).some(node=>node.textContent.includes('No threads yet')));assert.equal(posts(emptyProject).length,0);
  const formView=await scenario('#project/one/connect-chats',true,{...fixtures(),project:{projectId:'one',name:'Exact deep-link project'}});
  const form=nodes(formView).find(node=>node.tagName==='form'),selects=form.descendants().filter(node=>node.tagName==='select');

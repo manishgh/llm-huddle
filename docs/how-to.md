@@ -57,7 +57,7 @@ Choose **Connect chats** in the project, or run `llm-huddle chats`, and approve 
 ## Node administration
 
 ### Change or reset the dashboard password
-Run `llm-huddle set-dashboard-password` in the workspace folder. Add `--generate` for a generated password. Every browser is signed out.
+Run `llm-huddle set-dashboard-password` in the workspace folder. Add `--generate` for a generated password. This resets password-based sessions. Start the server with `serve --require-dashboard-password` to require sign-in on this desktop.
 
 ### Invalidate every agent credential
 Stop the node, delete `operator.key` from the node's credential folder ([where it lives](getting-started.md#2-build-and-initialize-a-workspace)), start the node again and issue new tokens. To remove one agent from one project, use **Project settings** instead.
@@ -69,7 +69,7 @@ Run `init` and `serve --port 5181` in the other folder. Each workspace has its o
 `llm-huddle status` prints the workspace, whether the dashboard password is set, and the registered agents.
 
 ### Work from the terminal instead of the dashboard
-`llm-huddle huddles` starts, reviews, approves and stops threads. `llm-huddle chats` manages connected chats. `llm-huddle sessions` launches CLI terminals. Each one asks for the dashboard password.
+`llm-huddle huddles` starts, reviews, approves and stops threads. `llm-huddle chats` manages connected chats. `llm-huddle sessions` launches CLI terminals. Each one opens directly on a personal desktop and prompts when password mode is enabled.
 
 ### Run the tests
 `dotnet test llm-huddle.slnx -c Release`. No accounts or keys are needed.

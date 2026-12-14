@@ -1,7 +1,7 @@
 // Disposable owner dashboard/API fixture. No live grants, native host or provider calls.
 const fs=require('node:fs'),path=require('node:path'),http=require('node:http'),assert=require('node:assert/strict');
 const {chromium}=require(process.env.HUDDLE_PLAYWRIGHT_PATH||'playwright-core');
-const root=path.resolve(__dirname,'../..'),assets=path.join(root,'src/LlmHuddle.Cli/Server/DashboardAssets'),html=fs.readFileSync(path.join(root,'src/LlmHuddle.Cli/Server/CollaborationDashboard.cs'),'utf8').match(/private const string Html = """\r?\n([\s\S]*?)\r?\n""";/)[1];
+const root=path.resolve(__dirname,'../..'),assets=path.join(root,'src/LlmHuddle.Cli/Server/DashboardAssets'),html=fs.readFileSync(path.join(root,'src/LlmHuddle.Cli/Server/DashboardAssets/index.html'),'utf8');
 const first='11111111-2222-4333-8444-555555555555',second='22222222-2222-4333-8444-555555555555',project={projectId:'one',name:'Scope fixture',kind:'Implementation'},catalog={items:[{agentId:'codex',displayName:'Codex',registered:true},{agentId:'carbon',displayName:'Carbon',registered:true}]},hosts={items:[{host:'codex',label:'Codex',available:true,canCreate:true,canResume:true,canRequestWorkspaceEdits:true},{host:'antigravity',label:'Antigravity',available:true,canCreate:false,canResume:true}]};let destinations=[{agentId:'codex',host:'codex',mode:'new',workspacePath:'C:/scope',allowWorkspaceEdits:false},{agentId:'carbon',host:'antigravity',mode:'existing',nativeId:first,workspacePath:'C:/scope',allowWorkspaceEdits:false}],policy=null,writes=[];
 const progress={agentId:'codex',workspacePath:'C:/scope',enabled:false};
 const server=http.createServer(async(request,response)=>{const url=new URL(request.url,'http://fixture');let raw='';for await(const chunk of request)raw+=chunk;const body=JSON.parse(raw||'{}'),json=(value,status=200)=>{response.writeHead(status,{'Content-Type':'application/json','Cache-Control':'no-store'});response.end(JSON.stringify(value))};if(request.method!=='GET')writes.push({path:url.pathname,method:request.method,body});
@@ -19,7 +19,7 @@ const server=http.createServer(async(request,response)=>{const url=new URL(reque
  if(process.env.HUDDLE_GUIDE_IMAGES)await access.screenshot({path:path.join(process.env.HUDDLE_GUIDE_IMAGES,'project-settings.png')});
  const workChats=access.locator('.project-access-section > summary').filter({hasText:/^Work chats for future threads/});
  const progressSettings=access.locator('.project-access-section > summary').filter({hasText:/^Codex progress/});
- assert.equal(await access.getByText('Open a chat manually',{exact:true}).count(),1);
+ assert.equal(await access.getByText('Agent chats',{exact:true}).count(),1);
  await workChats.click();
  await access.getByText('Codex · New chat per thread',{exact:true}).click();
  await access.getByRole('button',{name:'Edit Codex',exact:true}).click();
@@ -66,20 +66,20 @@ const server=http.createServer(async(request,response)=>{const url=new URL(reque
  assert.equal(await mode.inputValue(),'existing');
  assert.equal(await access.getByLabel('Reusable destination native chat ID',{exact:true}).inputValue(),second);
  await access.getByRole('button',{name:'Cancel',exact:true}).click();
- await access.getByRole('switch',{name:'Automatic approval',exact:true}).click();const policyForm=access.locator('form').last();assert(await policyForm.locator('fieldset input').nth(0).isChecked());assert(await policyForm.locator('fieldset input').nth(1).isChecked());await policyForm.getByRole('checkbox',{name:/^Automatically approve future huddles/}).check();assert.equal(writes.length,1);await policyForm.getByRole('button',{name:'Enable project automatic approval',exact:true}).click();await access.getByText('Automatic approval is enabled for this project.',{exact:true}).waitFor();assert.equal(writes[1].body.expectedVersion,0);assert.equal(writes[1].body.participants.length,2);assert.equal(writes[1].body.acknowledgeAutomaticApproval,true);await access.getByRole('switch',{name:'Automatic approval',exact:true}).click();await access.getByText('Automatic approval disabled. Current automatic approvals are withdrawn; specific manual approvals remain.',{exact:true}).waitFor();assert.equal(writes[2].body.expectedVersion,1);
+ await access.getByRole('switch',{name:'Automatic approval',exact:true}).click();const policyForm=access.locator('form').last();assert(await policyForm.locator('fieldset input').nth(0).isChecked());assert(await policyForm.locator('fieldset input').nth(1).isChecked());await policyForm.getByRole('checkbox',{name:/^Automatically approve future huddles/}).check();assert.equal(writes.length,1);await policyForm.getByRole('button',{name:'Enable project automatic approval',exact:true}).click();await access.getByText(/^On · When .+ agree$/).waitFor();assert.equal(writes[1].body.expectedVersion,0);assert.equal(writes[1].body.participants.length,2);assert.equal(writes[1].body.acknowledgeAutomaticApproval,true);await access.getByRole('switch',{name:'Automatic approval',exact:true}).click();await access.getByText('Automatic approval disabled. Current automatic approvals are withdrawn; specific manual approvals remain.',{exact:true}).waitFor();assert.equal(writes[2].body.expectedVersion,1);
  policy.version=3;await access.getByRole('switch',{name:'Automatic approval',exact:true}).click();await policyForm.getByRole('checkbox',{name:/^Automatically approve future huddles/}).check();await policyForm.getByRole('button',{name:'Enable project automatic approval',exact:true}).click();await access.getByText('Permissions changed; refresh before deciding.',{exact:true}).waitFor();assert.equal(policy.enabled,false);assert.equal(writes.at(-1).body.expectedVersion,2);assert.equal(await policyForm.getByRole('checkbox',{name:/^Automatically approve future huddles/}).isChecked(),false);
  await access.getByText('Carbon · Linked chat',{exact:true}).click();await access.getByRole('button',{name:'Remove destination for carbon',exact:true}).click();await access.getByRole('button',{name:'Remove destination for carbon',exact:true}).waitFor({state:'detached'});assert.equal(writes.at(-1).method,'DELETE');assert(!writes.some(item=>item.path.includes('/huddles')||item.path.includes('/sessions')));assert.deepEqual(errors,[]);console.log('Passed project permissions browser: collapsed setup, exact-folder native metadata selection, explicit saved scope and policy confirmation, version-fenced grant conflict, direct revoke/disable, no work or host launch.');
  await workChats.click();
  await progressSettings.click();const toggle=access.getByRole('checkbox',{name:'Allow Codex to post progress'});
  assert.equal(await toggle.isChecked(),false);
- await toggle.check();await access.getByText('Saved · on for future work').waitFor();
+ await toggle.check();await access.getByText('Codex progress enabled for future assignments.').waitFor();
  if(process.env.HUDDLE_GUIDE_IMAGES){
    const approval=access.locator('details[open] > summary').filter({hasText:/^Automatic approval/});
    if(await approval.count())await approval.click({position:{x:10,y:10}});
    await access.screenshot({path:path.join(process.env.HUDDLE_GUIDE_IMAGES,'codex-project-progress.png')});
  }
  await page.reload();await progressSettings.click();await toggle.waitFor();assert.equal(await toggle.isChecked(),true);
- await toggle.uncheck();await access.getByText('Saved · off for future work').waitFor();
+ await toggle.uncheck();await access.getByText('Codex progress disabled for future assignments.').waitFor();
  assert.equal(progress.enabled,false);assert.deepEqual(errors,[]);
  await page.route('**/projects/one/working-folder',route=>route.fulfill({json:{workspacePath:null}}));
  await page.route('**/projects/one/work-destinations',route=>route.fulfill({json:{items:[],progressPermissions:[]}}));
@@ -97,6 +97,6 @@ const server=http.createServer(async(request,response)=>{const url=new URL(reque
  await toggle.click();await access.getByRole('status').filter({hasText:'The work folder must exist.'}).waitFor();
  assert.equal(await toggle.isChecked(),false);
  await page.unroute('**/progress/codex');
- await toggle.check();await access.getByText('Saved · on for future work').waitFor();
+ await toggle.check();await access.getByText('Codex progress enabled for future assignments.').waitFor();
  assert.equal(await folder.count(),0);assert.equal(progress.enabled,true);assert.deepEqual(errors,[]);
  }finally{await browser.close();await new Promise(resolve=>server.close(resolve))}})().catch(error=>{console.error(error);server.close();process.exitCode=1});

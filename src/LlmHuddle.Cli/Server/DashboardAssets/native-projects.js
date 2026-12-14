@@ -1,10 +1,108 @@
 'use strict';
-const nativeHostName=host=>({codex:'Codex',claude:'Claude',antigravity:'Antigravity'})[host]||host;
+const nativeHostName=host=>({codex:'Codex',claude:'Claude',antigravity:'Antigravity',gemini:'Gemini CLI',agy:'Antigravity CLI',cursor:'Cursor',ollama:'Ollama'})[host]||host;
+const nativeHostTitle=(host,label)=>(label&&label!==host)?label:({codex:'ChatGPT / Codex',claude:'Claude / Claude CLI',antigravity:'Antigravity',gemini:'Gemini CLI',agy:'Antigravity CLI',cursor:'Cursor',ollama:'Ollama'})[host]||label||host;
 const nativeProjectSetupNeedsReview=binding=>['requested','failed','uncertain'].includes(binding?.status);
+function nativeHostPresentation(host, capability) {
+  const catalog = {
+    antigravity: {
+      vendor: 'Google',
+      tip: 'Google Antigravity Desktop (Neon / Carbon) or agy CLI — connects directly to this project folder.'
+    },
+    gemini: {
+      vendor: 'Google',
+      tip: 'Google Gemini CLI — runs planning and approved coding turns directly in this folder.'
+    },
+    agy: {
+      vendor: 'Google',
+      tip: 'Google Antigravity CLI (agy) — folder-scoped planning and execution.'
+    },
+    codex: {
+      vendor: 'OpenAI',
+      tip: 'OpenAI ChatGPT / Codex Desktop or Codex CLI — bind the folder or open a project chat.'
+    },
+    claude: {
+      vendor: 'Anthropic',
+      tip: 'Anthropic Claude Desktop or Claude CLI — works directly in your folder (.claude, .mcp.json, CLAUDE.md).'
+    },
+    cursor: {
+      vendor: 'Cursor',
+      tip: 'Cursor IDE / CLI — connects via folder & local MCP.'
+    },
+    ollama: {
+      vendor: 'Local',
+      tip: 'Local Ollama models — runs locally with zero cloud token spend.'
+    }
+  };
+  const base = catalog[host] || {
+    vendor: capability?.vendor || 'Custom',
+    tip: 'Connects this AI tool to your project folder.'
+  };
+  return {
+    vendor: capability?.vendor || base.vendor,
+    badge: capability?.surfaceSummary || (capability?.available ? 'Detected' : 'Via MCP'),
+    tip: base.tip
+  };
+}
 function nativeProjectTerminalLinks(binding,mount) {
-  for(const [sessionId,label] of [[binding.managedSessionId,'Open '+nativeHostName(binding.host)+' project startup terminal'],[binding.defaultChatSessionId,'Open '+nativeHostName(binding.host)+' project chat terminal']]){
+  if(binding.host==='codex'&&binding.kind==='desktop'&&!binding.defaultThreadId){
+    const panel=node('section'),open=node('a','Review folder in Codex','button-link'),link=node('button','Link default chat'),status=node('span');
+    status.setAttribute('role','status');
+    const prompt='Huddle setup '+binding.bindingId+'. This is the default project chat. Reply Ready and wait for an approved assignment.';
+    open.href='codex://threads/new?path='+encodeURIComponent(binding.workspacePath)+'&prompt='+encodeURIComponent(prompt);
+    link.type='button';
+    link.onclick=async()=>{
+      link.disabled=true;
+      try{
+        const confirmed=await api('/projects/'+encodeURIComponent(binding.projectId)+'/host-projects/codex/default-thread',{method:'POST'});
+        if(!confirmed.defaultThreadId)throw new Error(confirmed.detail);
+        panel.remove();nativeProjectTerminalLinks(confirmed,mount);
+      }catch(error){status.textContent=error.message;link.disabled=false}
+    };
+    append(panel,node('h3','Codex folder access'),node('code',binding.workspacePath),
+      node('p','Review any folder permission request in Codex. Send the prefilled message there, then link the chat here.','help'),
+      open,link,status);
+    mount.append(panel);
+    return;
+  }
+  if(binding.host==='codex'&&binding.defaultThreadId){
+    const link=node('a','Open Codex chat','button-link');
+    link.href='codex://threads/'+encodeURIComponent(binding.defaultThreadId);
+    mount.append(link);
+    if(binding.kind==='desktop'){
+      const access=node('details'),review=node('a','Review in Codex','button-link');
+      review.href=link.href;
+      append(access,node('summary','Codex folder access'),node('code',binding.workspacePath),
+        node('p','Codex handles permissions for this folder.','help'),review);
+      mount.append(access);
+    }
+  }
+  let terminalMount=mount;
+  if(binding.host==='antigravity'&&binding.kind==='native'&&binding.status==='opened'&&!binding.defaultThreadId){
+    const help=node('details'),open=node('a','Open in Antigravity Desktop','button-link');
+    const check=node('button','Check for default chat'),status=node('span',undefined,'help');
+    check.type='button';status.setAttribute('role','status');
+    check.onclick=async()=>{
+      check.disabled=true;
+      try{
+        const bindings=await api('/projects/'+encodeURIComponent(binding.projectId)+'/host-projects');
+        if(!help.isConnected)return;
+        const latest=bindings.items.find(item=>item.bindingId===binding.bindingId);
+        if(latest?.defaultThreadId){help.remove();nativeProjectTerminalLinks(latest,mount)}
+        else status.textContent='Still waiting for the default chat in this project.';
+      }catch(error){status.textContent=error.message}finally{check.disabled=false}
+    };
+    const marker='Huddle setup '+binding.bindingId+'.';
+    open.href='antigravity://open?prompt='+encodeURIComponent(marker+' This is the default project chat. Reply Ready and wait for an approved assignment.');
+    append(help,node('summary','Antigravity default chat · Awaiting confirmation'),
+      check,status,node('p','To finish manually, select this project in Antigravity Desktop and send the prefilled message.','help'),open);
+    mount.append(help);
+    terminalMount=help;
+  }else if(binding.host==='antigravity'&&binding.defaultThreadId){
+    mount.append(node('span','Antigravity default chat linked','meta'));
+  }
+  for(const [sessionId,label] of [[binding.managedSessionId,binding.host==='antigravity'?'Open Antigravity CLI':'Open project terminal'],[binding.defaultChatSessionId,'Open '+nativeHostName(binding.host)+' project chat terminal']]){
     if(!sessionId)continue;
-    const link=node('a',label,'button-link');link.href=fragment('sessions',sessionId);mount.append(link);
+    const link=node('a',label,'button-link');link.href=fragment('sessions',sessionId);terminalMount.append(link);
   }
 }
 
@@ -15,38 +113,71 @@ async function nativeProjectStartupLinks(projectId,version,mount) {
   for(const binding of bindings.items||[]){
     if(nativeProjectSetupNeedsReview(binding))mount.append(node('p',nativeHostName(binding.host)+' setup needs review. '+binding.detail,'help'));
     nativeProjectTerminalLinks(binding,actions);
+    if(binding.host==='codex'&&!binding.defaultThreadId&&['opened','folder-bound'].includes(binding.status)){
+      const create=node('button','Create Codex project and chat');
+      create.type='button';
+      create.onclick=async()=>{
+        create.disabled=true;
+        try{
+          const result=await api('/projects/'+encodeURIComponent(projectId)+'/host-projects/codex/default-thread',{method:'POST'});
+          if(version!==routeVersion||!mount.isConnected)return;
+          if(result.defaultThreadId){nativeProjectTerminalLinks({...result,defaultChatSessionId:null},actions);create.remove()}
+          else notice(result.detail);
+        }catch(error){notice(error.message)}finally{create.disabled=false}
+      };
+      actions.append(create);
+    }
   }
-  if(actions.children.length)append(mount,node('p','Host terminals are separate from this shared planning thread. Follow any startup prompts in the terminal.','help'),actions);
+  if(actions.children.length)mount.append(actions);
 }
 
-function nativeProjectHostFields(hosts,initialFolder='') {
-  const element=node('div',undefined,'native-project-fields'),hostLabel=node('label','Host'),host=node('select'),choose=node('option','Choose Codex, Claude or Antigravity'),modeLabel=node('label','Action'),mode=node('select'),folderLabel=node('label','Project folder (absolute path)'),folder=node('input'),detail=node('p',undefined,'help');
-  choose.value='';host.append(choose);host.setAttribute('aria-label','Project host');mode.setAttribute('aria-label','Host project context');folder.setAttribute('aria-label','Host project folder');folder.value=initialFolder;folder.placeholder='Existing absolute folder';folderLabel.append(folder);hostLabel.append(host);modeLabel.append(mode);
-  for(const item of hosts.items){const option=node('option',item.label||nativeHostName(item.host));option.value=item.host;option.disabled=!item.canBindFolder&&!item.canCreateNativeProject;host.append(option)}
-  host.onchange=()=>{const capability=hosts.items.find(item=>item.host===host.value);mode.replaceChildren();if(capability?.canBindFolder){const option=node('option','Folder-backed context');option.value='folder';mode.append(option)}if(capability?.canCreateNativeProject){const option=node('option',capability.nativeActionLabel||(capability.host==='codex'?'Open folder in Codex':capability.host==='antigravity'?'Create Antigravity project':'Native host project'));option.value='native';mode.append(option)}mode.value=mode.options[0]?.value||'';detail.textContent=capability?(capability.detail||'Review this host’s capabilities.')+(capability.canCreateNativeProject?'':' This links a folder; it does not create a project object in the desktop app.'):''};
-  const createLabel=node('label',undefined,'remember'),createFolder=node('input');createFolder.type='checkbox';append(createLabel,createFolder,node('span','Create folder if missing'));const settings=node('div');append(settings,modeLabel,folderLabel,createLabel,detail);settings.hidden=true;const selectHost=host.onchange;host.onchange=()=>{selectHost();settings.hidden=!host.value;modeLabel.hidden=mode.options.length<2};append(element,hostLabel,settings);return {element,host,mode,folder,read(){const capability=hosts.items.find(item=>item.host===host.value),workspacePath=folder.value.trim();if(!capability||!['folder','native'].includes(mode.value))throw new Error('Choose a supported host and project context.');if(mode.value==='folder'&&(!workspacePath||!/^(?:[A-Za-z]:[\\/]|\/|\\\\)/.test(workspacePath)))throw new Error('Enter an existing absolute folder for this host project.');return {host:host.value,mode:mode.value,...(workspacePath?{workspacePath}:{}),...(createFolder.checked?{createFolder:true}:{})}}};
-}
 async function newNativeProjectPage(version) {
   const [hosts, catalog]=await Promise.all([
     api('/native-project-hosts'),
     api('/planning-participants').catch(()=>null)
   ]);
   if(version!==routeVersion)return;
-  append(view,heading('New project','Set up your project folder, choose host contexts, and start a shared planning thread.'));
-  const form=node('form',undefined,'native-project-create'),nameLabel=node('label','Project name'),name=node('input'),descriptionLabel=node('label','Description (optional)'),description=node('textarea'),folderLabel=node('label','Project folder (optional)'),folder=node('input'),fieldset=node('fieldset'),submit=node('button','Create project','primary'),status=node('p',undefined,'help'),openProject=node('a','Open project','button-link');
-  name.required=true;name.maxLength=200;name.setAttribute('aria-label','Project name');description.maxLength=4000;description.setAttribute('aria-label','Project description');folder.setAttribute('aria-label','Project folder (optional)');folder.placeholder='Absolute path on this computer';nameLabel.append(name);descriptionLabel.append(description);folderLabel.append(folder);fieldset.append(node('legend','Project hosts (optional)'));
+  const tip=text=>typeof infoTip==='function'?infoTip(text):node('span','?','info-tip');
+  append(view,heading('New project','Link a local folder and select the AI tools for this codebase.'));
+  const form=node('form',undefined,'native-project-create'),nameField=node('div',undefined,'guided-field'),nameLabel=node('label','Project name'),name=node('input'),descriptionField=node('div',undefined,'guided-field'),descriptionLabel=node('label','Description (optional)'),description=node('textarea'),folderField=node('div',undefined,'guided-field'),folderLabel=node('label','Project folder (optional)'),folder=node('input'),fieldset=node('fieldset',undefined,'host-fieldset'),hostGrid=node('div',undefined,'host-tile-grid'),submit=node('button','Create project','primary'),status=node('p',undefined,'help'),openProject=node('a','Open project','button-link');
+  name.required=true;name.maxLength=200;name.setAttribute('aria-label','Project name');name.placeholder='e.g. Billing API';
+  description.maxLength=4000;description.rows=2;description.setAttribute('aria-label','Project description');description.placeholder='Optional notes (e.g. .NET + React API)';
+  folder.setAttribute('aria-label','Project folder (optional)');folder.placeholder='e.g. C:\\projects\\billing-api';
+  nameLabel.append(name);
+  const nameExamples=node('div',undefined,'example-chips');
+  nameExamples.append(node('span','Try:','example-chips-label'));
+  for(const sample of ['Billing API','Web App','Security Review']){
+    const chip=node('button',sample,'example-chip');chip.type='button';
+    chip.onclick=()=>{if(name.readOnly)return;name.value=sample;if(name.oninput)name.oninput();name.focus()};
+    nameExamples.append(chip);
+  }
+  append(nameField,append(node('div',undefined,'field-heading-row'),nameLabel,tip('Shown in the sidebar and shared with connected models.')),nameExamples);
+  descriptionLabel.append(description);
+  append(descriptionField,descriptionLabel);
+  folderLabel.append(folder);
   const {browse,browser,close}=projectDirectoryBrowser(folder,'/local-directories',()=>{});
+  browse.className='compact-browse-btn';
   const createLabel=node('label',undefined,'remember'),createFolder=node('input');createFolder.type='checkbox';append(createLabel,createFolder,node('span','Create this folder if missing (the parent folder must exist)'));
+  const folderActions=node('div',undefined,'folder-inline-controls');
+  append(folderActions,browse,createLabel);
+  append(folderField,append(node('div',undefined,'field-heading-row'),folderLabel,tip('Local repo root. Models inspect it read-only during planning and edit or create Git worktrees here after approval.')),folderActions,browser);
+  const hostLegend=node('legend','Project hosts (optional)');
+  fieldset.append(
+    hostLegend,
+    append(node('div',undefined,'field-heading-row'),
+      node('p','Detected on this system — check to pre-link, or connect any MCP agent later.','help'),
+      tip('Checked tools are linked to your project folder automatically. Configure additional tools anytime via .llm-huddle/config.json or MCP.')
+    ),
+    hostGrid
+  );
   submit.type='submit';status.setAttribute('role','status');openProject.hidden=true;
   const planning=node('fieldset'),goalLabel=node('label','Initial planning goal'),goal=node('textarea'),skipLabel=node('label',undefined,'remember'),skip=node('input'),planningDetail=node('p',undefined,'help'),planningNote=node('p',undefined,'help');
-  goal.setAttribute('aria-label','Initial planning goal');goal.maxLength=20000;goalLabel.append(goal);
+  goal.setAttribute('aria-label','Initial planning goal');goal.maxLength=20000;goal.rows=2;goal.placeholder='e.g. Design DB schema (Claude), API & auth (Neon), and review (Codex/Astra).';goalLabel.append(goal);
   skip.type='checkbox';append(skipLabel,skip,node('span','Skip the shared planning thread for now'));
   planning.append(node('legend','Shared planning thread'));
   const participantFields=node('div');
   append(planning,skipLabel,goalLabel,participantFields,planningDetail);
   const choices=[],connected=new Set();
-  const skipTerminal=node('button','Continue without the Codex chat terminal');
-  skipTerminal.type='button';skipTerminal.hidden=true;
   const continueSetup=node('button','Continue after reviewing host setup');
   continueSetup.type='button';continueSetup.hidden=true;
   let project=null,createRequestId=crypto.randomUUID(),busy=false,folderSaved=false,threadRequest=null,reviewedSetup=false;
@@ -59,20 +190,20 @@ async function newNativeProjectPage(version) {
     const mapped=mappedHosts();
     planning.hidden=mapped.length<2;
     planningNote.hidden=selectedHosts().length<2||!planning.hidden;
-    planningNote.textContent=catalog?'Select at least two hosts with a planning participant to start a shared thread.':'Planning participants are unavailable. You can still save host contexts.';
+    planningNote.textContent=catalog?'Select two or more hosts with a registered participant to start a thread right away, or create the project first.':'Planning participants are unavailable. You can still save host contexts.';
     goalLabel.hidden=participantFields.hidden=planningDetail.hidden=skip.checked;
     goal.required=startsThread();
     for(const choice of choices)choice.participantLabel.hidden=!choice.check.checked||choice.participants.length<2;
     planningDetail.textContent=mapped.map(choice=>{
       const participant=chosenParticipant(choice);
-      if(!participant)return 'Choose a planning participant for '+nativeHostName(choice.host)+'.';
-      return participant.displayName+(participant.canConnectPlanning?' · enable planning on the configured signed-in host.':' · use the invitation in the thread.');
-    }).join(' ')+' Your approval is required before work can begin.';
+      if(!participant)return 'Choose a planning participant for '+choice.shortName+'.';
+      return participant.displayName;
+    }).join(' · ');
     if(!project)submit.textContent=startsThread()?'Create project and start planning':'Create project';
   }
 
   async function bind(choice,base) {
-    choice.state.textContent='Setting up '+nativeHostName(choice.host)+'…';
+    choice.state.textContent='Setting up '+choice.shortName+'…';
     try {
       const result=await api(base+'/host-projects/'+encodeURIComponent(choice.host),{method:'POST',body:JSON.stringify(choice.payload)});
       choice.binding=result;choice.done=true;
@@ -86,13 +217,34 @@ async function newNativeProjectPage(version) {
   }
 
   for(const capability of hosts.items) {
-    const host=capability.host, hostName=nativeHostName(host);
-    const row=node('section',undefined,'native-project-host-choice'),label=node('label',undefined,'remember'),check=node('input'),mode=node('select'),state=node('p',undefined,'help'),retry=node('button','Retry '+hostName+' setup');
-    const chatLabel=node('label',undefined,'remember'),startChat=node('input');
-    startChat.type='checkbox';chatLabel.hidden=true;
-    append(chatLabel,startChat,node('span','Start the Codex project chat in a managed terminal'));
-    const participantLabel=node('label','Planning participant for '+hostName),participant=node('select');
-    participant.setAttribute('aria-label','Planning participant for '+hostName);
+    const host=capability.host, displayLabel=nativeHostTitle(host,capability.label), shortName=nativeHostName(host), meta=nativeHostPresentation(host,capability);
+    const row=node('section',undefined,'native-project-host-choice'),headRow=node('div',undefined,'host-card-head'),label=node('label',undefined,'remember host-tile-label'),check=node('input'),titleWrap=node('span',undefined,'host-tile-title'),badges=node('div',undefined,'host-card-badges'),modeWrap=node('div',undefined,'host-mode-picker'),mode=node('select'),state=node('p',undefined,'help host-card-state'),retry=node('button','Retry '+shortName+' setup');
+    row.dataset.host=host;row.dataset.selected='false';
+    const vendorSpan=node('small',meta.vendor,'host-vendor-inline');
+    const availBadge=node('span',meta.badge,'tag host-status-pill');
+    availBadge.dataset.tone=capability.available?'positive':'neutral';
+    append(badges,availBadge,tip(meta.tip));
+    const threadLabel=node('label',shortName+' chat ID'),threadId=node('input');
+    threadId.setAttribute('aria-label',shortName+' chat ID');
+    const suggestions=node('datalist');
+    suggestions.id='mapped-chats-'+host;
+    threadId.setAttribute('list',suggestions.id);
+    threadId.placeholder='Chat UUID or choose mapped chat';
+    threadLabel.append(threadId,suggestions);threadLabel.hidden=true;
+    let loadingChats=false;
+    threadId.onfocus=async()=>{
+      if(loadingChats||suggestions.children.length)return;
+      loadingChats=true;
+      try{
+        const result=await api('/native-project-hosts/'+encodeURIComponent(host)+'/mapped-chats');
+        for(const chat of result.items){
+          const option=node('option',chat.projectName);option.value=chat.threadId;suggestions.append(option);
+        }
+      }catch(error){state.textContent='Could not load mapped chats. Paste a chat ID to continue.'}
+      finally{loadingChats=false}
+    };
+    const participantLabel=node('label','Planning participant for '+shortName),participant=node('select');
+    participant.setAttribute('aria-label','Planning participant for '+shortName);
     const participants=(catalog?.items||[]).filter(item=>!item.metered&&item.nativeHost===host);
     if(participants.length>1){const option=node('option','Choose a participant');option.value='';participant.append(option)}
     for(const item of participants){const option=node('option',item.displayName);option.value=item.agentId;participant.append(option)}
@@ -100,37 +252,46 @@ async function newNativeProjectPage(version) {
     participant.onchange=updatePlanning;
     participantLabel.append(participant);participantFields.append(participantLabel);
     check.type='checkbox';check.value=host;check.disabled=!capability.canBindFolder&&!capability.canCreateNativeProject;
-    append(label,check,node('span',capability.label||hostName));mode.setAttribute('aria-label','Project context for '+hostName);
-    if(capability.canBindFolder){const option=node('option','Folder context · opens when you start a chat');option.value='folder';mode.append(option)}
-    if(capability.canCreateNativeProject){const option=node('option',capability.nativeActionLabel||'Open native host project');option.value='native';mode.append(option)}
-    mode.value=mode.options[0]?.value||'';mode.disabled=true;retry.type='button';retry.hidden=true;
-    const choice={host,row,check,mode,state,retry,startChat,participants,participant,participantLabel,done:false,payload:null,binding:null};choices.push(choice);
+    append(label,check,node('span',displayLabel));
+    append(titleWrap,label,vendorSpan);
+    append(headRow,titleWrap,badges);
+    mode.setAttribute('aria-label','Project context for '+shortName);
+    if(capability.canBindFolder){const option=node('option','Use with project folder');option.value='folder';mode.append(option)}
+    if(capability.canCreateNativeProject){const option=node('option',capability.nativeActionLabel||'Create project and chat');option.value='native';mode.append(option)}
+    if(capability.canCreateNativeProject&&['codex','antigravity'].includes(host)){
+      const existing=node('option','Use existing chat ID');existing.value='existing';mode.append(existing);
+      if(host==='codex'){const move=node('option','Move existing chat here');move.value='move';mode.append(move)}
+    }
+    if(host==='codex'&&capability.desktopChatSetup){const option=node('option','Open in Codex Desktop');option.value='desktop';mode.append(option)}
+    const singleFolderOnly=mode.options.length<=1&&mode.options[0]?.value==='folder';
+    mode.value=mode.options[0]?.value||'';mode.hidden=true;mode.disabled=true;
+    modeWrap.hidden=true;state.hidden=true;retry.type='button';retry.hidden=true;
+    append(modeWrap,node('span','Mode','field-sublabel'),mode);
+    const choice={host,shortName,row,check,mode,state,retry,threadId,participants,participant,participantLabel,done:false,payload:null,binding:null};choices.push(choice);
     mode.onchange=()=>{
-      const wasHidden=chatLabel.hidden;
-      chatLabel.hidden=host!=='codex'||!check.checked||mode.value!=='native';
-      if(wasHidden&&!chatLabel.hidden)startChat.checked=true;
+      threadLabel.hidden=!check.checked||!['existing','move'].includes(mode.value);
+      threadId.required=!threadLabel.hidden;
     };
     check.onchange=()=>{
+      row.dataset.selected=check.checked?'true':'false';
       mode.disabled=!check.checked;
-      if(check.checked)mode.value=capability.canCreateNativeProject?'native':'folder';
+      if(check.checked)mode.value=capability.desktopChatSetup?'desktop':capability.canCreateNativeProject?'native':'folder';
+      mode.hidden=!check.checked||singleFolderOnly;
+      modeWrap.hidden=!check.checked||singleFolderOnly;
       mode.onchange();
-      const detail=host==='codex'&&!capability.canCreateNativeProject?'Codex Desktop folder opening is unavailable here. Save the folder to use with a configured Codex CLI.':capability.detail;
-      state.textContent=check.checked?(detail||'Review the selected host action.'):'';
+      state.textContent='';state.hidden=true;
       updatePlanning();
     };
     retry.onclick=()=>setup(choice);
-    append(row,label,mode);
-    if(host==='codex')append(row,chatLabel);
-    append(row,state,retry);fieldset.append(row);
+    append(row,headRow,modeWrap,threadLabel,state,retry);
+    hostGrid.append(row);
   }
-  const codex=choices.find(choice=>choice.host==='codex');
-  skipTerminal.onclick=()=>{if(busy)return;codex.startChat.checked=false;skipTerminal.hidden=true;return setup()};
+  const origBind=bind;
+  async function bindWithState(choice,base){choice.state.hidden=false;await origBind(choice,base);choice.state.hidden=!choice.state.textContent}
   continueSetup.onclick=()=>{if(busy)return;reviewedSetup=true;continueSetup.hidden=true;return setup()};
   skip.onchange=updatePlanning;
   updatePlanning();
-  const folderHelp=node('p','Selected hosts use this exact folder for project startup and new chats. Choose a separate folder for a new codebase.','help');
-  folderHelp.id='new-project-folder-help';folder.setAttribute('aria-describedby',folderHelp.id);
-  append(form,nameLabel,descriptionLabel,folderLabel,folderHelp,browse,browser,createLabel,fieldset,node('p','Folder contexts open when you start a host chat. The optional Codex chat terminal is separate from shared planning. Finish any native startup prompts yourself.','help'),planningNote,planning,status,submit,continueSetup,skipTerminal,openProject);
+  append(form,nameField,folderField,fieldset,descriptionField,planningNote,planning,status,submit,continueSetup,openProject);
   view.append(form);
   const change=()=>{if(!project)createRequestId=crypto.randomUUID()};
   name.oninput=description.oninput=change;
@@ -140,9 +301,12 @@ async function newNativeProjectPage(version) {
     if(!name.value.trim()){status.textContent='Enter a project name.';return}
     const selected=selectedHosts();
     const workspacePath=folder.value.trim();
-    if(!workspacePath&&(selected.length||createFolder.checked)){
+    if(!workspacePath&&(selected.some(choice=>choice.mode.value!=='existing')||createFolder.checked)){
       status.textContent='Enter or browse for a project folder.';
       return;
+    }
+    if(selected.some(choice=>['existing','move'].includes(choice.mode.value)&&!(/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(choice.threadId.value.trim())))){
+      status.textContent='Enter the selected chat’s UUID.';return;
     }
     const participants=startsThread()?mappedHosts().map(chosenParticipant):[];
     if(participants.length&&(!goal.value.trim()||participants.some(item=>!item))){
@@ -155,7 +319,7 @@ async function newNativeProjectPage(version) {
     try{
       if(!project){
         project=await api('/projects',{method:'POST',body:JSON.stringify({name:name.value.trim(),description:description.value.trim(),requestId:createRequestId})});
-        for(const choice of choices)choice.check.disabled=choice.mode.disabled=choice.startChat.disabled=true;
+        for(const choice of choices)choice.check.disabled=choice.mode.disabled=choice.threadId.disabled=true;
         openProject.href=fragment('project',project.projectId);
         submit.textContent='Finish project setup';
         if(participants.length)threadRequest={goal:goal.value.trim(),agentIds:participants.map(item=>item.agentId),requestId:crypto.randomUUID(),requireManualApproval:true};
@@ -169,9 +333,9 @@ async function newNativeProjectPage(version) {
         folderSaved=true;
         createFolder.disabled=true;
         openProject.hidden=false;
-        for(const choice of selected)choice.payload={mode:choice.mode.value,workspacePath:folder.value,requestId:crypto.randomUUID()};
+        for(const choice of selected)choice.payload={mode:choice.mode.value,...(['existing','move'].includes(choice.mode.value)?{threadId:choice.threadId.value.trim()}:{}),...(folder.value?{workspacePath:folder.value}:{}),requestId:crypto.randomUUID()};
       }
-      for(const choice of retryChoice?[retryChoice]:selected)if(!choice.done)await bind(choice,base);
+      for(const choice of retryChoice?[retryChoice]:selected)if(!choice.done)await bindWithState(choice,base);
       await workspaceRefreshProjects(true).catch(()=>{});
       if(!current())return;
       if(selected.some(choice=>!choice.done)){
@@ -182,19 +346,6 @@ async function newNativeProjectPage(version) {
         status.textContent='Review the setup result and inspect the host before continuing. Huddle keeps the original startup receipt.';
         continueSetup.hidden=false;
         return;
-      }
-      if(codex?.startChat.checked&&codex.payload?.mode==='native'&&['opened','confirmed'].includes(codex.binding?.status)&&!codex.binding.defaultChatSessionId){
-        try {
-          const result=await api(base+'/host-projects/codex/chats',{method:'POST',body:JSON.stringify({mode:'new',requestId:codex.payload.requestId,projectDefault:true})});
-          if(result.workflow!=='interactive-chat'||!result.sessionId)throw new Error('The host did not confirm a terminal session.');
-          codex.binding.defaultChatSessionId=result.sessionId;
-          nativeProjectTerminalLinks(codex.binding,codex.row);
-          skipTerminal.hidden=true;
-        }catch(error){
-          status.textContent='The Codex chat terminal could not be confirmed. Retry or continue to the project. '+error.message;
-          skipTerminal.hidden=false;
-          return;
-        }
       }
       if(threadRequest){
         status.textContent='Connecting planning hosts and creating the shared thread…';
@@ -221,28 +372,82 @@ async function newNativeProjectPage(version) {
   }
 }
 
-async function renderProjectHostWorkspace(project,version,section) {
+async function renderProjectHostWorkspace(project,version,section,refreshProjectLinks) {
   const body=node('div');
-  append(body,node('p','Browse or start a separate conversation in an installed app.','help'));
   section.append(body);
-  try{const [hosts,bindings,folder]=await Promise.all([api('/native-project-hosts'),api('/projects/'+encodeURIComponent(project.projectId)+'/host-projects'),api('/projects/'+encodeURIComponent(project.projectId)+'/working-folder')]);if(version!==routeVersion||!section.isConnected)return;const fields=nativeProjectHostFields(hosts,folder.workspacePath||''),save=node('button','Browse chats in this folder'),status=node('p',undefined,'help'),picker=node('div');save.type='button';save.hidden=true;append(body,fields.element,save,status,picker);let bindingItems=bindings.items||[],fingerprint='',requestId='';
-    const originalChange=fields.host.onchange;fields.host.onchange=()=>{originalChange();save.hidden=!fields.host.value;updateAction();const binding=bindingItems.find(item=>item.host===fields.host.value);fields.folder.value=binding?.workspacePath||folder.workspacePath||'';picker.replaceChildren();if(binding)renderNativeProjectChatPicker(project,binding,null,version,picker).catch(error=>status.textContent=error.message)};
-    const updateAction=()=>{const capability=hosts.items.find(item=>item.host===fields.host.value);save.textContent=fields.mode.value==='native'?(capability?.nativeActionLabel||'Run native project startup'):'Browse chats in this folder'};const invalidatePicker=()=>{picker.replaceChildren();status.textContent='Choose the action above to load chats for this folder.'};fields.folder.oninput=invalidatePicker;fields.mode.onchange=()=>{invalidatePicker();updateAction()};
-    save.onclick=async()=>{try{const selection=fields.read(),serialized=JSON.stringify(selection);if(serialized!==fingerprint){fingerprint=serialized;requestId=crypto.randomUUID()}save.disabled=fields.host.disabled=fields.mode.disabled=fields.folder.disabled=true;const binding=await api('/projects/'+encodeURIComponent(project.projectId)+'/host-projects/'+encodeURIComponent(selection.host),{method:'POST',body:JSON.stringify({...selection,host:undefined,requestId})});bindingItems=bindingItems.filter(item=>item.host!==selection.host).concat(binding);status.textContent=binding.detail||'Host folder context saved. No chat was started.';picker.replaceChildren();await renderNativeProjectChatPicker(project,binding,null,version,picker)}catch(error){status.textContent=error.message}finally{save.disabled=fields.host.disabled=fields.mode.disabled=fields.folder.disabled=false}};
-    if(bindingItems.length===1){fields.host.value=bindingItems[0].host;fields.host.onchange()}
-  }catch(error){if(version===routeVersion)empty(body,'Host chat setup is unavailable. '+error.message)}
+  const base='/projects/'+encodeURIComponent(project.projectId);
+  try{
+    const [hosts,bindings,folder]=await Promise.all([api('/native-project-hosts'),api(base+'/host-projects'),api(base+'/working-folder')]);
+    if(version!==routeVersion||!section.isConnected)return;
+    for(const app of hosts.items){
+      const binding=bindings.items.find(item=>item.host===app.host);
+      const row=node('details',undefined,'project-app'),summary=node('summary',undefined,'settings-row');
+      row.dataset.host=app.host;
+      const name=app.label||nativeHostName(app.host),state=node('span',undefined,'settings-value');
+      append(summary,node('strong',name),state);row.append(summary);body.append(row);
+      if(!binding&&!app.canBindFolder&&!app.canCreateNativeProject&&!app.desktopChatSetup){
+        state.textContent='Unavailable';row.append(node('p',app.detail||'This app is unavailable.','help'));continue;
+      }
+      const meta=nativeHostPresentation(app.host,app);
+      const setup=node('details'),setupLabel=node('summary'),mode=node('select'),folderInput=node('input');
+      const modeLabel=node('label','Connection mode'),folderLabel=node('label','Folder'),createLabel=node('label',undefined,'remember'),create=node('input');
+      const save=node('button'),status=node('p',undefined,'help'),picker=node('div');
+      mode.setAttribute('aria-label',name+' setup action');folderInput.setAttribute('aria-label',name+' project folder');
+      folderInput.placeholder='e.g. C:\\projects\\my-app';
+      function option(value,label){const item=node('option',label);item.value=value;mode.append(item)}
+      if(app.canBindFolder)option('folder','Bind to project folder');
+      if(app.canCreateNativeProject)option('native',app.nativeActionLabel||'Create project and chat');
+      if(app.desktopChatSetup)option('desktop','Set up in Codex Desktop');
+      mode.value=mode.options[0]?.value||'';modeLabel.hidden=mode.options.length<2;
+      create.type='checkbox';save.type='button';status.setAttribute('role','status');
+      modeLabel.append(mode);folderLabel.append(folderInput);append(createLabel,create,node('span','Create folder if missing'));
+      append(setup,setupLabel,modeLabel,folderLabel,createLabel,save);append(row,setup,status,picker);
+      mode.onchange=()=>{save.textContent=Array.from(mode.options).find(item=>item.value===mode.value)?.textContent||'Save'};
+      mode.onchange();
+      let saved=binding,fingerprint='',requestId='';
+      function showBinding(){
+        state.textContent=saved?(nativeProjectSetupNeedsReview(saved)?'Review setup':'In project'):'Set up';
+        setupLabel.textContent=saved?'Change app setup':'Project setup';
+        setup.hidden=mode.options.length===0;setup.open=!saved;folderInput.value=saved?.workspacePath||folder.workspacePath||'';
+      }
+      function loadChats(){
+        picker.replaceChildren();
+        if(saved)renderNativeProjectChatPicker(project,saved,version,picker).catch(error=>{status.textContent=error.message});
+      }
+      showBinding();
+      row.ontoggle=()=>{if(row.open)loadChats()};
+      save.onclick=async()=>{
+        try{
+          const workspacePath=folderInput.value.trim();
+          if(mode.value==='folder'&&!/^(?:[A-Za-z]:[\\/]|\/|\\\\)/.test(workspacePath))throw new Error('Enter an absolute project folder.');
+          const payload={mode:mode.value,...(workspacePath?{workspacePath}:{}),...(create.checked?{createFolder:true}:{})};
+          const serialized=JSON.stringify(payload);
+          if(serialized!==fingerprint){fingerprint=serialized;requestId=crypto.randomUUID()}
+          save.disabled=mode.disabled=folderInput.disabled=create.disabled=true;
+          saved=await api(base+'/host-projects/'+encodeURIComponent(app.host),{method:'POST',body:JSON.stringify({...payload,requestId})});
+          if(version!==routeVersion||!row.isConnected)return;
+          create.checked=false;showBinding();status.textContent=saved.detail||'';loadChats();refreshProjectLinks();
+        }catch(error){status.textContent=error.message}
+        finally{save.disabled=mode.disabled=folderInput.disabled=create.disabled=false}
+      };
+    }
+  }catch(error){if(version===routeVersion)empty(body,'App chats could not be loaded. '+error.message)}
 }
 
-async function renderNativeProjectChatPicker(project,binding,catalog,version,mount) {
+async function renderNativeProjectChatPicker(project,binding,version,mount) {
   const panel=node('section',undefined,'native-chat-picker'),status=node('p','Loading host chat metadata…','help');panel.append(status);mount.append(panel);const current=()=>version===routeVersion&&signedIn&&panel.isConnected,base='/projects/'+encodeURIComponent(project.projectId)+'/host-projects/'+encodeURIComponent(binding.host)+'/chats';
-  nativeProjectTerminalLinks(binding,panel);
-  if(binding.workspacePath)panel.append(node('code','Host chat folder: '+binding.workspacePath));if(binding.detail)panel.append(node('p',binding.detail,'help'));if(binding.kind==='native'&&!binding.nativeProjectId)panel.append(node('p','Native project startup was requested; a native project ID has not been confirmed.','meta'));
-  const result=await api(base);if(!current())return;status.textContent=result.detail||'Select a chat explicitly or start a new interactive chat.';panel.append(node('p','Opening a supported chat starts the interactive host terminal using its current login. No prompt is sent. Host permissions may appear. This does not connect planning or approve work.','help'));
-  const searchLabel=node('label','Find a host chat'),search=node('input'),chatLabel=node('label','Existing host chat'),chats=node('select'),preview=node('section',undefined,'native-chat-choice'),actions=node('div',undefined,'planning-participant-actions'),start=node('button','Start new '+nativeHostName(binding.host)+' chat'),open=node('button','Open selected '+nativeHostName(binding.host)+' chat');search.type='search';search.placeholder='Search titles and summaries';search.setAttribute('aria-label','Find a host chat');chats.setAttribute('aria-label','Existing host chat');searchLabel.append(search);chatLabel.append(chats);start.type=open.type='button';start.disabled=!result.canStartNew;open.disabled=true;append(actions,start,open);append(panel,searchLabel,chatLabel,preview,actions);
-  const labelFor=item=>item.title||item.summary||(item.preview?'Preview: '+item.preview:item.label)||'Untitled chat';const items=result.items||[],counts=new Map();for(const item of items){const title=labelFor(item);counts.set(title,(counts.get(title)||0)+1)}let selection='',fingerprint='',requestId='',busy=false;
+  const result=await api(base);if(!current())return;const items=result.items||[];
+  if(!items.length&&!result.canStartNew){
+    status.textContent=binding.host==='antigravity'&&binding.kind==='native'&&binding.status==='opened'&&!binding.defaultThreadId
+      ? 'Antigravity is waiting for its default chat.' : result.detail;
+    return;
+  }
+  status.textContent=result.canStartNew?'':result.detail;
+  const searchLabel=node('label','Find a host chat'),search=node('input'),chatLabel=node('label','Existing host chat'),chats=node('select'),preview=node('section',undefined,'native-chat-choice'),actions=node('div',undefined,'planning-participant-actions'),start=node('button','Start new '+nativeHostName(binding.host)+' chat'),open=node('button','Open selected '+nativeHostName(binding.host)+' chat');search.type='search';search.placeholder='Search titles and summaries';search.setAttribute('aria-label','Find a host chat');chats.setAttribute('aria-label','Existing host chat');searchLabel.append(search);chatLabel.append(chats);start.type=open.type='button';start.disabled=!result.canStartNew;open.disabled=true;if(result.canStartNew)actions.append(start);if(items.length&&result.canOpenExisting)actions.append(open);if(items.length)append(panel,searchLabel,chatLabel,preview);panel.append(actions);
+  const labelFor=item=>item.title||item.summary||(item.preview?'Preview: '+item.preview:item.label)||'Untitled chat';const counts=new Map();for(const item of items){const title=labelFor(item);counts.set(title,(counts.get(title)||0)+1)}let selection='',fingerprint='',requestId='',busy=false;
   function showSelection(){selection=chats.value;const item=items.find(item=>item.nativeId===selection);preview.replaceChildren();open.disabled=busy||!item||!result.canOpenExisting;if(item){append(preview,node('strong',item.title||item.label||'Untitled chat'),node('p',item.summary?'Host summary: '+item.summary:item.preview?'Metadata preview: '+item.preview:'No summary available.','help'),node('code',item.nativeId),node('p',(item.provenance||'Host metadata')+(item.lastActiveUtc?' · '+date(item.lastActiveUtc):''),'meta'))}else empty(preview,items.length?'Choose the exact chat to open.':'No matching host chats were found for this project folder.');}
   function filter(){const previous=selection,query=search.value.trim().toLowerCase();chats.replaceChildren();const placeholder=node('option','Choose an existing chat');placeholder.value='';chats.append(placeholder);for(const item of items.filter(item=>[item.title,item.label,item.summary,item.preview,item.nativeId].join(' ').toLowerCase().includes(query))){const title=labelFor(item),option=node('option',title.slice(0,90)+(counts.get(title)>1?' · '+item.nativeId.slice(0,8):''));option.value=item.nativeId;chats.append(option)}chats.value=Array.from(chats.options).some(option=>option.value===previous)?previous:'';showSelection()}
-  search.oninput=filter;chats.onchange=showSelection;filter();if(!result.canStartNew&&!result.canOpenExisting)panel.append(node('p','This host does not support interactive chat opening here. Listed planning-only metadata is not an interactive destination.','help'));
+  search.oninput=filter;chats.onchange=showSelection;filter();
   async function launch(mode){if(busy)return;if(mode==='existing'&&!selection)return;const body={mode,...(mode==='existing'?{nativeId:selection}:{})},serialized=JSON.stringify(body);if(serialized!==fingerprint){fingerprint=serialized;requestId=crypto.randomUUID()}busy=true;start.disabled=open.disabled=true;try{const value=await api(base,{method:'POST',body:JSON.stringify({...body,requestId})});if(!current())return;if(value.workflow!=='interactive-chat'||!value.sessionId)throw new Error('The host did not confirm an interactive chat session. No delivery or planning reply is inferred.');location.hash=fragment('sessions',value.sessionId)}catch(error){if(current())status.textContent=error.message}finally{busy=false;if(current()){start.disabled=!result.canStartNew;showSelection()}}}
   start.onclick=()=>launch('new');open.onclick=()=>launch('existing');
 }

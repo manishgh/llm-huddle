@@ -30,10 +30,16 @@ internal static class PlanningHuddlesCli
         var signedIn = false;
         try
         {
-            if (!Flag(await Request(http, "/api/dashboard/setup"), "configured"))
-            { await output.WriteLineAsync("Choose a dashboard password locally before signing in."); return 1; }
-            await Request(http, "/api/dashboard/login", new { password = readPassword("Dashboard password: "), rememberMe = false });
-            signedIn = true;
+            http.DefaultRequestHeaders.Add("X-Huddle-Desktop", "1");
+            var setup = await Request(http, "/api/dashboard/setup");
+            var localDesktop = setup.TryGetProperty("localDesktop", out var local) && local.GetBoolean();
+            if (!localDesktop)
+            {
+                if (!Flag(setup, "configured"))
+                { await output.WriteLineAsync("Choose a dashboard password locally before signing in."); return 1; }
+                await Request(http, "/api/dashboard/login", new { password = readPassword("Dashboard password: "), rememberMe = false });
+                signedIn = true;
+            }
             await output.WriteLineAsync("Goal-first huddles: projects, use [PROJECT], participants, start, list, read [HUDDLE], approve [HUDDLE], request-changes [HUDDLE], stop [HUDDLE], quit.");
             await Shell(http, input, output, error); return 0;
         }
@@ -114,10 +120,10 @@ internal static class PlanningHuddlesCli
     {
         var catalog = await ShowCatalog(http, output); var items = catalog.GetProperty("items").EnumerateArray().Select(i => i.Clone()).ToArray();
         if (items.Length < 2) { await output.WriteLineAsync("Two distinct available participants are required."); return; }
-        var choice = await Prompt(input, output, "Two or three participant numbers or IDs, comma-separated (blank cancels): ");
+        var choice = await Prompt(input, output, "Two to eight participant numbers or IDs, comma-separated (blank cancels): ");
         if (string.IsNullOrWhiteSpace(choice)) return;
         var selections = choice.Split(',', StringSplitOptions.TrimEntries);
-        if (selections.Length is < 2 or > 3) { await output.WriteLineAsync("Choose exactly two or three distinct participants. No huddle was started."); return; }
+        if (selections.Length is < 2 or > 8) { await output.WriteLineAsync("Choose between two and eight distinct participants. No huddle was started."); return; }
         var selected = selections.Select(value => Find(items, "agentId", value)).ToArray();
         if (selected.Any(item => item is null) || selected.Select(item => Id(item!.Value, "agentId")).Distinct(StringComparer.Ordinal).Count() != selections.Length)
         { await output.WriteLineAsync("Invalid or duplicate participant selection. No huddle was started."); return; }

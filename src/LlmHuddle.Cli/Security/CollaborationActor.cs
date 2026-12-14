@@ -80,7 +80,8 @@ public static class AgentToolPolicy
     private static bool Allowed(string name) => name == "huddle_register" ||
         name.StartsWith("huddle_collab_", StringComparison.Ordinal) ||
         name.StartsWith("huddle_chat_", StringComparison.Ordinal) ||
-        name.StartsWith("huddle_plan_", StringComparison.Ordinal);
+        name.StartsWith("huddle_plan_", StringComparison.Ordinal) ||
+        name is "huddle_blackboard_put" or "huddle_blackboard_get";
 
     public static IMcpServerBuilder WithHuddleAgentPolicy(this IMcpServerBuilder server) =>
         server.WithRequestFilters(filters =>

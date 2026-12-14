@@ -1,0 +1,72 @@
+{
+  "codexProgressGrants": [],
+  "managedCliProviders": [
+    {
+      "providerId": "claude",
+      "displayName": "Claude CLI",
+      "command": "claude",
+      "arguments": []
+    },
+    {
+      "providerId": "codex",
+      "displayName": "Codex CLI",
+      "command": "codex",
+      "arguments": []
+    },
+    {
+      "providerId": "gemini",
+      "displayName": "Gemini CLI",
+      "command": "gemini",
+      "arguments": []
+    }
+  ],
+  "planningApiProfiles": {
+    "api-openai": "openai-api",
+    "api-anthropic": "anthropic-api",
+    "api-gemini": "gemini-api"
+  },
+  "profiles": {
+    "anthropic-api": {
+      "profileId": "anthropic-api",
+      "cacheRevision": "1",
+      "kind": "anthropic",
+      "family": "Claude",
+      "modelId": "claude-sonnet-4-5",
+      "billing": "MeteredApi",
+      "endpointUrl": "https://api.anthropic.com/v1/messages",
+      "apiKeyEnvVar": "ANTHROPIC_API_KEY",
+      "inputUsdPerMillion": 3.00,
+      "cachedInputUsdPerMillion": 0.30,
+      "cacheWriteUsdPerMillion": 3.75,
+      "outputUsdPerMillion": 15.00
+    },
+    "openai-api": {
+      "profileId": "openai-api",
+      "cacheRevision": "1",
+      "kind": "openai-compatible",
+      "family": "CodexGpt",
+      "modelId": "gpt-5",
+      "billing": "MeteredApi",
+      "endpointUrl": "https://api.openai.com/v1/chat/completions",
+      "apiKeyEnvVar": "OPENAI_API_KEY",
+      "inputUsdPerMillion": 2.50,
+      "cachedInputUsdPerMillion": 1.25,
+      "cacheWriteUsdPerMillion": 2.50,
+      "outputUsdPerMillion": 10.00
+    },
+    "gemini-api": {
+      "profileId": "gemini-api",
+      "cacheRevision": "1",
+      "kind": "gemini",
+      "family": "Gemini",
+      "modelId": "gemini-2.5-pro",
+      "billing": "MeteredApi",
+      "endpointUrl": "https://generativelanguage.googleapis.com/v1beta",
+      "apiKeyEnvVar": "GEMINI_API_KEY",
+      "inputUsdPerMillion": 1.25,
+      "cachedInputUsdPerMillion": 0.125,
+      "cacheWriteUsdPerMillion": 1.25,
+      "outputUsdPerMillion": 10.00
+    }
+  }
+}

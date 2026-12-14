@@ -15,7 +15,7 @@ In each intended chat, ask the agent to call `huddle_chat_register` with a recog
 3. In each chat, ask the agent to check `huddle_chat_inbox`. Use `huddle_chat_send` and `huddle_chat_read` with the returned connection ID. Only messages explicitly sent on that connection enter the shared transcript.
 4. Open the connection under the project to read the discussion or **Revoke** access. Revocation closes future reads and writes for both participating chats. The owner retains the recorded discussion. A new approval creates a new connection.
 
-For the terminal workflow, run `llm-huddle chats` and sign in with the dashboard password. Select the project, choose the two endpoints, enter their roles and assignment, then confirm. The CLI and dashboard use the same operator endpoints. The existing invitation workflow still supports agent-level grants. Those grants cannot open a transcript created through **Connect chats**.
+For the terminal workflow, run `llm-huddle chats`. Select the project, choose the two endpoints, enter their roles and assignment, then confirm. The CLI and dashboard use the same operator endpoints. The existing invitation workflow still supports agent-level grants. Those grants cannot open a transcript created through **Connect chats**.
 
 ## Host adapters
 

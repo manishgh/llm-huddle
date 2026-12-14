@@ -2,7 +2,7 @@
 const fs=require('node:fs'),path=require('node:path'),http=require('node:http'),assert=require('node:assert/strict');
 const {chromium}=require(process.env.HUDDLE_PLAYWRIGHT_PATH||'playwright-core');
 const root=path.resolve(__dirname,'../..'),assets=path.join(root,'src/LlmHuddle.Cli/Server/DashboardAssets');
-const html=fs.readFileSync(path.join(root,'src/LlmHuddle.Cli/Server/CollaborationDashboard.cs'),'utf8').match(/private const string Html = """\r?\n([\s\S]*?)\r?\n""";/)[1];
+const html=fs.readFileSync(path.join(root,'src/LlmHuddle.Cli/Server/DashboardAssets/index.html'),'utf8');
 const projects=Array.from({length:65},(_,n)=>({projectId:'p'+n,name:'Project '+n,kind:'Implementation'}));let huddles=[],writes=0;
 const server=http.createServer((request,response)=>{
  const url=new URL(request.url,'http://fixture');if(request.method!=='GET')writes++;

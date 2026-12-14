@@ -8,7 +8,7 @@ Use the dashboard to switch sessions, view two terminals side by side, send keys
 
 ### From a terminal
 
-Run `llm-huddle sessions` and enter your dashboard password. The following commands run inside the session manager.
+Run `llm-huddle sessions`. The following commands run inside the session manager.
 
 | Command | Action |
 | --- | --- |

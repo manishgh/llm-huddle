@@ -164,7 +164,7 @@ public sealed class PtyManagedSessionManager : IManagedSessionManager
         if(purpose is NativeManagedLaunch.CodexChatResume or NativeManagedLaunch.ClaudeChatResume or NativeManagedLaunch.AntigravityChatResume&&Guid.TryParse(nativeId,out var parsedId))nativeId=parsedId.ToString("D");
         var host=purpose switch {NativeManagedLaunch.CodexChatNew or NativeManagedLaunch.CodexChatResume=>"codex",
             NativeManagedLaunch.ClaudeChatNew or NativeManagedLaunch.ClaudeChatResume=>"claude",NativeManagedLaunch.AntigravityProjectNew or NativeManagedLaunch.AntigravityChatNew or NativeManagedLaunch.AntigravityChatResume=>"antigravity",_=>throw new ArgumentException("Unsupported native launch.")};
-        var arguments=NativeArguments(purpose,nativeId);
+        var arguments=NativeArguments(purpose,nativeId,requestId);
         ManagedCliProvider provider;
         if(host=="antigravity")provider=new("antigravity","Antigravity","agy",arguments);
         else
@@ -175,16 +175,21 @@ public sealed class PtyManagedSessionManager : IManagedSessionManager
         var resumeId=purpose is NativeManagedLaunch.CodexChatResume or NativeManagedLaunch.ClaudeChatResume or NativeManagedLaunch.AntigravityChatResume?nativeId:null;
         return StartCoreAsync(ownerUserId,host,name,requestId,columns,rows,ct,provider,workspace,new {purpose,workspace,nativeId},resumeId);
     }
-    internal static IReadOnlyList<string> NativeArguments(NativeManagedLaunch purpose,string? nativeId)
+    internal static IReadOnlyList<string> NativeArguments(NativeManagedLaunch purpose,string? nativeId,string? requestId=null)
     {
         var resume=purpose is NativeManagedLaunch.CodexChatResume or NativeManagedLaunch.ClaudeChatResume or NativeManagedLaunch.AntigravityChatResume;
         if(resume){if(!Guid.TryParse(nativeId,out var uuid))throw new ArgumentException("Use a verified native chat UUID.");nativeId=uuid.ToString("D");}
         else if(purpose==NativeManagedLaunch.AntigravityChatNew)
         {if(nativeId is not null&&(string.IsNullOrWhiteSpace(nativeId)||nativeId.Length>128||nativeId.Any(c=>!char.IsAsciiLetterOrDigit(c)&&c is not ('-' or '_'))))throw new ArgumentException("Use a confirmed native project ID.");}
         else if(nativeId is not null)throw new ArgumentException("New launches cannot select an existing chat.");
+        var marker = requestId?.StartsWith("host-project-", StringComparison.Ordinal) == true
+            && Guid.TryParseExact(requestId[13..], "N", out var bindingId) ? $"Huddle setup {bindingId:N}. " : "";
         return purpose switch {NativeManagedLaunch.CodexChatNew or NativeManagedLaunch.ClaudeChatNew=>[],
             NativeManagedLaunch.CodexChatResume=>["resume",nativeId!],NativeManagedLaunch.ClaudeChatResume=>["--resume",nativeId!],
-            NativeManagedLaunch.AntigravityProjectNew=>["--new-project"],NativeManagedLaunch.AntigravityChatNew=>nativeId is null?[]:["--project="+nativeId],
+            NativeManagedLaunch.AntigravityProjectNew=>["--new-project","--prompt-interactive",marker+"This is the default Huddle project chat. Reply Ready and wait for an approved assignment."],
+            NativeManagedLaunch.AntigravityChatNew=>nativeId is null?[]:["--project="+nativeId,"--prompt-interactive",marker.Length > 0
+                ? marker+"This is the default Huddle project chat. Reply Ready and wait for an approved assignment."
+                : "This is a new Huddle project chat. Reply Ready and wait for an approved assignment."],
             NativeManagedLaunch.AntigravityChatResume=>["--conversation="+nativeId],_=>throw new ArgumentException("Unsupported native launch.")};
     }
     private async Task<ManagedSessionInfo> StartCoreAsync(string ownerUserId,string providerId,string name,string requestId,

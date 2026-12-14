@@ -34,7 +34,7 @@ public sealed partial class NativeDestinationStore
     private static List<NativeDestination> ReadProjectDefaults(SqliteConnection db,SqliteTransaction tx,string project,IReadOnlyList<string> members,DateTimeOffset asOf)
     {
         var result=new List<NativeDestination>();
-        foreach(var agent in members.Distinct(StringComparer.Ordinal).Take(3))
+        foreach(var agent in members.Distinct(StringComparer.Ordinal).Take(PlanningHuddleStore.MaxParticipants))
         {
             using var cmd=db.CreateCommand();cmd.Transaction=tx;
             cmd.CommandText="SELECT value FROM native_project_destination_versions WHERE project=$p AND agent=$a AND created_ticks<=$ticks ORDER BY created_ticks DESC,sequence DESC LIMIT 1";

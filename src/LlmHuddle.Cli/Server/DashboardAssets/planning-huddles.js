@@ -1,16 +1,29 @@
 'use strict';
 let planningRefreshCleanup=()=>{};
 const planningPendingDestinations=new Map();
+const PLANNING_MANAGED_HOSTS=['codex','antigravity','claude','gemini','agy'];
 function planningScopedRoute(value,projectId,huddleId,agentId){return(value.planningRoutes||[]).find(route=>route.agentId===agentId&&route.projectId===projectId&&route.huddleId===huddleId)}
 function planningDeliveryLabel(receipt){return({attempted:'Delivery attempted · awaiting receipt',accepted:'Host accepted delivery · awaiting agent reply',failed:'Delivery failed',uncertain:'Delivery uncertain · no reply confirmed'})[String(receipt?.status||'').toLowerCase()]||'Delivery status unavailable'}
 
 function planningNativeHostId(participant) {
-  if(participant.nativeHost)return participant.nativeHost;
-  const id=(participant.managedProviderId||participant.agentId||'').toLowerCase();
-  return id.includes('codex')?'codex':id.includes('gemini')||id.includes('carbon')||id.includes('antigravity')?'antigravity':id.includes('claude')?'claude':null;
+  if(participant?.nativeHost)return String(participant.nativeHost).toLowerCase();
+  const id=[participant?.managedProviderId,participant?.family,participant?.agentId].filter(Boolean).join(' ').toLowerCase();
+  return id.includes('codex')||id.includes('astra')||id.includes('openai')||id.includes('gpt')?'codex':id.includes('agy')?'agy':id.includes('antigravity')||id.includes('carbon')?'antigravity':id.includes('gemini')||id.includes('neon')||id.includes('google')?'gemini':id.includes('claude')||id.includes('opus')||id.includes('sonnet')||id.includes('haiku')||id.includes('anthropic')?'claude':null;
+}
+function planningProviderLabel(agentId,info) {
+  if(info?.metered)return 'API';
+  const host=info?planningNativeHostId(info):null;
+  const raw=[info?.family,info?.managedProviderId,host,agentId].filter(Boolean).join(' ').toLowerCase();
+  if(raw.includes('claude')||raw.includes('opus')||raw.includes('sonnet')||raw.includes('haiku')||raw.includes('anthropic'))return 'Claude';
+  if(raw.includes('gemini')||raw.includes('neon')||raw.includes('carbon')||raw.includes('antigravity')||raw.includes('agy')||raw.includes('google'))return 'Gemini';
+  if(raw.includes('codex')||raw.includes('astra')||raw.includes('openai')||raw.includes('gpt')||raw.includes('o3'))return 'OpenAI';
+  return host?nativeHostName(host):'';
+}
+function workspaceModeLabel(mode) {
+  return ({auto:'Auto',worktree:'Git Worktrees','shared-leases':'Shared Folder + Path Leases',sequential:'Sequential'})[String(mode||'auto').toLowerCase()]||'Auto';
 }
 function threadName(id, label) {
-  return id === 'carbon' && (!label || /^(?:gemini · )?carbon$/i.test(label)) ? 'Carbon' : label || id;
+  return label || agentName(id);
 }
 
 function threadExcerpt(text, limit) {
@@ -21,16 +34,18 @@ function threadExcerpt(text, limit) {
   return (prefix.replace(/\s+\S*$/, '') || prefix) + '…';
 }
 
-function planningConnectionsPanel(projectId,participants,version,autoPoll=false,huddleId=null,onChange=()=>{}) {
+function planningConnectionsPanel(projectId,participants,version,autoPoll=false,huddleId=null,onChange=()=>{},onMakeLeader=null) {
   const element=node('section',undefined,'planning-connections'+(huddleId?' planning-participants-unified':'')),list=node('div'),note=node('p',undefined,'help'),emptyNote=node('p','Select a native participant above to connect its planning host.','help'),rows=new Map();let flight=null,timer=null,mutation=0,pendingWrites=0,snapshot=null,project=null;
   const quickConnections=node('div',undefined,'planning-quick-connections');
   let connectionsLoaded=false;
   append(element,node('h3',huddleId?'Participants':'Connect for planning'),note,list,emptyNote);
   if(huddleId)element.append(quickConnections);
   const current=()=>signedIn&&version===routeVersion&&element.isConnected;
-  const candidates=huddleId?participants:participants.filter(item=>!item.metered&&['codex','antigravity'].includes(planningNativeHostId(item)));
-  for(const info of candidates){const name=huddleId?threadName(info.agentId,info.displayName):info.displayName||info.agentId,managed=!info.metered&&['codex','antigravity'].includes(planningNativeHostId(info)),row=node('details',undefined,'planning-participant-row'),summary=node('summary'),status=node('span','Checking connection…','planning-readiness'),agreement=node('span',undefined,'planning-agreement'),content=node('div',undefined,'planning-participant-detail'),role=node('p',undefined,'help'),detail=node('p',undefined,'help'),scope=node('p',undefined,'meta'),heartbeat=node('p',undefined,'meta'),receiptText=node('p',undefined,'help'),history=node('p',undefined,'meta'),earlier=node('p',undefined,'help'),remaining=node('p',undefined,'meta'),error=node('p',undefined,'help'),actions=node('div',undefined,'planning-participant-actions'),connect=node('button','Connect '+name+' for planning'),disconnect=node('button','Disconnect '+name),manual=node('details'),invitation=node('pre'),copy=node('button','Copy invitation'),metadata=node('details'),nativeId=node('code');let record=null,busy=false;
-    const setupLink=managed&&planningNativeHostId(info)==='antigravity'?node('a','Set up the Antigravity planning bridge','help'):null;
+  const candidates=huddleId?participants:participants.filter(item=>!item.metered&&PLANNING_MANAGED_HOSTS.includes(planningNativeHostId(item)));
+  for(const info of candidates){const name=huddleId?threadName(info.agentId,info.displayName):info.displayName||info.agentId,hostId=planningNativeHostId(info),managed=!info.metered&&PLANNING_MANAGED_HOSTS.includes(hostId),row=node('details',undefined,'planning-participant-row'),summary=node('summary'),leaderBadge=huddleId?node('span','👑 Leader','leader-crown-badge'):null,status=node('span','Checking connection…','planning-readiness'),agreement=node('span',undefined,'planning-agreement'),content=node('div',undefined,'planning-participant-detail'),providerText=planningProviderLabel(info.agentId,info),providerPill=huddleId&&providerText?node('span',providerText,'provider-pill'):null,role=node('p',undefined,'help'),leasesNote=node('p',undefined,'participant-path-leases'),detail=node('p',undefined,'help'),scope=node('p',undefined,'meta'),heartbeat=node('p',undefined,'meta'),receiptText=node('p',undefined,'help'),history=node('p',undefined,'meta'),earlier=node('p',undefined,'help'),remaining=node('p',undefined,'meta'),error=node('p',undefined,'help'),actions=node('div',undefined,'planning-participant-actions'),connect=node('button','Connect '+name+' for planning'),disconnect=node('button','Disconnect '+name),makeLeader=huddleId?node('button','Make leader'):null,manual=node('details'),invitation=node('pre'),copy=node('button','Copy invitation'),metadata=node('details'),nativeId=node('code');let record=null,busy=false,leaderBusy=false;
+    if(leaderBadge)leaderBadge.hidden=true;
+    leasesNote.hidden=true;
+    const setupLink=managed&&hostId==='antigravity'?node('a','Set up the Antigravity planning bridge','help'):null;
     const waitingLink=setupLink&&huddleId?node('a',name+' is waiting for Antigravity','help'):null;
     for(const link of [setupLink,waitingLink].filter(Boolean)){
       link.href='https://github.com/manishgh/llm-huddle/blob/main/docs/automatic-replies.md#configure-the-antigravity-bridge-once';
@@ -38,11 +53,23 @@ function planningConnectionsPanel(projectId,participants,version,autoPoll=false,
     }
     if(setupLink)content.append(setupLink);
     if(waitingLink){waitingLink.title='Antigravity planning bridge setup';quickConnections.append(waitingLink)}
-    row.dataset.agentId=info.agentId;status.setAttribute('role','status');agreement.hidden=!huddleId;connect.type=disconnect.type=copy.type='button';connect.disabled=true;disconnect.hidden=true;append(summary,append(node('span',undefined,'planning-participant-summary'),node('strong',name),...(huddleId?[]:[status,agreement])));append(metadata,node('summary','Connection ID'),nativeId);metadata.hidden=true;append(manual,node('summary','Invitation text'),invitation);manual.hidden=true;
-    if(huddleId)append(content,node('strong',info.displayName||name),status,agreement);
-    append(content,role,detail,receiptText,history,earlier,remaining);if(managed){content.append(node('p','Uses your signed-in '+name+' account for this project’s planning. Host billing applies. Work needs your approval.','help'));append(content,scope,heartbeat);if(huddleId)append(quickConnections,connect,error);else{content.append(error);actions.append(connect)}actions.append(disconnect)}else content.append(node('p',info.metered?'API planning uses your approved budget.':'Manual host: copy the invitation into its chat.','help'));
+    row.dataset.agentId=info.agentId;status.setAttribute('role','status');agreement.hidden=!huddleId;connect.type=disconnect.type=copy.type='button';if(makeLeader){makeLeader.type='button';makeLeader.hidden=true}connect.disabled=true;disconnect.hidden=true;append(summary,append(node('span',undefined,'planning-participant-summary'),node('strong',name),...(leaderBadge?[leaderBadge]:[]),...(huddleId?[]:[status,agreement])));append(metadata,node('summary','Connection ID'),nativeId);metadata.hidden=true;append(manual,node('summary','Invitation text'),invitation);manual.hidden=true;
+    if(huddleId)append(content,append(node('div',undefined,'planning-participant-actions'),node('strong',info.displayName||name),providerPill),status,agreement);
+    append(content,role,leasesNote,detail,receiptText,history,earlier,remaining);if(managed){content.append(node('p','Uses your signed-in '+name+' account for this project’s planning. Host billing applies. Work needs your approval.','help'));append(content,scope,heartbeat);if(huddleId)append(quickConnections,connect,error);else{content.append(error);actions.append(connect)}actions.append(disconnect)}else content.append(node('p',info.metered?'API planning uses your approved budget.':'Manual host: copy the invitation into its chat.','help'));
+    if(makeLeader)actions.append(makeLeader);
     if(huddleId&&!info.metered)actions.append(copy);append(content,actions,metadata,manual);append(row,summary,content);list.append(row);
     const render=value=>{record=value||null;const enabled=Boolean(record?.enabled),h=snapshot?.huddle,participant=h?.participants.find(item=>item.agentId===info.agentId),terminal=h&&['Stopped','Expired','Revoked'].includes(h.state),route=h?planningScopedRoute(snapshot,projectId,huddleId,info.agentId):null,ready=!terminal&&(record?.ready===true||route?.ready===true);actions.hidden=Boolean(terminal);connect.hidden=enabled||info.canConnectPlanning===false||Boolean(terminal)||Boolean(huddleId&&(ready||!connectionsLoaded));if(connect.hidden&&document.activeElement===connect)summary.focus();disconnect.hidden=!enabled||Boolean(terminal);connect.disabled=disconnect.disabled=busy;
+      const isLeader=Boolean(h&&h.leaderAgentId===info.agentId);
+      if(leaderBadge)leaderBadge.hidden=!isLeader;
+      row.dataset.leader=isLeader?'true':'false';
+      if(makeLeader){
+        const meteredBlocked=Boolean((info.metered||String(info.agentId).startsWith('api-'))&&h?.participants.some(p=>!String(p.agentId).startsWith('api-')));
+        makeLeader.hidden=!h||Boolean(terminal)||isLeader||meteredBlocked||!onMakeLeader;
+        makeLeader.disabled=busy||leaderBusy;
+      }
+      const leases=h?.pathLeases?.[info.agentId];
+      leasesNote.hidden=!Array.isArray(leases)||!leases.length;
+      leasesNote.textContent=!leasesNote.hidden?'Path leases: '+leases.join(', '):'';
       const needsBridge=enabled&&!ready&&!terminal;
       const missingProposal=participant&&!(participant.role&&participant.contribution);
       if(waitingLink){
@@ -55,6 +82,7 @@ function planningConnectionsPanel(projectId,participants,version,autoPoll=false,
       role.hidden=!h;role.textContent=participant?.role?'Proposed role: '+participant.role:'No role proposed yet';const accepted=participant?.acceptedRevision===h?.revision&&Boolean(h),hasReply=Boolean(participant?.role||participant?.contribution||participant?.discussionCount);agreement.textContent=accepted?'Accepted revision '+h.revision:hasReply?'Replied · agreement pending':'Awaiting reply';agreement.dataset.tone=accepted?'accepted':'neutral';const receipt=h&&route?.lastDelivery&&route.lastDelivery.revision===h.revision&&route.lastDelivery.mode!=='antigravity-approved'?route.lastDelivery:null;receiptText.hidden=!receipt;receiptText.textContent=receipt?planningDeliveryLabel(receipt):'';history.textContent=terminal?'This huddle is closed.':participant?.lastActiveUtc?'Last reply: '+date(participant.lastActiveUtc):'';earlier.textContent=participant?.acceptedRevision!=null&&!accepted?'Accepted an earlier revision; current revision '+h.revision+' still needs acceptance.':'';remaining.textContent=Number.isFinite(participant?.remainingContributions)?participant.remainingContributions+' participant contributions remaining':'';manual.hidden=!h||info.metered||terminal;if(h&&project&&participant)invitation.textContent=planningInvitation(project,h,participant);
     };
     async function decide(enabled){if(busy)return;busy=true;pendingWrites++;mutation++;connect.disabled=disconnect.disabled=true;error.textContent='';try{const value=await api('/projects/'+encodeURIComponent(projectId)+'/planning-connections/'+encodeURIComponent(info.agentId),{method:'PUT',body:JSON.stringify({enabled})});if(current()){render(value);onChange()}}catch(failure){if(current())error.textContent=failure.message}finally{busy=false;pendingWrites--;mutation++;if(current())render(record)}}
+    if(makeLeader)makeLeader.onclick=async()=>{if(leaderBusy||!onMakeLeader)return;leaderBusy=true;makeLeader.disabled=true;error.textContent='';try{await onMakeLeader(info.agentId,name)}catch(failure){if(current())error.textContent=failure.message}finally{leaderBusy=false;if(current())render(record)}};
     connect.onclick=()=>decide(true);disconnect.onclick=()=>decide(false);copy.onclick=async()=>{if(!snapshot||!project)return;try{await navigator.clipboard.writeText(planningInvitation(project,snapshot.huddle,snapshot.huddle.participants.find(item=>item.agentId===info.agentId)));notice('Invitation copied for '+name+'. Copying does not deliver it.')}catch{notice('Open Invitation text and copy it manually.')}};rows.set(info.agentId,{row,render,getRecord:()=>record});render(null);
   }
   function setSelected(ids){let visible=0;for(const [id,entry] of rows){entry.row.hidden=!ids.includes(id);if(!entry.row.hidden)visible++}emptyNote.hidden=visible>0;}
@@ -79,7 +107,9 @@ function planningDestinationEditor(participant,hosts,project,huddleId,oneOff=fal
   const box=node('section',undefined,'planning-destination-editor'),name=participant.displayName||participant.agentId,hostLabel=node('label','Work host for '+name),host=node('select');
   const none=node('option','Choose later');none.value='';host.append(none);
   host.setAttribute('aria-label','Work host for '+name);
-  const compatible=planningNativeHostId(participant),available=hosts.items.filter(item=>item.host===compatible);
+  const compatible=planningNativeHostId(participant),googleHosts=['antigravity','gemini','agy'];
+  let available=hosts.items.filter(item=>item.host===compatible);
+  if(!available.length&&googleHosts.includes(compatible))available=hosts.items.filter(item=>googleHosts.includes(item.host));
   available.forEach(item=>{const option=node('option',item.label+(item.available?'':' · unavailable'));option.value=item.host;option.disabled=!item.available;host.append(option)});hostLabel.append(host);
   const controls=node('div');controls.hidden=true;const detail=node('p',undefined,'help'),modeLabel=node('label','Conversation choice'),mode=node('select'),placeholder=node('option','Choose new or existing');placeholder.value='';mode.append(placeholder);
   for(const [value,text] of [['new','Start a new chat'],['existing','Use an existing chat']]){const option=node('option',text);option.value=value;mode.append(option)}modeLabel.append(mode);
@@ -119,12 +149,12 @@ function planningDestinationEditor(participant,hosts,project,huddleId,oneOff=fal
     found.onchange=()=>{
       const item=choices.find(c=>c.nativeId===found.value);if(!item)return;
       nativeId.value=item.nativeId;browseNote.textContent=item.summary||(item.preview?'Preview: '+item.preview:'Selected '+(item.title||item.label||item.nativeId));
-      allowEdits.checked=false;box.dispatchEvent(new Event('input',{bubbles:true}));
+      allowEdits.checked=false;if(typeof Event!=='undefined')box.dispatchEvent?.(new Event('input',{bubbles:true}));
     };
     append(idLabel,browse,found,browseNote);
   }
   append(controls,detail,modeLabel,idLabel,overrideLabel,pathLabel,scope,editsLabel,futureLabel,futureHelp);
-  append(box,hostLabel,controls);if(!available.length)box.append(node('p','No work host configured.','help'));if(compatible==='antigravity'&&!available.some(item=>item.available))box.append(node('p','To hand off approved work, connect Antigravity to this project folder.','help'));
+  append(box,hostLabel,controls);if(!available.length)box.append(node('p','No work host configured.','help'));if(googleHosts.includes(compatible)&&!available.some(item=>item.available)&&(compatible==='antigravity'||hosts.items.some(item=>item.host==='antigravity')))box.append(node('p','To hand off approved work, connect Antigravity to this project folder.','help'));
   let fingerprint='',requestId='';
   return {element:box,setSharedFolder(value){sharedFolder=value||'';if(!override.checked&&workspacePath.value!==sharedFolder){workspacePath.value=sharedFolder;invalidateFolder()}},read(){if(!host.value)return null;const capability=available.find(item=>item.host===host.value);if(!capability?.available||!['new','existing'].includes(mode.value)||(mode.value==='new'&&!capability.canCreate)||(mode.value==='existing'&&!capability.canResume))throw new Error('Choose a supported native destination and conversation mode for '+name+'.');const folder=workspacePath.value.trim();if(!folder||!(/^(?:[A-Za-z]:[\\/]|\/|\\\\)/.test(folder)))throw new Error('Enter an absolute folder scope for '+name+'.');if(mode.value==='existing'&&!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(nativeId.value.trim()))throw new Error('Paste the native conversation UUID for '+name+'.');const value={host:host.value,mode:mode.value,workspacePath:folder,allowWorkspaceEdits:Boolean(capability.canRequestWorkspaceEdits&&allowEdits.checked)};if(future.checked&&!oneOff)value.useForFutureHuddles=true;if(mode.value==='existing')value.nativeId=nativeId.value.trim();const serialized=JSON.stringify(value);if(serialized!==fingerprint){fingerprint=serialized;requestId=crypto.randomUUID()}return {...value,requestId}}}
 }
@@ -136,17 +166,16 @@ async function planningApplyPendingDestinations(projectId,huddleId) {
 
 async function renderProjectPlanningHuddles(projectId,version,mount) {
   const section=node('section',undefined,'project-planning-huddles'),top=node('div',undefined,'connected-chat-section-head');
-  const title=node('h3','Threads');append(top,title);const existing=node('a','Use an existing chat…','planning-secondary');existing.href=fragment('project',projectId,'connect-chats');
+  const title=node('h3','Huddle threads');append(top,title);const existing=node('a','Connect existing agent chats','planning-secondary');existing.href=fragment('project',projectId,'connect-chats');
   const list=node('div',undefined,'list-section');append(section,top,list,existing);mount.append(section);let inFlight=null;
   const current=()=>signedIn&&version===routeVersion&&section.isConnected;
   async function refresh(){if(!current()||!workspaceIsVisible())return;if(inFlight)return inFlight;
     inFlight=(async()=>{const result=await api('/projects/'+encodeURIComponent(projectId)+'/huddles');if(!current())return;
-      title.textContent=result.items.length===1?'1 thread':result.items.length+' threads';
       workspaceReconcileRows(list,result.items,item=>(item.huddle||item).huddleId,()=>{const row=node('section',undefined,'planning-project-row'),link=node('a',undefined,'conversation-row'),text=node('div');append(text,node('h3'),node('small',undefined,'meta'));append(link,text,node('span',undefined,'tag'));append(row,link);return row},
         (row,item)=>{const h=item.huddle||item,link=row.children[0];link.href=fragment('project',projectId,'huddle',h.huddleId);link.children[0].children[0].textContent=workspaceThreadHeading(h);
-          const names=(h.participants||h.agentIds||[]).map(p=>typeof p==='string'?p:p.displayName||p.agentId).filter(Boolean).map(id=>({codex:'Codex',carbon:'Carbon',claude:'Claude',gemini:'Gemini'})[id]||id);
+          const names=(h.participants||h.agentIds||[]).map(p=>typeof p==='string'?agentName(p):threadName(p.agentId,p.displayName)).filter(Boolean);
           link.children[0].children[1].textContent=names.join(' · ');link.children[1].textContent=planningStateLabel(h.state);},
-        'No threads yet. Create one to bring participants together around a goal.');
+        'No threads yet. Choose New thread to give your agents a shared goal.');
     })().finally(()=>inFlight=null);return inFlight;
   }
   workspaceSetProjectListUpdater(refresh);try{await refresh()}catch(error){if(current()&&!list.children.length)empty(list,error.message)}
@@ -169,7 +198,7 @@ async function startPlanningHuddlePage(initialProjectId,version) {
   let projectId=null,selectionVersion=0,folderSettings=null,planningConnections=null,configured=false,overrideChanged=false,sharedFolderChanged=false,savedDestinations=[],activePolicy=null;
   const changes=node('details',undefined,'planning-start-changes'),setup=node('div'),summary=node('p',undefined,'help');changes.open=true;append(changes,node('summary','Change for this huddle'),setup);
   const scopeKey=item=>JSON.stringify([item.agentId,item.host,item.workspacePath,item.mode,item.nativeId||null,Boolean(item.allowWorkspaceEdits)]);
-  const clearName=item=>item.agentId?.toLowerCase()==='carbon'?'Carbon':item.displayName||item.agentId;
+  const clearName=item=>threadName(item.agentId,item.displayName);
   function automaticApprovalApplies(){
     const selected=selectedParticipants();
     return Boolean(activePolicy?.enabled&&!overrideChanged&&selected.length===activePolicy.participants?.length&&
@@ -190,12 +219,65 @@ async function startPlanningHuddlePage(initialProjectId,version) {
     summary.textContent = [folders || 'Choose a folder during setup', approval,
       ...unavailable.map(host => host + ' work handoff unavailable')].join(' · ');
   }
-  const form=node('form',undefined,'planning-start-form'),goalLabel=node('label'),goalText=node('span','What should this thread achieve?'),goal=node('textarea');goal.required=true;goal.maxLength=8000;goal.placeholder='For example, design a simpler first-run experience and agree on how to test it.';append(goalLabel,goalText,goal);
-  const fieldset=node('fieldset',undefined,'planning-participant-picker');fieldset.append(node('legend','Choose 2 or 3 participants'));
+  const tip=text=>typeof infoTip==='function'?infoTip(text):node('span','?','info-tip');
+  const form=node('form',undefined,'planning-start-form'),goalField=node('div',undefined,'guided-field'),goalLabel=node('label'),goalText=node('span','What should this thread achieve?'),goal=node('textarea');
+  goal.required=true;goal.maxLength=8000;
+  goal.placeholder='Example: Build tenant rate limiting — Claude designs DB schema & repository, Neon builds REST API & JWT middleware, and Codex/Astra reviews security & edge cases.';
+  append(goalLabel,goalText,goal);
+  const goalTemplates=node('div',undefined,'example-chips');
+  goalTemplates.append(node('span','Goal templates:','example-chips-label'));
+  for(const [chipLabel,templateText] of [
+    ['Full-stack feature (DB + API + Review)','Design and implement [feature]: one model owns database schema, migrations, and repository; a second model owns API endpoints, wiring, and auth security; a third model reviews diffs and edge cases.'],
+    ['Cross-model security review','Audit [module/endpoints] for auth bypass, IDOR, race conditions, and edge cases. Propose independent review roles and converge on a hardened patch plan.'],
+    ['Worktree architecture bake-off','Compare two implementation approaches for [problem] in isolated Git worktrees, benchmark trade-offs, and recommend the winning diff for merge.']
+  ]){
+    const chip=node('button',chipLabel,'example-chip');chip.type='button';
+    chip.title='Insert this multi-model goal template';
+    chip.onclick=()=>{goal.value=templateText;if(goal.oninput)goal.oninput();goal.focus()};
+    goalTemplates.append(chip);
+  }
+  append(goalField,goalLabel,goalTemplates);
+  const fieldset=node('fieldset',undefined,'planning-participant-picker');
+  fieldset.append(node('legend','Choose 2 to 8 participants'),append(node('div',undefined,'field-heading-row'),node('p','Pick models across Google, Anthropic, OpenAI, or custom MCP agents to negotiate roles and collaborate in one room.','help'),tip('Registered models use their own Desktop/CLI host subscriptions. Metered API participants only run text planning within an explicit USD allowance.')));
   const checks=[];let requestId=crypto.randomUUID();
   const paidBox=node('section',undefined,'planning-budget-setup'),budgetLabel=node('label','Huddle metered planning limit (USD)'),budget=node('input'),paidConsentLabel=node('label',undefined,'remember'),paidConsent=node('input'),paidPolicy=node('p',undefined,'help');
-  budget.type='number';budget.min='0.000001';budget.max='25';budget.step='any';budget.placeholder='Enter a USD limit';budgetLabel.append(budget);paidConsent.type='checkbox';append(paidConsentLabel,paidConsent,node('span','I authorize metered planning API calls within this explicit Huddle reservation limit.'));append(paidBox,node('h3','Metered planning · explicit permission required'),budgetLabel,paidPolicy,paidConsentLabel);paidBox.hidden=true;
+  budget.type='number';budget.min='0.000001';budget.max='25';budget.step='any';budget.placeholder='e.g., 0.50 (max 25 USD)';budgetLabel.append(budget);paidConsent.type='checkbox';append(paidConsentLabel,paidConsent,node('span','I authorize metered planning API calls within this explicit Huddle reservation limit.'));append(paidBox,node('h3','Metered planning · explicit permission required'),budgetLabel,paidPolicy,paidConsentLabel);paidBox.hidden=true;
   const selectedParticipants=()=>participants.items.filter(participant=>checks.some(input=>input.checked&&input.value===participant.agentId));
+  const coordinationBox=node('div',undefined,'planning-coordination-setup form-grid');
+  const workspaceModeWrap=node('div',undefined,'guided-field'),workspaceModeLabelEl=node('label','Workspace mode'),workspaceModeSelect=node('select'),workspaceModeHint=node('p',undefined,'help');
+  workspaceModeSelect.setAttribute('aria-label','Workspace mode');
+  const workspaceModeDescriptions={
+    auto:'Adapts to the task: uses isolated Git worktrees for parallel builders in a Git repo, or shared folder scopes for lightweight/non-Git tasks.',
+    worktree:'Creates separate Git worktrees/branches (huddle/<id>/<agent>) so multiple models compile and edit in parallel without file collisions.',
+    'shared-leases':'Models work in the same folder and branch with disjoint path leases (e.g., src/Data/** vs src/Api/**).',
+    sequential:'Models take turns sequentially on the shared branch (e.g., DB commit → API wiring → Cross-model review).'
+  };
+  for(const [val,text] of [['auto','Auto (Use-case driven)'],['worktree','Managed Git Worktrees (parallel branches)'],['shared-leases','Shared Folder + Path Leases'],['sequential','Sequential Shared Branch']]){
+    const opt=node('option',text);opt.value=val;workspaceModeSelect.append(opt);
+  }
+  workspaceModeSelect.value='auto';workspaceModeHint.textContent=workspaceModeDescriptions.auto;
+  workspaceModeLabelEl.append(workspaceModeSelect);
+  append(workspaceModeWrap,append(node('div',undefined,'field-heading-row'),workspaceModeLabelEl,tip('Controls how multiple models share or isolate files and Git branches once work is approved.')),workspaceModeHint);
+  const leaderWrap=node('div',undefined,'guided-field'),leaderLabelEl=node('label','Thread leader'),leaderSelect=node('select'),leaderHint=node('p','0-token capability election picks the strongest reasoning model automatically; you can reassign the 👑 crown anytime.','help');
+  leaderSelect.setAttribute('aria-label','Thread leader');
+  function updateLeaderOptions(){
+    const selected=selectedParticipants(),previous=leaderSelect.value;
+    const hasNative=selected.some(p=>!p.metered&&!String(p.agentId).startsWith('api-'));
+    leaderSelect.replaceChildren();
+    const autoOpt=node('option','Auto-elect by capability (0 tokens)');autoOpt.value='';leaderSelect.append(autoOpt);
+    for(const participant of selected){
+      const opt=node('option',clearName(participant));opt.value=participant.agentId;
+      opt.disabled=Boolean(hasNative&&(participant.metered||String(participant.agentId).startsWith('api-')));
+      leaderSelect.append(opt);
+    }
+    const keep=selected.some(p=>p.agentId===previous&&!(hasNative&&(p.metered||String(p.agentId).startsWith('api-'))));
+    leaderSelect.value=keep?previous:'';
+  }
+  updateLeaderOptions();leaderLabelEl.append(leaderSelect);
+  append(leaderWrap,append(node('div',undefined,'field-heading-row'),leaderLabelEl,tip('The elected leader coordinates role division and integration. Auto-election is deterministic and burns 0 tokens.')),leaderHint);
+  workspaceModeSelect.onchange=()=>{workspaceModeHint.textContent=workspaceModeDescriptions[workspaceModeSelect.value]||'';overrideChanged=true;requestId=crypto.randomUUID();updateSummary()};
+  leaderSelect.onchange=()=>{overrideChanged=true;requestId=crypto.randomUUID();updateSummary()};
+  append(coordinationBox,workspaceModeWrap,leaderWrap);
   const connectOnCreateLabel=node('label',undefined,'remember'),connectOnCreate=node('input'),connectOnCreateText=node('span');
   connectOnCreate.type='checkbox';connectOnCreate.checked=true;connectOnCreateLabel.hidden=true;
   append(connectOnCreateLabel,connectOnCreate,connectOnCreateText);
@@ -220,11 +302,11 @@ async function startPlanningHuddlePage(initialProjectId,version) {
   for(const participant of participants.items){const label=node('label',undefined,'planning-participant-option'),check=node('input');check.type='checkbox';check.value=participant.agentId;checks.push(check);
     const availability=participant.metered?'Metered API':participant.registered?'Registered':'Manual invitation';
     append(label,check,append(node('span'),node('strong',clearName(participant)),node('span',availability,'meta')));fieldset.append(label);
-    check.onchange=()=>{requestId=crypto.randomUUID();const selected=checks.filter(input=>input.checked).length;checks.forEach(input=>input.disabled=!input.checked&&selected>=3);overrideChanged=true;updateBudget();updateScopeVisibility();updateSummary()};
+    check.onchange=()=>{requestId=crypto.randomUUID();const selected=checks.filter(input=>input.checked).length;checks.forEach(input=>input.disabled=!input.checked&&selected>=8);overrideChanged=true;updateLeaderOptions();updateBudget();updateScopeVisibility();updateSummary()};
   }
   goal.oninput=()=>requestId=crypto.randomUUID();budget.oninput=()=>{requestId=crypto.randomUUID();paidConsent.checked=false};
   const submit=node('button','Create thread','primary');submit.type='submit';submit.disabled=true;
-  setup.addEventListener('input',()=>{overrideChanged=true;requestId=crypto.randomUUID();updateSummary()});setup.addEventListener('change',()=>{overrideChanged=true;requestId=crypto.randomUUID();updateSummary()});append(setup,fieldset,folderMount,connectionsMount,paidBox,destinationBox);append(form,projectField,goalLabel,summary,changes,connectOnCreateLabel,submit);view.append(form);
+  setup.addEventListener('input',()=>{overrideChanged=true;requestId=crypto.randomUUID();updateSummary()});setup.addEventListener('change',()=>{overrideChanged=true;requestId=crypto.randomUUID();updateSummary()});append(setup,fieldset,coordinationBox,folderMount,connectionsMount,paidBox,destinationBox);append(form,projectField,goalField,summary,changes,connectOnCreateLabel,submit);view.append(form);
   if(participants.items.length<2)empty(view,'At least two participants must be configured or registered before a huddle can start.');
   const existing=node('a','Use an existing chat instead…','planning-secondary');existing.hidden=true;view.append(existing);
   async function selectProject(id){
@@ -241,11 +323,12 @@ async function startPlanningHuddlePage(initialProjectId,version) {
       // The project owns the team selection. Transient host availability controls delivery.
       const usable = item => participants.items.some(p => p.agentId === item.agentId && !p.metered)
         && Boolean(item.workspacePath) && (item.mode === 'new' || item.mode === 'existing' && Boolean(item.nativeId));
-      const policyMembers=activePolicy?.enabled?activePolicy.participants||[]:[],defaults=savedDestinations.filter(usable),preferred=policyMembers.length>=2&&policyMembers.length<=3&&policyMembers.every(item=>usable(item)&&savedDestinations.some(saved=>scopeKey(saved)===scopeKey(item)))?policyMembers:defaults.length>=2&&defaults.length<=3?defaults:[];
+      const policyMembers=activePolicy?.enabled?activePolicy.participants||[]:[],defaults=savedDestinations.filter(usable),preferred=policyMembers.length>=2&&policyMembers.length<=8&&policyMembers.every(item=>usable(item)&&savedDestinations.some(saved=>scopeKey(saved)===scopeKey(item)))?policyMembers:defaults.length>=2&&defaults.length<=8?defaults:[];
       const wasConfigured=configured;
       configured=preferred.length>=2;
       checks.forEach(check=>{if(configured||wasConfigured)check.checked=preferred.some(item=>item.agentId===check.value);
-      check.disabled=!check.checked&&checks.filter(input=>input.checked).length>=3});
+      check.disabled=!check.checked&&checks.filter(input=>input.checked).length>=8});
+      workspaceModeSelect.value='auto';leaderSelect.value='';updateLeaderOptions();
       changes.open=!configured;
       projectField.hidden=Boolean(initialProjectId)&&configured;
 
@@ -296,7 +379,7 @@ async function startPlanningHuddlePage(initialProjectId,version) {
       addProject(project);picker.value=project.projectId;useWorkspace.remove();await selectProject(project.projectId);
     }catch(error){notice(error.message);useWorkspace.disabled=false}};
   }
-  form.onsubmit=async event=>{event.preventDefault();if(!projectId||submit.disabled)return;const agentIds=checks.filter(input=>input.checked).map(input=>input.value);if(!goal.value.trim()||agentIds.length<2||agentIds.length>3){notice('Enter a goal and choose exactly two or three participants.');return}submit.disabled=true;
+  form.onsubmit=async event=>{event.preventDefault();if(!projectId||submit.disabled)return;const agentIds=checks.filter(input=>input.checked).map(input=>input.value);if(!goal.value.trim()||agentIds.length<2||agentIds.length>8){notice('Enter a goal and choose 2 to 8 participants.');return}submit.disabled=true;
     const metered=selectedParticipants().some(participant=>participant.metered),planningBudgetUsd=Number(budget.value);if(metered&&(!participants.maxCalls||!participants.outputCap||!Number.isFinite(planningBudgetUsd)||planningBudgetUsd<=0||!paidConsent.checked)){notice('Review the metered call/output caps, enter a positive USD limit and explicitly authorize it.');submit.disabled=false;return}
     picker.disabled=true;
     const base='/projects/'+encodeURIComponent(projectId),connect=connectOnCreate.checked?connectionCandidates().filter(participant=>!planningConnections?.hasRecord(participant.agentId)):[];
@@ -309,6 +392,8 @@ async function startPlanningHuddlePage(initialProjectId,version) {
       if(destination)selectedDestinations.set(id,{payload:destination,saved:false})}await folderSettings.persist();
       for(const [id,entry] of selectedDestinations)entry.payload=editors.get(id).read()||entry.payload;
       const payload={goal:goal.value.trim(),agentIds,requestId};
+      if(leaderSelect.value)payload.leaderAgentId=leaderSelect.value;
+      if(workspaceModeSelect.value&&workspaceModeSelect.value!=='auto')payload.workspaceMode=workspaceModeSelect.value;
       if(!automaticApprovalApplies()||selectedDestinations.size)payload.requireManualApproval=true;
       if(metered)payload.planningBudgetUsd=planningBudgetUsd;
       if(connect.length){
@@ -464,23 +549,170 @@ function planDecisionSummary(huddle, events, names) {
   }
   return decision;
 }
-function planningTranscript(names) {
+function planningTranscript(names,handlers={}) {
   const box=node('div',undefined,'planning-shared-transcript');
   box.tabIndex=0;box.setAttribute('role','region');box.setAttribute('aria-label','Conversation');
   const jump=node('button','New messages ↓','planning-transcript-jump');
   jump.type='button';jump.hidden=true;
+  const composerForm=node('form',undefined,'huddle-live-composer'),guidanceBanner=node('div',undefined,'huddle-guidance-banner'),guidanceTextEl=node('span'),cancelGuidanceBtn=node('button','Cancel guidance'),mentionBar=node('div',undefined,'huddle-mention-bar'),composerRow=node('div',undefined,'huddle-composer-row'),composerInput=node('textarea',undefined,'huddle-composer-input'),sendBtn=node('button','Send message','primary huddle-composer-send');
+  cancelGuidanceBtn.type='button';guidanceBanner.hidden=true;append(guidanceBanner,guidanceTextEl,cancelGuidanceBtn);
+  composerInput.rows=2;composerInput.maxLength=8000;composerInput.placeholder='Message participants or @mention a model…';composerInput.setAttribute('aria-label','Message participants');
+  sendBtn.type='button';composerForm.hidden=true;
+  append(composerRow,composerInput,sendBtn);append(composerForm,guidanceBanner,mentionBar,composerRow);
   const details=node('details',undefined,'planning-transcript-details'),raw=node('pre');
   const technical=node('details');append(technical,node('summary','Technical events'),raw);
   append(details,node('summary','Approval history'),technical);
   const clock=new Intl.DateTimeFormat(undefined,{hour:'2-digit',minute:'2-digit'});
   const atBottom=()=>box.scrollHeight-box.clientHeight-box.scrollTop<=4;
   const records=node('div');details.insertBefore(records,technical);
-  let shown=[],history=[],unread=0,followLatest=true;
+  let shown=[],history=[],unread=0,followLatest=true,currentHuddle=null,mentionSignature='',messageRequestId=crypto.randomUUID(),pendingReplyToEventId=null,pendingCheckpointGuidance=null,sendingMessage=false;
+  const checkpointCards=new Map();
   const isWork=e=>e.kind==='work.progress'||e.kind==='work.native_reply';
+  const RICH_KINDS=new Set(['owner.message','work.review','work.checkpoint_requested','work.checkpoint_resolved','plan.role_suggested','blackboard.published','huddle.leader_elected','huddle.workspace_mode_updated']);
+  const displayNameFor=id=>{
+    if(!id)return '';
+    if(String(id).toLowerCase()==='owner')return 'Owner';
+    return threadName(id,names.get(id)?.displayName);
+  };
+  function renderFormattedText(text){
+    const value=String(text??'');
+    if(!value.includes('```'))return node('span',value);
+    const fence=/```([a-zA-Z0-9_+-]*)[ \t]*\r?\n?([\s\S]*?)```/g,parts=[];
+    let lastIndex=0,match;
+    while((match=fence.exec(value))!==null){
+      if(match.index>lastIndex)parts.push({type:'text',value:value.slice(lastIndex,match.index)});
+      parts.push({type:'code',lang:match[1]||'',value:match[2].replace(/\r?\n$/,'')});
+      lastIndex=fence.lastIndex;
+    }
+    if(!parts.length)return node('span',value);
+    if(lastIndex<value.length)parts.push({type:'text',value:value.slice(lastIndex)});
+    const wrap=node('div',undefined,'transcript-formatted-body');
+    for(const part of parts){
+      if(part.type==='code'){
+        const pre=node('pre',undefined,'transcript-code-block'),code=node('code',part.value);
+        if(part.lang)code.dataset.lang=part.lang;
+        pre.append(code);wrap.append(pre);
+      }else if(part.value)wrap.append(node('span',part.value));
+    }
+    return wrap;
+  }
+  function mentionPills(mentions){
+    if(!Array.isArray(mentions)||!mentions.length)return null;
+    const wrap=node('span',undefined,'transcript-mentions');
+    for(const target of mentions){
+      if(!target)continue;
+      wrap.append(node('span','→ @'+displayNameFor(target),'mention-pill'));
+    }
+    return wrap.children.length?wrap:null;
+  }
+  function updateSendState(){
+    const guiding=Boolean(pendingCheckpointGuidance&&handlers.onResolveCheckpoint);
+    guidanceBanner.hidden=!guiding;
+    if(guiding)guidanceTextEl.textContent='Replying with guidance to '+displayNameFor(pendingCheckpointGuidance.actorId)+'’s checkpoint';
+    sendBtn.textContent=guiding?'Send guidance':'Send message';
+    sendBtn.disabled=sendingMessage||composerForm.hidden;
+  }
+  function clearGuidanceMode(){
+    pendingCheckpointGuidance=null;
+    pendingReplyToEventId=null;
+    updateSendState();
+  }
+  cancelGuidanceBtn.onclick=()=>{clearGuidanceMode();composerInput.focus()};
+  function insertMentionToken(token){
+    const prefix='@'+token,currentVal=composerInput.value;
+    composerInput.value=!currentVal?prefix+' ':/\s$/.test(currentVal)?currentVal+prefix+' ':currentVal+' '+prefix+' ';
+    messageRequestId=crypto.randomUUID();
+    updateSendState();composerInput.focus();
+  }
+  function prefillMention(agentId,eventId=null){
+    if(eventId&&pendingCheckpointGuidance?.eventId===eventId){
+      clearGuidanceMode();
+      composerInput.focus();
+      return;
+    }
+    if(eventId){
+      pendingCheckpointGuidance={eventId,actorId:agentId};
+      pendingReplyToEventId=eventId;
+    }
+    const prefix='@'+agentId+' ';
+    if(!composerInput.value.trim()){
+      composerInput.value=prefix;
+      messageRequestId=crypto.randomUUID();
+    }else if(!composerInput.value.toLowerCase().startsWith(prefix.toLowerCase())){
+      composerInput.value=prefix+composerInput.value.replace(/^\s+/,'');
+      messageRequestId=crypto.randomUUID();
+    }
+    updateSendState();composerInput.focus();
+  }
+  composerInput.oninput=()=>{messageRequestId=crypto.randomUUID();if(!composerInput.value.trim())clearGuidanceMode();else updateSendState()};
+  async function submitMessage(){
+    if(sendingMessage||composerForm.hidden)return;
+    const text=composerInput.value.trim();
+    if(!text){notice('Enter a message to send to the thread.');return}
+    const guiding=pendingCheckpointGuidance&&handlers.onResolveCheckpoint?pendingCheckpointGuidance:null;
+    if(!guiding&&!handlers.onSendMessage)return;
+    sendingMessage=true;updateSendState();
+    try{
+      if(guiding){
+        await handlers.onResolveCheckpoint(guiding.eventId,'guide',text,messageRequestId);
+      }else{
+        await handlers.onSendMessage(text,messageRequestId,pendingReplyToEventId);
+      }
+      composerInput.value='';pendingCheckpointGuidance=null;pendingReplyToEventId=null;messageRequestId=crypto.randomUUID();
+    }catch(error){notice(error.message)}
+    finally{sendingMessage=false;updateSendState()}
+  }
+  sendBtn.onclick=()=>submitMessage();
+  composerForm.onsubmit=event=>{event?.preventDefault?.();return submitMessage()};
+  function syncComposer(huddle){
+    currentHuddle=huddle||currentHuddle;
+    if(!currentHuddle)return;
+    const closed=['Stopped','Expired'].includes(currentHuddle.state);
+    composerForm.hidden=closed||!handlers.onSendMessage;
+    updateSendState();
+    const sig=JSON.stringify([currentHuddle.leaderAgentId,(currentHuddle.participants||[]).map(p=>p.agentId)]);
+    if(sig===mentionSignature)return;
+    mentionSignature=sig;
+    mentionBar.replaceChildren(node('span','Mention:','mention-bar-label'));
+    const allChip=node('button','@All','mention-chip');allChip.type='button';allChip.onclick=()=>insertMentionToken('all');
+    const leaderChip=node('button','@Leader','mention-chip');leaderChip.type='button';leaderChip.onclick=()=>insertMentionToken('leader');
+    if(currentHuddle.leaderAgentId)leaderChip.title='Leader: '+displayNameFor(currentHuddle.leaderAgentId);
+    append(mentionBar,allChip,leaderChip);
+    for(const p of currentHuddle.participants||[]){
+      const chip=node('button','@'+displayNameFor(p.agentId),'mention-chip');
+      chip.type='button';chip.dataset.mentionAgentId=p.agentId;
+      chip.onclick=()=>insertMentionToken(p.agentId);
+      mentionBar.append(chip);
+    }
+  }
+  function syncCheckpointCards(){
+    const resolvedMap=new Map();
+    for(const ev of history){
+      if(ev.kind==='work.checkpoint_resolved'){
+        const d=planningEventData(ev);
+        if(d?.checkpointEventId)resolvedMap.set(d.checkpointEventId,d.decision||'approve');
+      }
+    }
+    const closed=Boolean(currentHuddle&&['Stopped','Expired','Revoked'].includes(currentHuddle.state));
+    if(pendingCheckpointGuidance&&(closed||resolvedMap.has(pendingCheckpointGuidance.eventId))){
+      pendingCheckpointGuidance=null;
+      pendingReplyToEventId=null;
+      updateSendState();
+    }
+    for(const [cpId,controls] of checkpointCards){
+      const resolvedDecision=resolvedMap.get(cpId);
+      const canAct=!resolvedDecision&&!closed&&Boolean(handlers.onResolveCheckpoint);
+      controls.approveNext.hidden=!canAct;
+      controls.guideBtn.hidden=!canAct;
+      controls.resolvedNote.hidden=!resolvedDecision;
+      controls.resolvedNote.textContent=resolvedDecision==='reject'?'✕ Rejected':resolvedDecision==='guide'?'✓ Guidance provided':'✓ Resolved';
+    }
+  }
   function messageText(event){
     if(event.kind==='plan.role_proposed')return event.message||planningEventData(event)?.roles?.find(p=>p.agentId===event.actorId)?.contribution;
     if(event.actorKind==='Agent'||isWork(event)||['agent.discuss','planning.discussion','plan.changes_requested'].includes(event.kind))return event.message;
   }
+  function isVisible(event){return RICH_KINDS.has(event.kind)||Boolean(messageText(event))}
   function clearUnread(){unread=0;jump.hidden=true}
   function showLatest(){clearUnread();box.scrollTop=box.scrollHeight;followLatest=true}
   jump.onclick=()=>{showLatest();box.focus()};
@@ -496,16 +728,81 @@ function planningTranscript(names) {
     const stamp=new Date(e.createdAtUtc),valid=Number.isFinite(stamp.getTime());
     const time=node('time',valid?clock.format(stamp):'');
     if(valid){time.dateTime=stamp.toISOString();time.title=date(e.createdAtUtc)}
-    const message=node('span',messageText(e));
+    const data=planningEventData(e)||{};
+    if(e.kind==='owner.message'){
+      const pills=mentionPills(data.mentions),formatted=renderFormattedText(e.message||'');
+      const body=pills?append(node('div',undefined,'transcript-message-stack'),pills,formatted):formatted;
+      return append(node('div',undefined,'planning-transcript-line'),time,node('strong','You','transcript-actor-owner'),body);
+    }
+    if(e.kind==='work.review'){
+      const actorLabel=displayNameFor(e.actorId),targetLabel=displayNameFor(data.targetAgentId||data.mentions?.[0]||'peer');
+      const verdictRaw=String(data.verdict||'comment').toLowerCase();
+      const verdictInfo=verdictRaw==='approved'?{label:'Approved',tone:'positive'}:verdictRaw==='changes_requested'?{label:'Changes requested',tone:'attention'}:{label:'Review comment',tone:'neutral'};
+      const verdictTag=node('span',verdictInfo.label,'tag review-verdict-tag');verdictTag.dataset.tone=verdictInfo.tone;
+      const head=append(node('div',undefined,'review-card-head'),node('span',actorLabel+' → @'+targetLabel,'directed-handoff-label'),verdictTag);
+      if(data.artifactRef)head.append(node('code',data.artifactRef,'review-artifact-ref'));
+      const card=append(node('div',undefined,'transcript-card transcript-review-card'),head);
+      if(e.message)card.append(renderFormattedText(e.message));
+      return append(node('div',undefined,'planning-transcript-line'),time,node('strong',actorLabel),card);
+    }
+    if(e.kind==='work.checkpoint_requested'){
+      const actorLabel=displayNameFor(e.actorId),cpTag=node('span','Checkpoint','tag');cpTag.dataset.tone='attention';
+      const head=append(node('div',undefined,'checkpoint-card-head'),node('span',actorLabel+' → @Owner','directed-handoff-label'),cpTag);
+      const card=append(node('div',undefined,'transcript-card transcript-checkpoint-card'),head);
+      if(e.message)card.append(renderFormattedText(e.message));
+      if(data.proposedAction)card.append(append(node('div',undefined,'checkpoint-proposed-action'),node('strong','Proposed next step: '),node('span',data.proposedAction)));
+      const actions=node('div',undefined,'checkpoint-actions'),approveNext=node('button','Approve next step','primary checkpoint-approve-btn'),guideBtn=node('button','Reply with guidance','checkpoint-guide-btn'),resolvedNote=node('span',undefined,'meta');
+      approveNext.type=guideBtn.type='button';resolvedNote.hidden=true;
+      let resolving=false;
+      approveNext.onclick=async()=>{if(resolving||!e.eventId||!handlers.onResolveCheckpoint)return;resolving=true;approveNext.disabled=guideBtn.disabled=true;try{await handlers.onResolveCheckpoint(e.eventId,'approve')}catch(error){notice(error.message)}finally{resolving=false;approveNext.disabled=guideBtn.disabled=false}};
+      guideBtn.onclick=()=>prefillMention(e.actorId,e.eventId);
+      append(actions,approveNext,guideBtn,resolvedNote);card.append(actions);
+      if(e.eventId)checkpointCards.set(e.eventId,{approveNext,guideBtn,resolvedNote});
+      return append(node('div',undefined,'planning-transcript-line'),time,node('strong',actorLabel),card);
+    }
+    if(e.kind==='work.checkpoint_resolved'){
+      const decision=String(data.decision||'approve').toLowerCase();
+      const defaultMessages=['Approved next step','Rejected next step','Guidance provided','Guidance sent'];
+      const badgeLabel=decision==='approve'?'✓ Checkpoint approved':decision==='reject'?'✕ Checkpoint rejected':e.message==='Guidance sent'?'✓ Guidance sent':'✓ Guidance provided';
+      const badge=node('span',badgeLabel,'tag');badge.dataset.tone=decision==='approve'?'positive':decision==='reject'?'negative':'neutral';
+      const pills=mentionPills(data.mentions||(data.targetAgentId?[data.targetAgentId]:[]));
+      const noticeRow=append(node('div',undefined,'transcript-notice transcript-checkpoint-resolved'),badge,pills);
+      if(e.message&&!defaultMessages.includes(e.message))noticeRow.append(renderFormattedText(e.message));
+      const actor=e.actorKind==='Owner'?node('strong','You','transcript-actor-owner'):node('strong',displayNameFor(e.actorId));
+      return append(node('div',undefined,'planning-transcript-line'),time,actor,noticeRow);
+    }
+    if(e.kind==='plan.role_suggested'){
+      const actorLabel=displayNameFor(e.actorId),peerLabel=displayNameFor(data.targetAgentId||data.peerAgentId||data.agentId||'teammate');
+      const roleText=data.role||'Contributor',contrib=data.contribution||e.message||'';
+      return append(node('div',undefined,'planning-transcript-line'),time,node('strong',actorLabel),node('span',actorLabel+' suggested role for '+peerLabel+': '+roleText+(contrib?' — '+contrib:''),'transcript-role-suggested'));
+    }
+    if(e.kind==='blackboard.published'){
+      const key=data.key||'contract',ver=data.version||1,title=data.title||e.message||key;
+      const actor=e.actorKind==='Owner'?node('strong','You','transcript-actor-owner'):node('strong',displayNameFor(e.actorId));
+      return append(node('div',undefined,'planning-transcript-line'),time,actor,append(node('div',undefined,'transcript-card transcript-blackboard-card'),node('span','📄 Published blackboard contract: '+key+' (v'+ver+') — '+title)));
+    }
+    if(e.kind==='huddle.leader_elected'){
+      const actor=e.actorKind==='Owner'?node('strong','You','transcript-actor-owner'):node('strong',displayNameFor(e.actorId||'System'));
+      return append(node('div',undefined,'planning-transcript-line'),time,actor,append(node('div',undefined,'transcript-notice'),node('span','👑 Leader set to '+displayNameFor(data.leaderAgentId),'leader-crown-badge')));
+    }
+    if(e.kind==='huddle.workspace_mode_updated'){
+      const actor=e.actorKind==='Owner'?node('strong','You','transcript-actor-owner'):node('strong',displayNameFor(e.actorId||'System'));
+      return append(node('div',undefined,'planning-transcript-line'),time,actor,append(node('div',undefined,'transcript-notice'),node('span','Workspace mode updated to '+workspaceModeLabel(data.workspaceMode),'tag')));
+    }
+    const formatted=renderFormattedText(messageText(e)),pills=mentionPills(data.mentions);
+    let message=formatted;
     if(isWork(e)){
       const label=node('small',(e.kind==='work.progress'?'Progress':'Work reply')+' · version '+e.revision,'thread-event-version');
-      message.replaceChildren(label,node('span',e.message));
+      message=append(node('span'),label,...(pills?[pills]:[]),formatted);
+    }else if(pills){
+      message=append(node('div',undefined,'transcript-message-stack'),pills,formatted);
     }
-    return append(node('div',undefined,'planning-transcript-line'),time,node('strong',threadName(e.actorId,names.get(e.actorId)?.displayName)),message);
+    return append(node('div',undefined,'planning-transcript-line'),time,node('strong',displayNameFor(e.actorId)),message);
   }
-  function render(events){
+  function render(events,huddle=null){
     history=events;
-    events=events.filter(messageText);
+    if(huddle)syncComposer(huddle);
+    events=events.filter(isVisible);
     // The server returns immutable events in sequence order. Append to preserve text selections and scroll position.
     const key=e=>e.eventId??e.sequence??JSON.stringify(e);
     let offset=shown.length;
@@ -513,10 +810,11 @@ function planningTranscript(names) {
     details.hidden=records.children.length===0;
     if(details.open)activity();
     if(!offset||events.length<offset||shown.some((e,i)=>key(e)!==key(events[i]))){
-      box.replaceChildren();offset=0;clearUnread();
+      box.replaceChildren();checkpointCards.clear();offset=0;clearUnread();
     }
     if(!events.length){box.append(node('span','Waiting for the first message.','meta'))}
     for(const e of events.slice(offset))box.append(row(e));
+    syncCheckpointCards();
     const added=events.length-offset;
     if(following)showLatest();
     else if(added){box.scrollTop=previousTop;unread+=added;jump.textContent=unread+' new message'+(unread===1?'':'s')+' ↓';jump.hidden=false}
@@ -532,13 +830,18 @@ function planningTranscript(names) {
     target.scrollIntoView({block:'start'});
     return true;
   }
-  return {element:append(node('section',undefined,'planning-transcript-panel'),header,box,jump,details),records,log:details,render,jumpToUpdate,disconnect:()=>resize?.disconnect()};
+  return {element:append(node('section',undefined,'planning-transcript-panel'),header,box,jump,composerForm,details),records,log:details,render,jumpToUpdate,prefillMention,disconnect:()=>resize?.disconnect()};
 }
 async function planningHuddlePage(projectId,huddleId,version,openedRevision=null,openUpdate=false) {
   planningRefreshCleanup();planningRefreshCleanup=()=>{};
-  const [project,catalog,snapshot,nativeHosts,destinations,workingFolder]=await Promise.all([api('/projects/'+encodeURIComponent(projectId)),api('/planning-participants'),api('/projects/'+encodeURIComponent(projectId)+'/huddles/'+encodeURIComponent(huddleId)),api('/native-hosts').catch(()=>({items:[]})),api('/projects/'+encodeURIComponent(projectId)+'/huddles/'+encodeURIComponent(huddleId)+'/destinations').catch(()=>({items:[]})),api('/projects/'+encodeURIComponent(projectId)+'/working-folder')]);if(version!==routeVersion)return;
-  const planningConnections=planningConnectionsPanel(projectId,snapshot.huddle.participants.map(participant=>catalog.items.find(item=>item.agentId===participant.agentId)||{agentId:participant.agentId}),version,false,huddleId);planningConnections.setSelected(snapshot.huddle.participants.map(item=>item.agentId));
+  const basePath='/projects/'+encodeURIComponent(projectId)+'/huddles/'+encodeURIComponent(huddleId);
+  const [project,catalog,snapshot,nativeHosts,destinations,workingFolder]=await Promise.all([api('/projects/'+encodeURIComponent(projectId)),api('/planning-participants'),api(basePath),api('/native-hosts').catch(()=>({items:[]})),api(basePath+'/destinations').catch(()=>({items:[]})),api('/projects/'+encodeURIComponent(projectId)+'/working-folder')]);if(version!==routeVersion)return;
   const names=new Map(catalog.items.map(item=>[item.agentId,{...item,displayName:threadName(item.agentId,item.displayName)}])),back=node('a','← '+project.name,'breadcrumb');back.href=fragment('project',projectId);
+  async function handleMakeLeader(newLeaderId,displayLabel){
+    await api(basePath+'/leader',{method:'PUT',body:JSON.stringify({leaderAgentId:newLeaderId,requestId:crypto.randomUUID()})});
+    if(stillCurrent()){notice('Leader updated to '+displayLabel+'.');await refresh()}
+  }
+  const planningConnections=planningConnectionsPanel(projectId,snapshot.huddle.participants.map(participant=>catalog.items.find(item=>item.agentId===participant.agentId)||{agentId:participant.agentId}),version,false,huddleId,()=>{},handleMakeLeader);planningConnections.setSelected(snapshot.huddle.participants.map(item=>item.agentId));
   const parent=node('nav',undefined,'project-trail');parent.setAttribute('aria-label','Parent project');
   back.textContent=project.name;append(parent,node('span','Project'),back);
   const threadHeading=heading('','',refresh);const goalBox=node('section',undefined,'thread-goal');append(goalBox,node('strong','Goal','field-label'),threadHeading);append(view,parent,goalBox);
@@ -553,18 +856,69 @@ async function planningHuddlePage(projectId,huddleId,version,openedRevision=null
     if(!title)return;
     saveTitle.disabled=true;
     try {
-      await api('/projects/'+encodeURIComponent(projectId)+'/huddles/'+encodeURIComponent(huddleId)+'/title',{
+      await api(basePath+'/title',{
         method:'PUT',body:JSON.stringify({title,expectedRevision:current.huddle.revision})});
       if(stillCurrent()){await refresh();fullGoal.open=false}
     }catch(error){notice(error.message)}finally{saveTitle.disabled=false}
   };
+  const roomStrip=node('div',undefined,'huddle-room-strip'),topologyDetails=node('details',undefined,'workspace-topology-disclosure'),topologySummary=node('summary','Workspace: Auto'),topologyPanel=node('div',undefined,'workspace-topology-panel'),topologyLabel=node('label','Workspace topology'),topologySelect=node('select'),topologyActions=node('div',undefined,'planning-participant-actions'),applyTopologyBtn=node('button','Apply workspace mode'),provisionWorktreesBtn=node('button','Provision Git worktrees'),worktreeStatusList=node('div',undefined,'worktree-status-list'),cliLink=node('a','Agent terminals','room-cli-link');
+  cliLink.title='Open live interactive browser terminals for Claude Code, OpenAI Codex, or Gemini CLI';
+  topologySelect.setAttribute('aria-label','Workspace topology');
+  for(const [val,text] of [['auto','Auto'],['worktree','Git Worktrees'],['shared-leases','Shared Folder + Path Leases'],['sequential','Sequential']]){
+    const opt=node('option',text);opt.value=val;topologySelect.append(opt);
+  }
+  topologyLabel.append(topologySelect);applyTopologyBtn.type=provisionWorktreesBtn.type='button';cliLink.href='#sessions';
+  provisionWorktreesBtn.hidden=!workingFolder.workspacePath;
+  append(topologyActions,applyTopologyBtn,provisionWorktreesBtn);append(topologyPanel,topologyLabel,topologyActions,worktreeStatusList);append(topologyDetails,topologySummary,topologyPanel);append(roomStrip,topologyDetails,cliLink);
+  let topologyBusy=false;
+  applyTopologyBtn.onclick=async()=>{
+    if(topologyBusy||['Stopped','Revoked','Expired'].includes(current.huddle.state))return;
+    topologyBusy=applyTopologyBtn.disabled=provisionWorktreesBtn.disabled=true;
+    try{
+      await api(basePath+'/workspace-mode',{method:'PUT',body:JSON.stringify({workspaceMode:topologySelect.value,requestId:crypto.randomUUID()})});
+      if(stillCurrent()){notice('Workspace mode updated to '+workspaceModeLabel(topologySelect.value)+'.');await refresh()}
+    }catch(error){notice(error.message)}finally{topologyBusy=false;if(stillCurrent())updateActions()}
+  };
+  provisionWorktreesBtn.onclick=async()=>{
+    if(topologyBusy||!workingFolder.workspacePath||['Stopped','Revoked','Expired'].includes(current.huddle.state))return;
+    topologyBusy=applyTopologyBtn.disabled=provisionWorktreesBtn.disabled=true;
+    try{
+      const wtResult=await api(basePath+'/worktrees',{method:'POST',body:JSON.stringify({requestId:crypto.randomUUID()})});
+      if(stillCurrent()){
+        worktreeStatusList.replaceChildren();
+        for(const item of wtResult.items||[]){
+          const label=names.get(item.agentId)?.displayName||agentName(item.agentId);
+          worktreeStatusList.append(node('div',label+' · '+(item.branch||'worktree')+' · '+(item.provisioned?item.path:item.detail||'Not provisioned'),'worktree-status-item'));
+        }
+        notice('Git worktrees updated.');
+        await refresh();
+      }
+    }catch(error){notice(error.message)}finally{topologyBusy=false;if(stillCurrent())updateActions()}
+  };
+  const telemetryBar=node('div',undefined,'huddle-telemetry-bar');telemetryBar.setAttribute('role','region');telemetryBar.setAttribute('aria-label','Token and cache telemetry');telemetryBar.hidden=true;
+  const blackboardDrawer=node('details',undefined,'huddle-blackboard-drawer'),blackboardSummary=node('summary','Blackboard Contracts'),blackboardList=node('div',undefined,'blackboard-list');
+  blackboardDrawer.hidden=true;append(blackboardDrawer,blackboardSummary,blackboardList);
   const handoff=planningHandoffNotice(id=>names.get(id)?.displayName||id);
-  const planBox=node('section',undefined,'planning-joint-plan'),transcript=planningTranscript(names);
+  const transcript=planningTranscript(names,{
+    onResolveCheckpoint:async(checkpointEventId,decision,note=null,reqId=null)=>{
+      const payload={decision,requestId:reqId||crypto.randomUUID()};
+      if(note)payload.note=note;
+      await api(basePath+'/checkpoints/'+encodeURIComponent(checkpointEventId)+'/resolve',{method:'POST',body:JSON.stringify(payload)});
+      if(stillCurrent()){notice(decision==='guide'?'Checkpoint guidance sent.':'Checkpoint resolved.');await refresh()}
+    },
+    onSendMessage:async(message,reqId,replyToEventId)=>{
+      const payload={message,requestId:reqId};
+      if(replyToEventId)payload.replyToEventId=replyToEventId;
+      await api(basePath+'/messages',{method:'POST',body:JSON.stringify(payload)});
+      if(stillCurrent())await refresh();
+    }
+  });
+  const planBox=node('section',undefined,'planning-joint-plan');
   const planTitle=node('h3'),planStatus=node('p',undefined,'plan-decision-summary'),roles=node('div');
   append(planBox,planTitle,roles,planStatus,handoff.element);
   const destinationBox=node('details',undefined,'planning-native-destinations'),destinationStatuses=node('div'),workStatus=node('span',undefined,'work-setup-status');
   append(destinationBox,append(node('summary'),node('strong','Work handoff'),workStatus),node('p','Choose a chat to receive the approved plan.','help'),destinationStatuses);
-  append(main,planningConnections.element,planBox,transcript.element);append(layout,main);planBox.append(rail);view.append(layout);planningConnections.refresh();
+  append(main,planningConnections.element,roomStrip,telemetryBar,blackboardDrawer,planBox,transcript.element);append(layout,main);planBox.append(rail);view.append(layout);planningConnections.refresh();
   const budgetBox=node('section',undefined,'planning-budget-status'),reviewNote=node('p',undefined,'help'),reviewRevision=node('button','Review latest revision'),reasonLabel=node('label','What should change?'),reason=node('textarea');reason.maxLength=4000;reasonLabel.append(reason);
   planTitle.id='thread-plan-title';planTitle.tabIndex=-1;rail.setAttribute('aria-labelledby',planTitle.id);planStatus.setAttribute('role','status');
   const approve=node('button','Approve joint plan','primary'),changes=node('button','Send change request'),stop=node('button','Stop thread','danger');for(const button of [approve,changes,stop,reviewRevision])button.type='button';
@@ -598,7 +952,7 @@ async function planningHuddlePage(projectId,huddleId,version,openedRevision=null
     for(const [agentId,entry] of planningPendingDestinations.get(huddleId)||[]){if(entry.saved)continue;const row=node('section',undefined,'planning-destination-status');append(row,node('strong',names.get(agentId)?.displayName||agentId),node('p','Selection not confirmed to the server. The huddle already exists; retry this selection without creating another huddle.','help'),node('code','Requested folder: "'+entry.payload.workspacePath+'"'),node('p',entry.error||'Waiting to save the selected destination.','help'));const retry=node('button','Retry selected destination');retry.type='button';retry.onclick=async()=>{retry.disabled=true;await planningApplyPendingDestinations(projectId,huddleId);if(stillCurrent())await refreshDestinations();retry.disabled=false};row.append(retry);destinationStatuses.append(row)}
     if(!items.length&&![...(planningPendingDestinations.get(huddleId)?.values()||[])].some(entry=>!entry.saved))destinationStatuses.append(node('p','No automatic handoff configured.','help'));
   }
-  async function refreshDestinations(){try{const result=await api('/projects/'+encodeURIComponent(projectId)+'/huddles/'+encodeURIComponent(huddleId)+'/destinations');if(stillCurrent())showDestinations(result.items)}catch(error){if(stillCurrent())notice(error.message)}}
+  async function refreshDestinations(){try{const result=await api(basePath+'/destinations');if(stillCurrent())showDestinations(result.items)}catch(error){if(stillCurrent())notice(error.message)}}
   showDestinations(destinations.items);
   for(const participant of snapshot.huddle.participants){const info=names.get(participant.agentId)||{agentId:participant.agentId};if(info.metered)continue;const details=node('details'),editor=planningDestinationEditor(info,nativeHosts,{...project,workspacePath:workingFolder.workspacePath||''},huddleId,true),consentLabel=node('label',undefined,'remember'),consent=node('input'),save=node('button','Save work chat');consent.type='checkbox';save.type='button';save.disabled=true;append(consentLabel,consent,node('span','Allow handoff to this chat for approved work.'));const invalidate=()=>{consent.checked=false;save.disabled=true};editor.element.addEventListener('input',invalidate);editor.element.addEventListener('change',invalidate);consent.onchange=()=>save.disabled=!consent.checked;
     save.onclick=async()=>{if(!consent.checked)return;if(['Stopped','Expired','Revoked'].includes(current.huddle.state)){notice('This huddle is no longer active. No destination was changed.');return}try{const payload=editor.read();if(!payload){notice('Choose a work host first.');return}save.disabled=true;let pending=planningPendingDestinations.get(huddleId);if(!pending){pending=new Map();planningPendingDestinations.set(huddleId,pending)}pending.set(participant.agentId,{payload,saved:false});await planningApplyPendingDestinations(projectId,huddleId);await refreshDestinations()}catch(error){notice(error.message)}finally{save.disabled=!consent.checked}};
@@ -615,22 +969,79 @@ async function planningHuddlePage(projectId,huddleId,version,openedRevision=null
     const alerts=current.budget?.notices||[],metered=Number(current.budget?.limitUsd)>0||Number(h.planningBudgetUsd)>0||Object.keys(h.modelProfiles||{}).length>0;
     rail.hidden=!decidable;
     destinationBox.hidden=terminal;
+    topologyDetails.hidden=terminal;
+    topologySelect.disabled=terminal||topologyBusy;
+    applyTopologyBtn.disabled=terminal||topologyBusy;
+    provisionWorktreesBtn.disabled=terminal||topologyBusy||!workingFolder.workspacePath;
+    cliLink.hidden=terminal||!(h.participants||[]).some(p=>!names.get(p.agentId)?.metered);
+    roomStrip.hidden=topologyDetails.hidden&&cliLink.hidden;
     budgetDetails.hidden=!metered&&!alerts.length;text(budgetSummary,(metered?'API budget':'Planning alerts')+(alerts.length?' · '+alerts.length+' alert'+(alerts.length===1?'':'s'):''));
     const focusHidden=focused===approve&&approve.hidden||focused===reviewRevision&&reviewRevision.hidden||[feedbackSummary,reason,changes].includes(focused)&&feedbackDetails.hidden||focused===stop&&stop.hidden;
     if(focusHidden&&!decisionBusy)(!reviewRevision.hidden?reviewRevision:!approve.hidden?approve:planTitle).focus();
   };
   reviewRevision.onclick=()=>{reviewedRevision=current.huddle.revision;updateActions()};
   async function decide(decision){const h=current.huddle;if(decisionBusy||['Stopped','Expired','Revoked'].includes(h.state)||decision!=='Stop'&&reviewedRevision!==h.revision||decision==='Approve'&&(h.workAuthorized||!h.allAccepted||!h.allRolesProposed)||decision==='RequestChanges'&&!hasDraft(h))return;if(decision==='RequestChanges'&&!reason.value.trim()){notice('Describe the changes you want before requesting a new plan.');return}const expectedRevision=h.revision;decisionBusy=true;updateActions();
-    try{await api('/projects/'+encodeURIComponent(projectId)+'/huddles/'+encodeURIComponent(huddleId)+'/decision',{method:'POST',body:JSON.stringify({decision,expectedRevision,reason:decision==='RequestChanges'?reason.value.trim():null,requestId:crypto.randomUUID()})});reason.value='';feedbackDetails.open=false;notice('Decision recorded for revision '+expectedRevision+'.');await refresh()}catch(error){notice(error.message)}finally{decisionBusy=false;if(stillCurrent())updateActions()}
+    try{await api(basePath+'/decision',{method:'POST',body:JSON.stringify({decision,expectedRevision,reason:decision==='RequestChanges'?reason.value.trim():null,requestId:crypto.randomUUID()})});reason.value='';feedbackDetails.open=false;notice('Decision recorded for revision '+expectedRevision+'.');await refresh()}catch(error){notice(error.message)}finally{decisionBusy=false;if(stillCurrent())updateActions()}
   }
   approve.onclick=()=>decide('Approve');changes.onclick=()=>decide('RequestChanges');stop.onclick=()=>decide('Stop');
   function updatePlanStatus(summary){if(planStatus.textContent!==summary)planStatus.textContent=summary}
   let shownPlan='';
+  function renderTelemetryAndBlackboard(value){
+    if(value.telemetry){
+      const t=value.telemetry,rawRatio=Number(t.cacheHitRatio||0),hitPct=Math.round(rawRatio*(rawRatio>1?1:100));
+      const hitMetric=node('span','⚡ Cache hit: '+hitPct+'%','telemetry-metric');
+      if(hitPct>0)hitMetric.dataset.tone='positive';
+      const cachedMetric=node('span','Cached read: '+Number(t.cachedReadTokens||0).toLocaleString()+' tok','telemetry-metric');
+      const ioMetric=node('span','Input: '+Number(t.uncachedInputTokens||0).toLocaleString()+' · Output: '+Number(t.outputTokens||0).toLocaleString()+' tok','telemetry-metric');
+      const bbCount=t.blackboardEntries??(value.blackboard?.length||0);
+      const bbMetric=node('span','Blackboard: '+bbCount+' contract'+(bbCount===1?'':'s'),'telemetry-metric');
+      telemetryBar.replaceChildren(hitMetric,cachedMetric,ioMetric,...(Number(t.cacheWriteTokens)>0?[node('span','Cache write: '+Number(t.cacheWriteTokens).toLocaleString()+' tok','telemetry-metric')]:[]),bbMetric);
+      telemetryBar.hidden=false;
+    }else{
+      telemetryBar.hidden=true;
+      telemetryBar.replaceChildren();
+    }
+    const bbItems=value.blackboard||[];
+    blackboardDrawer.hidden=!bbItems.length;
+    if(bbItems.length){
+      blackboardSummary.textContent='Blackboard Contracts ('+bbItems.length+')';
+      workspaceReconcileRows(blackboardList,bbItems,item=>item.key,
+        ()=>{
+          const entryRow=node('div',undefined,'blackboard-entry-row'),head=node('div',undefined,'blackboard-entry-head'),titleEl=node('strong'),viewBtn=node('button','View contract'),contentPre=node('pre',undefined,'blackboard-entry-content');
+          viewBtn.type='button';contentPre.hidden=true;
+          append(head,titleEl,viewBtn);append(entryRow,head,contentPre);
+          entryRow._bbState={key:'',version:0,loadedVersion:0,loading:false};
+          viewBtn.onclick=async()=>{
+            const st=entryRow._bbState;if(st.loading)return;
+            if(!contentPre.hidden&&st.loadedVersion===st.version){contentPre.hidden=true;viewBtn.textContent='View contract';return}
+            st.loading=viewBtn.disabled=true;
+            try{
+              const full=await api(basePath+'/blackboard/'+encodeURIComponent(st.key));
+              if(!stillCurrent()||!entryRow.isConnected)return;
+              contentPre.textContent=full.content||'';contentPre.hidden=false;
+              st.loadedVersion=full.version||st.version;viewBtn.textContent='Hide contract';
+            }catch(error){notice(error.message)}
+            finally{st.loading=viewBtn.disabled=false}
+          };
+          return entryRow;
+        },
+        (entryRow,item)=>{
+          entryRow.dataset.entryKey=item.key;
+          entryRow._bbState.key=item.key;entryRow._bbState.version=item.version;
+          const author=threadName(item.authorId,names.get(item.authorId)?.displayName);
+          entryRow.children[0].children[0].textContent='📄 '+item.key+' · '+item.title+' · v'+item.version+' by '+author;
+          entryRow.children[0].children[1].setAttribute('aria-label',(entryRow.children[1].hidden?'View':'Hide')+' contract '+item.key);
+        });
+    }
+  }
   function render(value){const signature=JSON.stringify(value);if(signature===lastRendered)return;lastRendered=signature;const previous=current.huddle.revision;current=value;if(value.huddle.revision!==previous)reviewedRevision=null;const h=value.huddle;
-    const base='/projects/'+encodeURIComponent(projectId)+'/huddles/'+encodeURIComponent(huddleId);
     workspaceReconcileRows(transcript.records,[...(value.workThreads||[])].sort((a,b)=>b.revision-a.revision),t=>t.revision,
-      t=>planningApprovalRecord(t.revision,base,names,recordContext,transcript,fragment('project',projectId,'huddle',huddleId,'update',String(t.revision))),(row,t)=>row.updateSummary(t));
+      t=>planningApprovalRecord(t.revision,basePath,names,recordContext,transcript,fragment('project',projectId,'huddle',huddleId,'update',String(t.revision))),(row,t)=>row.updateSummary(t));
     planningConnections.updateHuddle(value,project);
+    const activeMode=String(h.workspaceMode||'auto').toLowerCase();
+    topologySummary.textContent='Workspace: '+workspaceModeLabel(activeMode);
+    if(!topologyDetails.open)topologySelect.value=activeMode;
+    renderTelemetryAndBlackboard(value);
     const title=h.title||threadExcerpt(h.goal,110)||'Untitled thread';
     threadHeading.children[0].children[0].textContent=title;
     if(!fullGoal.open)titleInput.value=title;
@@ -643,10 +1054,10 @@ async function planningHuddlePage(projectId,huddleId,version,openedRevision=null
     }}else if(h.planningBudgetUsd>0||Object.keys(h.modelProfiles||{}).length)budgetBox.append(node('p','Metered reservation details are unavailable. No spend status is inferred.','help'));else budgetBox.append(node('p','Huddle metered API spend: USD 0. Native host subscriptions and other charges remain separate.','help'));
     for(const message of value.budget?.notices||[])budgetBox.append(node('p',message,'planning-budget-notice'));
     updateActions();
-    transcript.render(value.events);
+    transcript.render(value.events,h);
   }
   function renderAssignments(h){
-    const signature=JSON.stringify([h.revision,h.state==='ChangesRequested'&&h.ownerFeedback,h.participants.map(p=>[p.agentId,p.role,p.contribution])]);
+    const signature=JSON.stringify([h.revision,h.leaderAgentId,h.state==='ChangesRequested'&&h.ownerFeedback,h.participants.map(p=>[p.agentId,p.role,p.contribution])]);
     if(signature===shownPlan)return;
     shownPlan=signature;roles.replaceChildren();
     const proposed=h.participants.filter(participant=>participant.role&&participant.contribution);
@@ -659,7 +1070,8 @@ async function planningHuddlePage(projectId,huddleId,version,openedRevision=null
       // Quote a participant's own commitment when a proposal opens with conversational context.
       const commitment=original.match(/\bI(?:['’]ll| will)\s+[^.!?\n]+(?:[.!?](?=\s|$)|$)/i)?.[0];
       const preview=threadExcerpt(commitment||original,190);
-      const line=append(node('p',undefined,'thread-assignment'),node('strong',name),node('span',preview));
+      const actorWrap=append(node('span',undefined,'thread-assignment-actor'),node('strong',name),...(h.leaderAgentId===participant.agentId?[node('span','👑 Leader','leader-crown-badge')]:[]),...(participant.role?[node('span',participant.role,'role-pill')]:[]));
+      const line=append(node('p',undefined,'thread-assignment'),actorWrap,node('span',preview));
       roles.append(line);
       shortened ||= preview!==original;
       append(details,node('strong',name+' · '+participant.role),node('p',original));
@@ -667,7 +1079,7 @@ async function planningHuddlePage(projectId,huddleId,version,openedRevision=null
     if(shortened)roles.append(details);
     if(h.ownerFeedback && h.state==='ChangesRequested')roles.append(field('Owner feedback',h.ownerFeedback));
   }
-  async function refresh(){const value=await api('/projects/'+encodeURIComponent(projectId)+'/huddles/'+encodeURIComponent(huddleId));if(stillCurrent()){render(value);await refreshDestinations();await Promise.all([planningConnections.refresh(),...Array.from(transcript.records.children,row=>row.refreshRecord())])}}
+  async function refresh(){const value=await api(basePath);if(stillCurrent()){render(value);await refreshDestinations();await Promise.all([planningConnections.refresh(),...Array.from(transcript.records.children,row=>row.refreshRecord())])}}
   async function poll(){if(!stillCurrent())return;try{await refresh();if(stillCurrent()&&!['Stopped','Revoked','Expired'].includes(current.huddle.state))timer=setTimeout(poll,2000)}catch(error){if(stillCurrent())notice(error.message)}}
   planningRefreshCleanup=()=>{stopped=true;transcript.disconnect();if(timer)clearTimeout(timer)};render(snapshot);
   if(openUpdate){
@@ -679,10 +1091,3 @@ async function planningHuddlePage(projectId,huddleId,version,openedRevision=null
   }
   if(stillCurrent())timer=setTimeout(poll,2000);
 }
-
-
-
-
-
-
-

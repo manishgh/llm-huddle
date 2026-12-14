@@ -56,7 +56,7 @@ public sealed class ProjectPlanningConnectionTests:IDisposable
             // This endpoint test never launches the installed provider; real caller coverage uses fixtures below.
             await app.Services.GetServices<IHostedService>().OfType<NativePlanningRunner>().Single().StopAsync(CancellationToken.None);
             var bus=app.Services.GetRequiredService<LlmHuddle.Infrastructure.Collaboration.AgentRegistry>();
-            foreach(var (agent,family,workspace) in new[]{("codex",ModelFamily.CodexGpt,node),("carbon",ModelFamily.Gemini,node),("foreign-codex",ModelFamily.CodexGpt,Path.GetTempPath()),("claude",ModelFamily.Claude,node)})
+            foreach(var (agent,family,workspace) in new[]{("codex",ModelFamily.CodexGpt,node),("carbon",ModelFamily.Gemini,node),("foreign-codex",ModelFamily.CodexGpt,Path.GetTempPath()),("claude",ModelFamily.Claude,node),("local-ollama",ModelFamily.OllamaLocal,node)})
                 await bus.UpsertAgentAsync(new(agent,agent,family,"fixture",BillingMode.SubscriptionCli,workspace,DateTimeOffset.UtcNow,DateTimeOffset.UtcNow));
             var projects=app.Services.GetRequiredService<ICollaborationService>();
             var own=await projects.CreateProjectAsync(new("Owner",CollaborationProjectKind.Research,"Fixture",Environment.UserName,Key(),"codex"));
@@ -69,7 +69,9 @@ public sealed class ProjectPlanningConnectionTests:IDisposable
             Assert.Equal(HttpStatusCode.OK,(await http.PostAsJsonAsync("/api/dashboard/login",new{password="fixture planning connection password 327"})).StatusCode);
             Assert.Equal(HttpStatusCode.Forbidden,(await http.GetAsync("/api/operator/projects/"+foreign.ProjectId+"/planning-connections")).StatusCode);
             Assert.Equal(HttpStatusCode.Forbidden,(await http.PutAsJsonAsync("/api/operator/projects/"+foreign.ProjectId+"/planning-connections/codex",new{enabled=true})).StatusCode);
-            foreach(var bad in new[]{"unknown","api-model","foreign-codex","claude"})Assert.Equal(HttpStatusCode.BadRequest,(await http.PutAsJsonAsync(route+"/"+bad,new{enabled=true})).StatusCode);
+            foreach(var bad in new[]{"unknown","api-model","foreign-codex","local-ollama"})Assert.Equal(HttpStatusCode.BadRequest,(await http.PutAsJsonAsync(route+"/"+bad,new{enabled=true})).StatusCode);
+            var claudeResponse=await http.PutAsJsonAsync(route+"/claude",new{enabled=true});Assert.Equal(HttpStatusCode.OK,claudeResponse.StatusCode);
+            Assert.Equal("claude",(await claudeResponse.Content.ReadFromJsonAsync<ProjectPlanningConnection>())!.Host);
             Assert.Equal(HttpStatusCode.BadRequest,(await http.PutAsJsonAsync(route+"/codex",new{})).StatusCode);
             var response=await http.PutAsJsonAsync(route+"/codex",new{enabled=true,host="arbitrary-program",workspacePath="ignored-user-path"});Assert.Equal(HttpStatusCode.OK,response.StatusCode);
             var connected=(await response.Content.ReadFromJsonAsync<ProjectPlanningConnection>())!;Assert.Equal("codex",connected.Host);Assert.Equal(node,connected.WorkspacePath);Assert.False(connected.Ready);

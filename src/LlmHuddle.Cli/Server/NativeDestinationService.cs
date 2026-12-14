@@ -9,7 +9,7 @@ using Microsoft.Extensions.Hosting;
 namespace LlmHuddle.Cli.Server;
 internal sealed record NativeHostInfo(string Host,string Label,bool Available,bool CanCreate,bool CanResume,string Detail,bool CanRequestWorkspaceEdits=false);
 internal sealed record NativeChatChoice(string NativeId,string Label,string? Title=null,string? Summary=null,DateTimeOffset? LastActiveUtc=null,string Provenance="verified-native-session",string? Preview=null,string? DescriptionKind=null);
-internal sealed record NativeDispatchScope(string ProjectId,string HuddleId,string AgentId,int Revision);
+internal sealed record NativeDispatchScope(string ProjectId,string HuddleId,string AgentId,int Revision,string? ModelId=null);
 internal sealed record NativeDispatchResult(bool Success,string? NativeId,string Detail,string? Reply=null,bool ReplyTruncated=false);
 internal interface INativeHostAdapter
 {
@@ -95,11 +95,12 @@ internal sealed partial class NativeDestinationService(NativeDestinationStore de
             _=>[]
         };
     }
-    private async Task VerifyParticipant(string agent,INativeHostAdapter adapter,string workspace,CancellationToken ct)
+    private async Task<AgentRegistration> VerifyParticipant(string agent,INativeHostAdapter adapter,string workspace,CancellationToken ct)
     {
         var registration=(await bus.ListAgentsAsync(ct)).FirstOrDefault(r=>r.AgentId==agent);
         if(registration is null||registration.Family!=adapter.Family||!SameFolder(registration.WorkspaceRoot,workspace))
             throw new InvalidOperationException("Register this participant with its matching native family and workspace before choosing this host.");
+        return registration;
     }
     private readonly Dictionary<string,Task> _running=new();
     private readonly object _dispatchGate=new();
@@ -110,11 +111,28 @@ internal sealed partial class NativeDestinationService(NativeDestinationStore de
         _scanOffset=page.Count<256||_scanOffset>int.MaxValue-256?0:_scanOffset+256;
         foreach(var (project,huddle) in page)
         {
-            var plan=plans.Get(project,huddle)?.Huddle;
-            if(plan is null||plan.State!=PlanningHuddleState.Approved||!plan.AllAccepted)continue;
+            var conversation=plans.Get(project,huddle);
+            var plan=conversation?.Huddle;
+            if(conversation is null||plan is null||plan.State!=PlanningHuddleState.Approved||!plan.AllAccepted)continue;
             foreach(var destination in destinations.List(project,huddle))
             {
-                if(destination.Status=="dispatching"||destination.DispatchedRevision==plan.Revision||destination.Mode=="new"&&destination.DispatchedRevision is not null&&destination.NativeId is null)continue;
+                if(destination.Status=="dispatching"||destination.Mode=="new"&&destination.DispatchedRevision is not null&&destination.NativeId is null)continue;
+                if(destination.DispatchedRevision==plan.Revision)
+                {
+                    if(destination.Status=="completed"&&destination.NativeId is not null&&
+                       PlanningHuddleStore.LatestTargetedFollowUp(conversation,destination.AgentId) is {} followUp&&
+                       followUp.TargetSequence>destinations.LastFollowUpSequence(project,huddle,destination.AgentId,plan.Revision))
+                    {
+                        var followKey=$"{project}:{huddle}:{destination.AgentId}:{plan.Revision}:f:{followUp.TargetSequence}";
+                        lock(_dispatchGate)
+                        {
+                            foreach(var done in _running.Where(p=>p.Value.IsCompleted).Select(p=>p.Key).ToArray())_running.Remove(done);
+                            if(_running.Count>=4||_running.ContainsKey(followKey))continue;
+                            _running.Add(followKey,Task.Run(()=>DispatchFollowUpOne(project,huddle,plan,destination,followUp.TargetSequence,followUp.DeltaFromSequence,ct),ct));
+                        }
+                    }
+                    continue;
+                }
                 try{await RecoverDesktop(plan,destination,ct);}catch(InvalidOperationException){lock(_wakeGate)_wakeStatus.Remove(WakeKey(plan,destination)); /* Authority changed; no desktop start. */ }
                 var key=project+":"+huddle+":"+destination.AgentId+":"+plan.Revision;
                 lock(_dispatchGate)
@@ -132,8 +150,9 @@ internal sealed partial class NativeDestinationService(NativeDestinationStore de
     {
         foreach(var delivery in destinations.UnrecordedReplies())
         {
+            var requestPrefix = delivery.TargetSequence is not null ? "native-followup-reply:" : "native-reply:";
             plans.RecordNativeReply(delivery.ProjectId,delivery.HuddleId,delivery.AgentId,delivery.Revision,
-                delivery.Host,delivery.NativeId!,delivery.Reply!,delivery.ReplyTruncated,"native-reply:"+delivery.ReceiptId);
+                delivery.Host,delivery.NativeId!,delivery.Reply!,delivery.ReplyTruncated,requestPrefix+delivery.ReceiptId);
             destinations.MarkReplyRecorded(delivery);
         }
     }
@@ -142,9 +161,11 @@ internal sealed partial class NativeDestinationService(NativeDestinationStore de
     {
         var adapter=adapters.SingleOrDefault(a=>a.Info.Host==destination.Host);
         if(adapter is null||adapter is AntigravityDestinationHost||!adapter.Info.Available||!plan.Participants.Any(p=>p.AgentId==destination.AgentId&&p.AcceptedRevision==plan.Revision))return;
+        string? modelId;
         try
         {
-            await VerifyParticipant(destination.AgentId,adapter,config.ResolvedWorkspaceRoot??Environment.CurrentDirectory,ct);
+            var registration=await VerifyParticipant(destination.AgentId,adapter,config.ResolvedWorkspaceRoot??Environment.CurrentDirectory,ct);
+            modelId=registration.ModelId;
             if(!Directory.Exists(destination.WorkspacePath)||!Path.IsPathFullyQualified(destination.WorkspacePath))return;
             if(destination.NativeId is not null&&!adapter.VerifyExisting(destination.NativeId,destination.WorkspacePath))return;
         }
@@ -161,10 +182,8 @@ internal sealed partial class NativeDestinationService(NativeDestinationStore de
             var task=destinations.WithApprovalRouting(plan,(routing,currentDefaults)=>
             {
                 if(!routing.Any(d=>NativeDestinationStore.SameWorkDestination(d,destination)))throw new InvalidOperationException("The native destination changed before dispatch.");
-                // Implemented adapters start their child synchronously before their first await.
-                // Native routing and policy revocation cannot commit across this start boundary.
                 return plans.WithAuthorizedWorkStart(project,huddle,plan.Revision,destination,
-                    ()=>adapter.DispatchAsync(new(project,huddle,destination.AgentId,plan.Revision),destination,instruction,ct),currentDefaults);
+                    ()=>adapter.DispatchAsync(new(project,huddle,destination.AgentId,plan.Revision,modelId),destination,instruction,ct),currentDefaults);
             });
             var result=await task;
             if(result.NativeId is null&&destination.Mode=="new")result=new(false,null,"Native conversation ID was not confirmed; inspect native host. No further creation will be attempted.");
@@ -178,6 +197,48 @@ internal sealed partial class NativeDestinationService(NativeDestinationStore de
         catch(Exception ex) when(ex is IOException or InvalidOperationException or System.ComponentModel.Win32Exception)
         {destinations.Complete(project,huddle,destination.AgentId,plan.Revision,generation,"failed","Native host could not complete the dispatch; no automatic retry.");}
     }
+
+    private async Task DispatchFollowUpOne(string project,string huddle,PlanningHuddle plan,NativeDestination destination,long targetSequence,long deltaFromSequence,CancellationToken ct)
+    {
+        var adapter=adapters.SingleOrDefault(a=>a.Info.Host==destination.Host);
+        if(adapter is null||adapter is AntigravityDestinationHost||!adapter.Info.Available||!adapter.Info.CanResume||destination.NativeId is null||
+           !plan.Participants.Any(p=>p.AgentId==destination.AgentId&&p.AcceptedRevision==plan.Revision))return;
+        string? modelId;
+        try
+        {
+            var registration=await VerifyParticipant(destination.AgentId,adapter,config.ResolvedWorkspaceRoot??Environment.CurrentDirectory,ct);
+            modelId=registration.ModelId;
+            if(!Directory.Exists(destination.WorkspacePath)||!Path.IsPathFullyQualified(destination.WorkspacePath))return;
+            if(destination.Mode=="existing"&&!adapter.VerifyExisting(destination.NativeId,destination.WorkspacePath))return;
+        }
+        catch(InvalidOperationException){return;}
+        if(destinations.ClaimFollowUp(project,huddle,destination.AgentId,plan.Revision,targetSequence,destination) is not {} generation)return;
+        var latest=plans.Get(project,huddle)?.Huddle;
+        if(latest is null||latest.State!=PlanningHuddleState.Approved||latest.Revision!=plan.Revision||!latest.AllAccepted)
+        {destinations.CompleteFollowUp(project,huddle,destination.AgentId,plan.Revision,targetSequence,generation,"cancelled","Approval changed before follow-up dispatch; no native turn was started.");return;}
+        try
+        {
+            var resumable=destination with {Mode="existing"};
+            var instruction=$"Selective follow-up turn for huddle {huddle}, revision {plan.Revision}: new peer review or owner message addressed @{destination.AgentId} (through sequence {targetSequence}). Call huddle_plan_read with huddleId=\"{huddle}\", afterSequence={deltaFromSequence}, compact=true to read only the delta events and blackboard index. Verify revision {plan.Revision} remains approved, act only as {destination.AgentId}, address the feedback within your permissions, and use huddle_plan_discuss with approvedRevision={plan.Revision} only for intermediate progress because your final answer is captured automatically.";
+            var task=destinations.WithApprovalRouting(plan,(routing,currentDefaults)=>
+            {
+                if(!routing.Any(d=>d.AgentId==destination.AgentId&&d.Host==destination.Host&&d.AllowWorkspaceEdits==destination.AllowWorkspaceEdits&&SameFolder(d.WorkspacePath,destination.WorkspacePath)))
+                    throw new InvalidOperationException("The native destination changed before follow-up dispatch.");
+                return plans.WithAuthorizedWorkStart(project,huddle,plan.Revision,destination,
+                    ()=>adapter.DispatchAsync(new(project,huddle,destination.AgentId,plan.Revision,modelId),resumable,instruction,ct),currentDefaults);
+            });
+            var result=await task;
+            if(result.NativeId is not null&&(!Guid.TryParse(result.NativeId,out var returned)||!Guid.TryParse(destination.NativeId,out var requested)||returned!=requested))
+                result=new(false,destination.NativeId,"Native host returned a different session ID on follow-up; retained bound session.");
+            destinations.CompleteFollowUp(project,huddle,destination.AgentId,plan.Revision,targetSequence,generation,result.Success?"completed":"failed",result.Detail,destination.NativeId,
+                result.Success?result.Reply:null,result.ReplyTruncated);
+            FlushReplies();
+        }
+        catch(OperationCanceledException){destinations.CompleteFollowUp(project,huddle,destination.AgentId,plan.Revision,targetSequence,generation,"uncertain","Follow-up dispatch interrupted; inspect native host before any further action.");throw;}
+        catch(Exception ex) when(ex is IOException or InvalidOperationException or System.ComponentModel.Win32Exception)
+        {destinations.CompleteFollowUp(project,huddle,destination.AgentId,plan.Revision,targetSequence,generation,"failed","Native host could not complete follow-up dispatch.");}
+    }
+
     internal static bool SameFolder(string left,string right)=>Path.TrimEndingDirectorySeparator(Path.GetFullPath(left)).Equals(Path.TrimEndingDirectorySeparator(Path.GetFullPath(right)),OperatingSystem.IsWindows()?StringComparison.OrdinalIgnoreCase:StringComparison.Ordinal);
 }
 internal sealed class NativeDestinationRunner(NativeDestinationService service):BackgroundService
@@ -199,10 +260,53 @@ internal sealed class InstalledCliNativeAdapter(string host,string? executable,s
     internal static string? ResolveInstalled(string command)
     {
         var path=PtyManagedSessionManager.ResolveExecutable(command);
-        return path is not null && (!OperatingSystem.IsWindows()||Path.GetExtension(path).Equals(".exe",StringComparison.OrdinalIgnoreCase))?path:null;
+        if(path is not null && (!OperatingSystem.IsWindows()||Path.GetExtension(path).Equals(".exe",StringComparison.OrdinalIgnoreCase)))return path;
+        if(OperatingSystem.IsWindows())
+        {
+            var profile=Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+            var local=Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+            var candidates=new List<string>();
+            if(!string.IsNullOrWhiteSpace(profile))
+            {
+                candidates.Add(Path.Combine(profile,".local","bin",command+".exe"));
+                if(command.Equals("codex",StringComparison.OrdinalIgnoreCase))
+                {
+                    candidates.Add(Path.Combine(profile,".codex","plugins",".plugin-appserver","codex.exe"));
+                    candidates.Add(Path.Combine(profile,".codex",".sandbox-bin","codex.exe"));
+                }
+            }
+            if(!string.IsNullOrWhiteSpace(local))
+                candidates.Add(Path.Combine(local,"Microsoft","WinGet","Links",command+".exe"));
+            foreach(var candidate in candidates)
+                if(File.Exists(candidate))return Path.GetFullPath(candidate);
+        }
+        return null;
     }
-    public ModelFamily Family=>host=="codex"?ModelFamily.CodexGpt:ModelFamily.Claude;
-    public NativeHostInfo Info=>new(host,host=="codex"?"Codex CLI":"Claude Code CLI",executable is not null,executable is not null,executable is not null,
+
+    internal static bool IsConcreteModelId(string? modelId) =>
+        !string.IsNullOrWhiteSpace(modelId) &&
+        !modelId.Equals("fixture", StringComparison.OrdinalIgnoreCase) &&
+        !modelId.Equals("unknown", StringComparison.OrdinalIgnoreCase) &&
+        !modelId.Equals("default", StringComparison.OrdinalIgnoreCase) &&
+        modelId.Length <= 128 &&
+        modelId.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_' or '.' or ':');
+
+    public ModelFamily Family => host switch
+    {
+        "codex" => ModelFamily.CodexGpt,
+        "gemini" or "agy" => ModelFamily.Gemini,
+        _ => ModelFamily.Claude
+    };
+
+    private string HostLabel => host switch
+    {
+        "codex" => "Codex CLI",
+        "gemini" => "Gemini CLI",
+        "agy" => "Antigravity CLI",
+        _ => "Claude Code CLI"
+    };
+
+    public NativeHostInfo Info=>new(host,HostLabel,executable is not null,executable is not null,executable is not null,
         executable is null?"Native executable not installed. No alternate provider will be started.":"Persistent native CLI turn; read-only kickoff and stored CLI login; broader execution needs native owner authorization. Does not open a desktop window. Existing UUID must match this workspace's native metadata. Workspace edits require explicit owner opt-in and retain native permissions.",true);
     public bool VerifyExisting(string id,string workspace)=>Guid.TryParse(id,out var uuid)&&ReadMetadata(workspace,uuid).Any();
     internal IReadOnlyList<NativeChatChoice> ListChats(string workspace)=>NativeChatMetadataCatalog.List(host,sessionRoot,workspace);
@@ -227,7 +331,7 @@ internal sealed class InstalledCliNativeAdapter(string host,string? executable,s
                         var idKey=host=="codex"?"id":"sessionId";
                         if(data.TryGetProperty(idKey,out var sid)&&Guid.TryParse(sid.GetString(),out var parsed)&&(required is null||parsed==required)&&
                             data.TryGetProperty("cwd",out var cwd)&&cwd.GetString() is {} folder&&NativeDestinationService.SameFolder(folder,workspace))
-                        {choice=new(parsed.ToString("D"),(host=="codex"?"Codex":"Claude")+" · "+parsed.ToString("D"));break;}
+                        {choice=new(parsed.ToString("D"),HostLabel+" · "+parsed.ToString("D"));break;}
                     }
                     catch(JsonException){ }
                 }
@@ -238,9 +342,11 @@ internal sealed class InstalledCliNativeAdapter(string host,string? executable,s
     }
     internal IReadOnlyList<string> Arguments(NativeDestination d,string instruction,NativeDispatchScope? scope=null)
     {
+        var modelId = scope?.ModelId;
         if(host=="codex")
         {
             var args=new List<string>{"exec","--sandbox",d.AllowWorkspaceEdits?"workspace-write":"read-only"};
+            if(IsConcreteModelId(modelId))args.AddRange(["--model",modelId!]);
             if(scope is not null && scope.AgentId==d.AgentId && d.Host==host &&
                 allowsProgress?.Invoke(scope.ProjectId,d.AgentId,d.WorkspacePath)==true)
                 args.AddRange(["-c","mcp_servers.llm-huddle.tools.huddle_plan_discuss.approval_mode=\"approve\""]);
@@ -248,7 +354,21 @@ internal sealed class InstalledCliNativeAdapter(string host,string? executable,s
             args.AddRange(["--json",instruction]);
             return args;
         }
-        return d.NativeId is null?["--permission-mode",d.AllowWorkspaceEdits?"default":"plan","--print","--output-format","stream-json","--verbose","--session-id",Guid.NewGuid().ToString("D"),instruction]:["--permission-mode",d.AllowWorkspaceEdits?"default":"plan","--print","--output-format","stream-json","--verbose","--resume",d.NativeId,instruction];
+        if(host is "gemini" or "agy")
+        {
+            var args=new List<string>();
+            if(IsConcreteModelId(modelId))args.AddRange(["--model",modelId!]);
+            if(!d.AllowWorkspaceEdits)args.AddRange(["--approval-mode","plan"]);
+            if(d.NativeId is not null)args.AddRange(["--resume",d.NativeId]);
+            else args.AddRange(["--session-id",Guid.NewGuid().ToString("D")]);
+            args.AddRange(["--output-format","stream-json","--prompt",instruction]);
+            return args;
+        }
+        var claudeArgs=new List<string>{"--permission-mode",d.AllowWorkspaceEdits?"default":"plan","--print","--output-format","stream-json","--verbose"};
+        if(IsConcreteModelId(modelId))claudeArgs.AddRange(["--model",modelId!]);
+        if(d.NativeId is null)claudeArgs.AddRange(["--session-id",Guid.NewGuid().ToString("D"),instruction]);
+        else claudeArgs.AddRange(["--resume",d.NativeId,instruction]);
+        return claudeArgs;
     }
     public async Task<NativeDispatchResult> DispatchAsync(NativeDispatchScope scope,NativeDestination d,string instruction,CancellationToken ct)
     {
@@ -259,7 +379,7 @@ internal sealed class InstalledCliNativeAdapter(string host,string? executable,s
         var arguments=Arguments(d,instruction,scope);
         foreach(var arg in arguments)start.ArgumentList.Add(arg);
         var allowed=new HashSet<string>(["PATH","SystemRoot","WINDIR","COMSPEC","PATHEXT","TEMP","TMP","TMPDIR","HOME","USERPROFILE","APPDATA","LOCALAPPDATA",
-            "XDG_CONFIG_HOME","XDG_DATA_HOME","XDG_CACHE_HOME","LANG","LC_ALL","LC_CTYPE","USER","LOGNAME","CODEX_HOME","CLAUDE_CONFIG_DIR"],StringComparer.OrdinalIgnoreCase);
+            "XDG_CONFIG_HOME","XDG_DATA_HOME","XDG_CACHE_HOME","LANG","LC_ALL","LC_CTYPE","USER","LOGNAME","CODEX_HOME","CLAUDE_CONFIG_DIR","GEMINI_CONFIG_DIR"],StringComparer.OrdinalIgnoreCase);
         foreach(var key in start.Environment.Keys.Where(k=>!allowed.Contains(k)).ToArray())start.Environment.Remove(key);
         using var process=Process.Start(start)??throw new IOException("Native process unavailable.");process.StandardInput.Close();
         var sessionOption=arguments.ToList().IndexOf("--session-id");

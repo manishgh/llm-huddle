@@ -1,4 +1,17 @@
-# Standalone binaries
+# Building the two editions
+
+## Python wheel and source distribution
+
+From the repository, activate a Python 3.11+ virtual environment and run:
+
+```sh
+python -m pip install build
+python -m build --outdir dist/python
+```
+
+Install the resulting wheel with `python -m pip install <path-to-wheel>`. It includes the dashboard, terminal assets, configuration defaults and SQL schemas. Start it with `llm-huddle-py serve` from your workspace. The editions workflow builds both Python distributions and runs the contract tests against the installed package. The default listener is loopback HTTP. For an explicit HTTPS interface supply `--url https://<ip>:<port> --tls-cert <pem-chain> --tls-key <pem-key>`.
+
+## Standalone .NET binaries
 
 Each archive includes llm-huddle, the .NET runtime, ASP.NET Core and native SQLite. The target machine does not need the .NET SDK or a separate .NET installation. Keep the extracted directory together; the executable depends on its neighboring files.
 
@@ -19,7 +32,7 @@ Run from the workspace whose collaboration state you want to use:
 /absolute/path/to/llm-huddle-linux-x64/llm-huddle serve
 ```
 
-On macOS use the executable in the matching `osx` directory; on Windows use `llm-huddle.exe`. The service listens on `127.0.0.1:5180` by default. Open the dashboard and choose **Set up dashboard**. Huddle opens a private setup tab on the local desktop where you can choose your password. Keep **Remember this browser** checked to stay signed in for up to 30 days. For a terminal fallback, run `llm-huddle set-dashboard-password`, or add `--generate` to generate one. The internal `operator.key` is not a dashboard password and should not be copied into the browser. Existing workspace state stays in `.llm-huddle`; binaries can live elsewhere. [Agent and credential setup](getting-started.md) · [Managed CLI sessions and terminals](managed-sessions.md)
+On macOS use the executable in the matching `osx` directory; on Windows use `llm-huddle.exe`. The service listens on `127.0.0.1:5180` by default. Open the local dashboard directly. To require a password, run `set-dashboard-password` and start the server with `serve --require-dashboard-password`. Existing workspace state stays in `.llm-huddle`; binaries can live elsewhere. [Agent and credential setup](getting-started.md) · [Managed CLI sessions and terminals](managed-sessions.md)
 
 Self-contained binaries still require the operating system's native prerequisites: use a supported [Linux distribution](https://learn.microsoft.com/dotnet/core/install/linux) or [macOS version](https://learn.microsoft.com/dotnet/core/install/macos). Linux packages target glibc, not Alpine/musl. Git and any model CLI executables are needed only for workflows that invoke them.
 

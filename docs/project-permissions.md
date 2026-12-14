@@ -2,14 +2,14 @@
 
 The project page shows the default folder, the team’s chat choices and who approves work. Expand the row you want to change.
 
-In a meeting note-taker project, choose the participants on **New thread**. The form offers to connect eligible planners that are new to the project. Use **Connect for planning** if you need to reconnect a participant yourself. Use work chats for assignments after approval. The project folder supplies the default location and each participant can have its own folder. Use **Open a chat manually** to start a separate conversation in an installed app.
+In a meeting note-taker project, choose the participants on **New thread**. The form offers to connect eligible planners that are new to the project. Use **Connect for planning** if you need to reconnect a participant yourself. Use work chats for assignments after approval. The project folder supplies the default location and each participant can have its own folder. Under **Agent chats**, open both **Codex** and **Antigravity** to set them up in the same project. Each app has its own folder and chat controls. A pending Antigravity default chat only affects Antigravity. To have the agents collaborate, choose their participants together in **New thread**.
 
 ![Example project settings showing saved work chats and the approval rule](images/project-settings.png)
 
 ## Allow Codex to post progress
 
 1. Open the project in the sidebar and expand **Project settings → Codex progress**. Find the work folder in the list. If the project has no folder, enter the absolute path to the folder Codex will use.
-2. Check the box. **Saved · on for future work** confirms the change. Each approved Codex work chat launched for that project, participant and folder can post updates immediately. Uncheck the box to turn this off for subsequent launches. An already running chat keeps the permissions it started with.
+2. Check the box. Each approved Codex work chat launched for that project, participant and folder can post updates immediately. Uncheck the box to turn this off for subsequent launches. An already running chat keeps the permissions it started with.
 3. Start a huddle with Codex and a partner. Once they agree, approve their revision or let a matching standing approval start it. Read the participants’ messages in **Conversation**. Expand **Approval history** for the approved assignments and a link to the first progress update in **Conversation**.
 
 ![Example project with the Codex progress permission enabled](images/codex-project-progress.png)

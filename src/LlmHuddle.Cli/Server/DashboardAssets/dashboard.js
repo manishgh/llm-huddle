@@ -1,5 +1,6 @@
 'use strict';
-let signedIn=false, projectOffset=0, routeVersion=0;
+const desktopHeaders={"X-Huddle-Desktop":"1"};
+let localDesktop=false, signedIn=false, projectOffset=0, routeVersion=0;
 const $=id=>document.getElementById(id), view=$('view');
 const node=(tag,text,cls)=>{const n=document.createElement(tag);if(text!==undefined&&text!==null)n.textContent=String(text);if(cls)n.className=cls;return n};
 const append=(parent,...children)=>{children.filter(Boolean).forEach(c=>parent.append(c));return parent};
@@ -8,13 +9,13 @@ const fragment=(...parts)=>'#'+parts.map(encodeURIComponent).join('/');
 $('skip').onclick=event=>{event.preventDefault();$('main').focus()};
 const notice=message=>{$('notice').textContent=message||''};
 function empty(parent,text){parent.append(node('div',text,'empty'))}
-async function api(path,options={}){const response=await fetch('/api/operator'+path,{...options,cache:'no-store',credentials:'same-origin',headers:{'Content-Type':'application/json',...(options.headers||{})}});if(!response.ok){let message='Request failed ('+response.status+').';try{const body=await response.json();message=body.error||message}catch{}if(response.status===401){showSignedOut();throw new Error('Your sign-in session has ended. Sign in again with your Dashboard password.')}if(response.status===409&&path.endsWith('/decision'))message+=' Refresh the conversation and review its current terms before deciding.';throw new Error(message)}return response.json()}
-function showSignedOut(){workspaceStopRefresh();planningRefreshCleanup();managedPaneCleanup();signedIn=false;routeVersion++;$('dashboard-password').value='';$('remember-browser').checked=false;$('workspace').hidden=true;$('unlock').hidden=false;$('unlock-form').hidden=false;$('password-setup').hidden=true;$('setup-status').textContent='Sign in to continue.';$('lock').hidden=true;$('projects').replaceChildren();view.replaceChildren();$('operator-identity').textContent='';$('dashboard-password').focus()}
-async function enterWorkspace(){signedIn=true;const status=await api('/status');$('operator-identity').textContent='Signed in: '+status.operatorUserId;$('unlock').hidden=true;$('workspace').hidden=false;$('lock').hidden=false;notice('');await loadProjects(0);await renderRoute();workspaceStartRefresh()}
-async function checkSetup(){try{const session=await fetch('/api/dashboard/status',{cache:'no-store',credentials:'same-origin'});if(session.ok&&(await session.json()).authenticated){await enterWorkspace();return}const response=await fetch('/api/dashboard/setup',{cache:'no-store',credentials:'same-origin'});if(!response.ok)throw new Error('Dashboard setup could not be checked. Refresh or check that the local server is running.');const setup=await response.json();$('setup-status').textContent=setup.configured?'Your Dashboard password is ready. Sign in below.':'Choose or generate a password to get started.';$('unlock-form').hidden=!setup.configured;$('password-setup').hidden=setup.configured;if(setup.configured)$('dashboard-password').focus()}catch(error){notice(error.message)}}
+async function api(path,options={}){const response=await fetch('/api/operator'+path,{...options,cache:'no-store',credentials:'same-origin',headers:{...desktopHeaders,'Content-Type':'application/json',...(options.headers||{})}});if(!response.ok){let message='Request failed ('+response.status+').';try{const body=await response.json();message=body.error||message}catch{}if(response.status===401){showSignedOut();throw new Error('Your sign-in session has ended. Sign in again with your Dashboard password.')}if(response.status===409&&path.endsWith('/decision'))message+=' Refresh the conversation and review its current terms before deciding.';throw new Error(message)}return response.json()}
+function showSignedOut(){workspaceStopRefresh();planningRefreshCleanup();managedPaneCleanup();signedIn=false;routeVersion++;$('dashboard-password').value='';$('remember-browser').checked=false;$('workspace').hidden=true;$('unlock').hidden=false;$('unlock-form').hidden=false;$('password-setup').hidden=true;$('setup-status').textContent='Sign in to continue.';$('lock').hidden=true;$('projects').replaceChildren();view.replaceChildren();$('operator-identity').textContent='';$('operator-identity').hidden=true;$('dashboard-password').focus()}
+async function enterWorkspace(){signedIn=true;const status=await api('/status');$('operator-identity').hidden=localDesktop;$('operator-identity').textContent=localDesktop?'':'Password session: '+status.operatorUserId;$('unlock').hidden=true;$('workspace').hidden=false;$('lock').hidden=localDesktop;notice('');await loadProjects(0);await renderRoute();workspaceStartRefresh()}
+async function checkSetup(){try{const session=await fetch('/api/dashboard/status',{headers:desktopHeaders,cache:'no-store',credentials:'same-origin'});if(!session.ok)throw new Error('Could not open the dashboard. Refresh to try again.');const state=await session.json();localDesktop=state.localDesktop===true;if(state.authenticated){await enterWorkspace();return}$('unlock').hidden=false;const response=await fetch('/api/dashboard/setup',{cache:'no-store',credentials:'same-origin'});if(!response.ok)throw new Error('Dashboard setup could not be checked. Refresh or check that the local server is running.');const setup=await response.json();$('setup-status').textContent=setup.configured?'Your Dashboard password is ready. Sign in below.':'Choose or generate a password to get started.';$('unlock-form').hidden=!setup.configured;$('password-setup').hidden=setup.configured;if(setup.configured)$('dashboard-password').focus()}catch(error){notice(error.message)}}
 $('check-setup').onclick=()=>checkSetup();
 $('open-setup').onclick=async()=>{const button=$('open-setup');button.disabled=true;try{const response=await fetch('/api/dashboard/setup/open',{method:'POST',cache:'no-store',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:'{}'});if(response.status===409){await checkSetup();return}if(!response.ok)throw new Error(response.status===503?'A desktop browser could not be opened on the server. Use the headless setup commands below.':response.status===429?'Setup was opened recently. Check the browser window on this computer, then try again shortly.':'Private setup could not be opened. Open this page on the server computer or use the headless commands.');$('pairing-status').textContent='A private setup window has opened on this computer. Finish there, then return here and choose “I finished setup · check again”. Your current conversation link stays in this tab.'}catch(error){$('pairing-status').textContent=error.message}finally{button.disabled=false}};
-function showOwnerSetup(){$('unlock-form').hidden=true;$('password-setup').hidden=true;$('setup-status').textContent='Private setup window';$('owner-password-setup').hidden=false;$('new-password').focus()}
+function showOwnerSetup(){$('unlock').hidden=false;$('unlock-form').hidden=true;$('password-setup').hidden=true;$('setup-status').textContent='Private setup window';$('owner-password-setup').hidden=false;$('new-password').focus()}
 $('setup-mode').onchange=()=>{const generate=$('setup-mode').value==='generate';$('chosen-password-fields').hidden=generate;$('new-password').required=$('confirm-password').required=!generate};
 $('owner-setup-form').onsubmit=async event=>{event.preventDefault();const generate=$('setup-mode').value==='generate';if(!generate&&$('new-password').value!==$('confirm-password').value){notice('The passwords do not match. Please enter the same password twice.');return}const button=event.currentTarget.querySelector('button');button.disabled=true;try{const response=await fetch('/api/dashboard/setup/complete',{method:'POST',cache:'no-store',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({ticket:dashboardSetupTicket,password:generate?null:$('new-password').value,generate,rememberMe:$('setup-remember').checked})});$('new-password').value=$('confirm-password').value='';if(!response.ok)throw new Error('Setup could not be completed. The private setup link may have expired or already been used. Reopen setup from the original dashboard tab.');const result=await response.json();dashboardSetupTicket='';$('owner-password-setup').hidden=true;if(generate&&result.generatedPassword){$('generated-password').value=result.generatedPassword;$('generated-password-panel').hidden=false;notice('Save your generated password before continuing.')}else if(result.authenticated)await enterWorkspace();else await checkSetup()}catch(error){notice(error.message)}finally{$('new-password').value=$('confirm-password').value='';button.disabled=false}};
 $('reveal-generated').onclick=()=>{const input=$('generated-password');input.type=input.type==='password'?'text':'password';$('reveal-generated').textContent=input.type==='password'?'Reveal password':'Hide password'};
@@ -25,22 +26,51 @@ $('unlock-form').addEventListener('submit',async event=>{event.preventDefault();
 async function loadProjects(offset){await workspaceLoadProjects(offset)}
 $('more-projects').onclick=()=>loadProjects(projectOffset).catch(e=>notice(e.message));
 function field(label,value){return append(node('div'),node('span',label,'field-label'),node('div',value||'Not specified','value'))}
+function infoTip(text){
+  const tip=node('span','?','info-tip');
+  tip.tabIndex=0;
+  tip.title=text;
+  tip.dataset.tip=text;
+  tip.setAttribute('role','note');
+  tip.setAttribute('aria-label',text);
+  return tip;
+}
 async function overviewPage(version) {
   const [projects,inbox]=await Promise.all([
     Promise.resolve(workspaceOverviewProjects()),
     api('/approval-inbox?offset=0&limit=5&pendingOnly=true')
   ]);
   if(version!==routeVersion)return;
-  view.append(heading('Workspace overview','Open a project to see its agents and shared conversations.'));
-  const actions=node('div',undefined,'page-actions'),startHuddle=node('a','New thread','button-link primary-link');startHuddle.href='#start-huddle';const newProject=node('a','New project','button-link');newProject.href='#new-project';append(actions,startHuddle,newProject);view.append(actions);
+  view.append(heading('Workspace overview','Create or open a project below — multi-model threads live inside each project.'));
+  const actions=node('div',undefined,'page-actions'),newProject=node('a','+ New project','button-link primary-link');
+  newProject.href='#new-project';newProject.title='Create a project for a local codebase folder and connect Claude, Gemini / Antigravity, or Codex.';
+  append(actions,newProject);view.append(actions);
+  const onboarding=node('section',undefined,'zero-projects-callout');
+  const quickWorkspace=node('button','Use current workspace folder as project');quickWorkspace.type='button';
+  quickWorkspace.title='Instantly create a project backed by the folder where this Huddle server is running.';
+  quickWorkspace.onclick=async()=>{
+    quickWorkspace.disabled=true;
+    try{
+      const created=await api('/workspace-project',{method:'POST',body:'{}'});
+      await workspaceRefreshProjects(true);
+      if(version===routeVersion)location.hash=fragment('project',created.projectId);
+    }catch(error){notice(error.message);quickWorkspace.disabled=false}
+  };
+  append(onboarding,
+    node('strong','Start by creating your first project'),
+    node('p','A project links a local repository folder on your machine. Inside a project, you start multi-model threads where Claude, Google Gemini (Neon / Carbon), and OpenAI (Codex / Astra) elect a leader, negotiate roles, work on shared folders or Git worktrees, and review each other’s code.','help'),
+    append(node('div',undefined,'planning-participant-actions'),quickWorkspace)
+  );
+  onboarding.hidden=true;
+  view.append(onboarding);
   const columns=node('div',undefined,'overview-columns');
   const projectSection=node('section'), projectList=node('div',undefined,'project-list');
-  append(projectSection,node('h3','Projects'),projectList);
+  append(projectSection,append(node('div',undefined,'field-heading-row'),node('h3','Projects'),infoTip('Open any project to view its multi-model threads, start a new thread, or configure folder & approval settings.')),projectList);
   const moreProjectsHint=node('p','Find more projects in the sidebar.','help');projectSection.append(moreProjectsHint);
-  const updateProjects=snapshot=>{if(version!==routeVersion||!projectList.isConnected)return false;workspaceReconcileRows(projectList,snapshot.items,project=>project.projectId,
+  const updateProjects=snapshot=>{if(version!==routeVersion||!projectList.isConnected)return false;onboarding.hidden=(snapshot.items||[]).length>0;workspaceReconcileRows(projectList,snapshot.items,project=>project.projectId,
     ()=>{const link=node('a',undefined,'project-tile');append(link,node('small',undefined,'field-label'),node('strong'),node('p',undefined,'muted'));return link},
-    (link,project)=>{link.href=fragment('project',project.projectId);link.children[0].textContent=project.kind+(project.branch?' · '+project.branch:'');link.children[1].textContent=project.name;link.children[2].textContent=project.description||'Open conversations'},
-    'Projects appear here when a connected agent creates one.');moreProjectsHint.hidden=snapshot.nextOffset==null;return true};
+    (link,project)=>{link.href=fragment('project',project.projectId);link.children[0].textContent=project.kind+(project.branch?' · '+project.branch:'');link.children[1].textContent=project.name;link.children[2].textContent=project.description||'Open project to view or start multi-model threads →'},
+    'No projects yet. Choose "+ New project" or "Use current workspace folder as project" above.');moreProjectsHint.hidden=snapshot.nextOffset==null;return true};
   const attention=node('section',undefined,'inbox-preview'), pending=node('div');
   append(attention,node('h3','Invitations awaiting your decision'),pending);
   for(const item of inbox.items) {
@@ -55,11 +85,31 @@ async function overviewPage(version) {
   updateProjects(projects);workspaceSubscribeProjects(updateProjects);
 }
 function gettingAround(){const guide=node('section',undefined,'grid');append(guide,append(node('div',undefined,'card guide'),node('h3','Read a shared transcript'),node('p','Choose a project in the sidebar, then open its conversation. The timeline records terms, comments, participant acceptance and human decisions.')),append(node('div',undefined,'card guide'),node('h3','Choose how agents may collaborate'),node('p','Approve once for the displayed revision, approve the pair for this project, or allow the pair across this workspace until revoked.'),node('p','Deny applies to one invitation. Revoke withdraws permission in the scope you select. Both participants must agree on the terms before work starts.','help')));return guide}
-async function inboxPage(version){append(view,heading('Project invitations','Review invitations from your agents. Open a project thread to approve its plan.'));const filterLabel=node('label','Show'),filter=node('select');[['pending','Needs my approval'],['all','All invitations and permission history']].forEach(([value,text])=>{const option=node('option',text);option.value=value;filter.append(option)});filterLabel.append(filter);const list=node('div');append(view,filterLabel,list);let generation=0;async function load(offset,reset){const currentGeneration=reset?++generation:generation;if(reset)list.replaceChildren();const result=await api('/approval-inbox?offset='+offset+'&limit=20&pendingOnly='+(filter.value==='pending'));if(version!==routeVersion||currentGeneration!==generation)return;result.items.forEach(item=>{const i=item.invitation,p=item.project,card=node('section',undefined,'card');append(card,node('h3',i.inviterAgentId+' → '+i.inviteeAgentId),node('span',item.statusLabel,'tag'),node('p',i.terms.work),append(node('div',undefined,'grid'),field('Project',p.name+(p.branch?' · '+p.branch:'')),field('Human authorization',item.humanAuthorization),field('Participant agreement',item.participantAgreement),field('Requesting user (claimed)',i.requestedByUserId),field('Created by agent',p.creatorAgentId),field('Current terms','Revision '+i.revision+' · '+p.kind)));if(!item.requesterMatchesOperator)card.append(node('p','This invitation names another requesting user. You can read it here; only its matching local user can decide.','help'));const reference=hostReference(item.reportedHostChat);if(reference)card.append(reference);const action=node('a',item.needsHumanApproval&&item.requesterMatchesOperator?'Review terms & decide':'Read conversation & permissions');action.href=fragment('project',p.projectId,'conversation',i.invitationId);card.append(action);list.append(card)});if(!result.items.length&&offset===0)empty(list,filter.value==='pending'?'No invitations need your approval. Choose All invitations to see approved, waiting, denied or revoked conversations. Agents can send a new invitation when you ask them to collaborate.':'No invitations have been shared yet. Ask Carbon / Gemini, Codex / ChatGPT or Claude to create a project and invite another agent.');if(result.nextOffset!=null){const more=node('button','More invitations');more.onclick=()=>{more.remove();load(result.nextOffset,false).catch(e=>notice(e.message))};list.append(more)}}filter.onchange=()=>load(0,true).catch(e=>notice(e.message));await load(0,true);if(version===routeVersion)view.append(gettingAround())}
-function heading(title,subtitle,refreshPage=renderRoute){const top=node('div',undefined,'section-top');const titles=node('div');append(titles,node('h2',title),node('p',subtitle,'muted'));top.append(titles);if(refreshPage){const refresh=node('button','Refresh');refresh.onclick=async()=>{try{await workspaceRefreshProjects(true);await refreshPage()}catch(error){notice(error.message)}};top.append(refresh)}return top}
+async function inboxPage(version){append(view,heading('Project invitations','Review invitations from your agents. Open a project thread to approve its plan.'));const filterLabel=node('label','Show'),filter=node('select');[['pending','Needs my approval'],['all','All invitations and permission history']].forEach(([value,text])=>{const option=node('option',text);option.value=value;filter.append(option)});filterLabel.append(filter);const list=node('div');append(view,filterLabel,list);let generation=0;async function load(offset,reset){const currentGeneration=reset?++generation:generation;if(reset)list.replaceChildren();const result=await api('/approval-inbox?offset='+offset+'&limit=20&pendingOnly='+(filter.value==='pending'));if(version!==routeVersion||currentGeneration!==generation)return;result.items.forEach(item=>{const i=item.invitation,p=item.project,card=node('section',undefined,'card');append(card,node('h3',i.inviterAgentId+' → '+i.inviteeAgentId),node('span',item.statusLabel,'tag'),node('p',i.terms.work),append(node('div',undefined,'grid'),field('Project',p.name+(p.branch?' · '+p.branch:'')),field('Human authorization',item.humanAuthorization),field('Participant agreement',item.participantAgreement),field('Requesting user (claimed)',i.requestedByUserId),field('Created by agent',p.creatorAgentId),field('Current terms','Revision '+i.revision+' · '+p.kind)));if(!item.requesterMatchesOperator)card.append(node('p','This invitation names another requesting user. You can read it here; only its matching local user can decide.','help'));const reference=hostReference(item.reportedHostChat);if(reference)card.append(reference);const action=node('a',item.needsHumanApproval&&item.requesterMatchesOperator?'Review terms & decide':'Read conversation & permissions');action.href=fragment('project',p.projectId,'conversation',i.invitationId);card.append(action);list.append(card)});if(!result.items.length&&offset===0)empty(list,filter.value==='pending'?'No invitations need your approval. Choose All invitations to see approved, waiting, denied or revoked conversations. Agents can send a new invitation when you ask them to collaborate.':'No shared invitations yet.');if(result.nextOffset!=null){const more=node('button','More invitations');more.onclick=()=>{more.remove();load(result.nextOffset,false).catch(e=>notice(e.message))};list.append(more)}}filter.onchange=()=>load(0,true).catch(e=>notice(e.message));await load(0,true);if(version===routeVersion)view.append(gettingAround())}
+function heading(title,subtitle,refreshPage=renderRoute){const top=node('div',undefined,'section-top');const titles=node('div');titles.append(node('h2',title));if(subtitle)titles.append(node('p',subtitle,'muted'));top.append(titles);if(refreshPage){const refresh=node('button','Refresh');refresh.onclick=async()=>{try{await workspaceRefreshProjects(true);await refreshPage()}catch(error){notice(error.message)}};top.append(refresh)}return top}
 function hostReference(reference){if(!reference)return null;const n=node('div',undefined,'host');append(n,node('strong','Reported host reference (unverified)'),node('div',(reference.host||'Host')+' · '+(reference.chatId||'No chat ID')));if(reference.url){let url;try{url=new URL(reference.url)}catch{}if(url&&['https:','http:'].includes(url.protocol)){const a=node('a',reference.url);a.href=url.href;a.target='_blank';a.rel='noopener noreferrer';n.append(a)}else n.append(node('code',reference.url))}return n}
 function agentName(id) {
-  return ({codex:'Codex', carbon:'Carbon', claude:'Claude', gemini:'Gemini'})[String(id).toLowerCase()] || id;
+  if (!id) return '';
+  const raw = String(id), lower = raw.toLowerCase();
+  const known = {
+    codex: 'Codex',
+    carbon: 'Carbon',
+    claude: 'Claude',
+    gemini: 'Gemini',
+    neon: 'Neon',
+    astra: 'Astra',
+    opus: 'Opus',
+    sonnet: 'Sonnet',
+    haiku: 'Haiku',
+    antigravity: 'Antigravity',
+    agy: 'AGY',
+    chatgpt: 'ChatGPT',
+    'gpt-5': 'GPT-5',
+    o3: 'o3'
+  };
+  if (known[lower]) return known[lower];
+  if (/^[a-z][a-z0-9]*$/.test(raw)) return raw[0].toUpperCase() + raw.slice(1);
+  return raw;
 }
 function humanWords(value) {
   return String(value || '').replace(/([a-z])([A-Z])/g,'$1 $2').replace(/[._-]/g,' ');
@@ -104,8 +154,14 @@ async function projectPage(projectId,version) {
   append(actions,start,top.children[1],trashButton(projectId,null,project.name));top.append(actions);
   const pending=node('section'),history=node('details'),settings=node('div'),huddles=node('div');
   pending.hidden=history.hidden=true;
-  append(view,node('p','Project','page-kind'),top,pending,settings,huddles,history);
-  renderProjectAccess(project,version,settings).catch(error=>notice(error.message));
+  append(view,node('p','Project','page-kind'),top,pending,huddles,settings,history);
+  const hostLinks=node('div');top.append(hostLinks);
+  function refreshProjectLinks(){
+    const links=node('div');hostLinks.replaceChildren(links);
+    nativeProjectStartupLinks(projectId,version,links);
+  }
+  refreshProjectLinks();
+  renderProjectAccess(project,version,settings,refreshProjectLinks).catch(error=>notice(error.message));
   renderProjectPlanningHuddles(projectId,version,huddles).catch(error=>notice(error.message));
 
   async function loadInvitations(section,needsDecision,offset=0) {
@@ -196,7 +252,9 @@ function trashButton(project,thread,title){
 }
 async function trashPage(version){
   const result=await api('/trash');if(version!==routeVersion)return;
-  view.append(heading('Trash','Restore a project with its threads, or restore one thread. Previous work stays stopped.'));
+  view.append(heading('Trash · Archived projects & threads','Holds both deleted projects and individual deleted threads. Your local code files, Git branches, and host app chats are never deleted.'));
+  const explainer=node('p','Restoring a project brings back the project and its threads; restoring a single thread puts its full planning and review history back under its project (previous work stays stopped until you start a new thread).','help');
+  view.append(explainer);
   if(!result.items.length){empty(view,'Trash is empty.');return}
   for(const item of result.items){
     const row=node('section',undefined,'conversation-row'),label=node('div'),restore=node('button','Restore '+(item.threadId?'thread':'project'));

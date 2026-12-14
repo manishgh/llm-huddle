@@ -35,14 +35,19 @@ internal static class ConnectedChatsCli
         var authenticated = false;
         try
         {
+            http.DefaultRequestHeaders.Add("X-Huddle-Desktop", "1");
             var setup = await Request(http, "/api/dashboard/setup");
-            if (!setup.GetProperty("configured").GetBoolean())
+            var localDesktop = setup.TryGetProperty("localDesktop", out var local) && local.GetBoolean();
+            if (!localDesktop)
             {
-                await output.WriteLineAsync("First open the local dashboard and choose your dashboard password.");
-                return 1;
+                if (!setup.GetProperty("configured").GetBoolean())
+                {
+                    await output.WriteLineAsync("First open the local dashboard and choose your dashboard password.");
+                    return 1;
+                }
+                await Request(http, "/api/dashboard/login", new { password = readPassword("Dashboard password: "), rememberMe = false });
+                authenticated = true;
             }
-            await Request(http, "/api/dashboard/login", new { password = readPassword("Dashboard password: "), rememberMe = false });
-            authenticated = true;
             await output.WriteLineAsync("Connect chats within an existing project. Commands: projects, use, connect, connections, messages [ID], revoke [ID], quit.");
             await Shell(http, input, output, error);
             return 0;

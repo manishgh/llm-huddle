@@ -27,16 +27,21 @@ internal static class ManagedSessionsCli
         http.DefaultRequestHeaders.Add("Origin", node.GetLeftPart(UriPartial.Authority));
         try
         {
+            http.DefaultRequestHeaders.Add("X-Huddle-Desktop", "1");
             var setup = await Request(http, "/api/dashboard/setup");
-            if (!setup.GetProperty("configured").GetBoolean())
+            var localDesktop = setup.TryGetProperty("localDesktop", out var local) && local.GetBoolean();
+            if (!localDesktop)
             {
-                Console.WriteLine($"First open {node} and set up your dashboard password.");
-                return 1;
+                if (!setup.GetProperty("configured").GetBoolean())
+                {
+                    Console.WriteLine($"First open {node} and set up your dashboard password.");
+                    return 1;
+                }
+                await Request(http, "/api/dashboard/login", new { password = readPassword("Dashboard password: "), rememberMe = false });
             }
-            await Request(http, "/api/dashboard/login", new { password = readPassword("Dashboard password: "), rememberMe = false });
             Console.WriteLine("Commands: providers, new PROVIDER NAME, list, open ID, stop ID, quit");
             try { await Shell(http); }
-            finally { using var logout = await http.PostAsJsonAsync("/api/dashboard/logout", new { }); }
+            finally { if (!localDesktop) { using var logout = await http.PostAsJsonAsync("/api/dashboard/logout", new { }); } }
             return 0;
         }
         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or InvalidOperationException or JsonException)

@@ -6,6 +6,21 @@ namespace LlmHuddle.Cli.Server;
 public sealed record HubSecurityOptions(string OperatorKey)
 {
     public LocalDashboardPassword? DashboardPassword { get; init; }
+    public bool AllowLocalDesktop { get; init; }
+
+    internal bool AcceptsLocalDesktop(HttpContext context, Uri listener)
+    {
+        var request = context.Request;
+        var peer = context.Connection.RemoteIpAddress;
+        if (peer?.IsIPv4MappedToIPv6 == true) peer = peer.MapToIPv4();
+        return AllowLocalDesktop && DashboardPassword is not null && IsLoopbackHost(listener.Host)
+            && peer is not null && IPAddress.IsLoopback(peer) && IsLoopbackHost(request.Host.Host)
+            && (request.Host.Port ?? (request.IsHttps ? 443 : 80)) == context.Connection.LocalPort
+            && request.Headers["X-Huddle-Desktop"] == "1"
+            && !request.Headers.ContainsKey("Authorization")
+            && !request.Headers.Keys.Any(k => k.Equals("Forwarded", StringComparison.OrdinalIgnoreCase)
+                || k.StartsWith("X-Forwarded-", StringComparison.OrdinalIgnoreCase));
+    }
     public IReadOnlySet<string> AllowedHosts { get; init; } = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
     public IReadOnlySet<string> AllowedOrigins { get; init; } = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
     public override string ToString() => "Hub security options (credentials redacted)";

@@ -40,7 +40,7 @@ public sealed partial class PlanningHuddleStore
             {if(r.GetString(0)!=project||r.GetString(1)!=fingerprint)throw new InvalidOperationException("Policy request ID was used with different consent terms.");return current??throw new InvalidOperationException("Policy no longer exists.");}
             if((current?.Version??0)!=expectedVersion)throw new InvalidOperationException("The standing policy changed; review its current version before saving.");
             var selected=scopes??current?.Participants??[];
-            if(enabled&&selected.Count is not (2 or 3))throw new ArgumentException("Choose the exact two or three participants and native scopes to authorize.");
+            if(enabled&&selected.Count is < MinParticipants or > MaxParticipants)throw new ArgumentException("Choose between two and eight participants and native scopes to authorize.");
             if(current is not null&&current.OwnerUserId!=owner)throw new InvalidOperationException("This standing policy belongs to another local owner.");
             if(current is not null)RevokePolicyApprovals(db,tx,current,"The owner changed or revoked the standing approval policy. Fresh manual approval is required.");
             using var cutoff=Command(db,tx,"SELECT coalesce(max(sequence),0) FROM planning_huddle_events");var sequence=Convert.ToInt64(cutoff.ExecuteScalar());
@@ -54,7 +54,7 @@ public sealed partial class PlanningHuddleStore
     }
     private static IReadOnlyList<ProjectApprovalParticipantScope> NormalizeApprovalScopes(IReadOnlyList<ProjectApprovalParticipantScope> scopes)
     {
-        if(scopes.Count is not (2 or 3))throw new ArgumentException("Choose exactly two or three distinct participants.");
+        if(scopes.Count is < MinParticipants or > MaxParticipants)throw new ArgumentException("Choose between two and eight distinct participants.");
         var normalized=scopes.Select(p=>
         {
             var agent=Agent(p.AgentId);Text(p.Host,64);

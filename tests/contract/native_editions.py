@@ -272,7 +272,8 @@ if __name__ == "__main__":
         parser.add_argument(arg, choices=("dotnet", "python"))
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as tmp:
-        node = Node(Path(tmp))
+        # The recovery bridge requires canonical runtime and event paths, including on Windows.
+        node = Node(Path(tmp).resolve(strict=True))
         try:
             workflow(node, args.first, args.second)
         finally:

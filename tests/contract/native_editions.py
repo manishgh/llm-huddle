@@ -180,9 +180,12 @@ def workflow(node, first, second):
     )
     node.request(folder_api + "/change", change, method="PUT")
     assert not node.request(policy)["policy"]["enabled"]
-    assert all(
-        Path(d["workspacePath"]) == moved for d in node.request(project + "/work-destinations")["items"]
-    )
+    destinations = node.request(project + "/work-destinations")["items"]
+    assert sorted(d["agentId"] for d in destinations) == sorted(tokens)
+    # Windows may expose the temporary directory under both short and long names.
+    for destination in destinations:
+        actual = Path(destination["workspacePath"])
+        assert actual.is_absolute() and actual.samefile(moved), (destination["agentId"], actual, moved)
     node.request(folder_api + "/change", change, method="PUT", expected=409)
     assert not node.request(url)["huddle"]["workAuthorized"]
     node.tool(

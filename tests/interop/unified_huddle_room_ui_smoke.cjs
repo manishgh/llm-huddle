@@ -48,11 +48,14 @@ const nineModelCatalog = {
     defaultChecks[i].onchange();
   }
   assert.equal(defaultChecks[8].disabled, true, '9th model is disabled once 8 participants are selected');
+  const count = nodes(startDefault).find(n => n.className === 'participant-count');
+  assert.equal(count.textContent, '8 selected · Limit reached');
   for (let i = 4; i < 8; i++) {
     defaultChecks[i].checked = false;
     defaultChecks[i].onchange();
   }
   assert.equal(defaultChecks[8].disabled, false);
+  assert.equal(count.textContent, '4 selected');
 
   // Default workspaceMode ('auto') and leader ('') are omitted from POST /huddles body
   await defaultForm.onsubmit({preventDefault() {}});
@@ -395,6 +398,7 @@ const nineModelCatalog = {
   composerInput.oninput();
 
   const sendBtn = button(room, 'Send message');
+  assert.equal(sendBtn.disabled, false);
   await sendBtn.onclick();
 
   const msgPost = room.calls.find(c => c.options.method === 'POST' && c.url.endsWith('/messages'));
@@ -403,6 +407,7 @@ const nineModelCatalog = {
   assert.equal(msgBody.message, '@neon Proceed with sliding-window rate limiter');
   assert(msgBody.requestId, 'Message POST must carry an idempotency requestId');
   assert.equal(composerInput.value, '', 'Composer input clears after send');
+  assert.equal(sendBtn.disabled, true, 'No empty messages');
   assert.equal(roomFixture.planning.huddle.state, 'Approved', 'Live owner message must never revoke Approved state');
   assert.equal(roomFixture.planning.huddle.workAuthorized, true, 'Live owner message must keep workAuthorized true');
   assert.equal(roomFixture.planning.huddle.revision, 2, 'Live owner message must not bump plan revision');
@@ -412,6 +417,37 @@ const nineModelCatalog = {
   assert(conversation.descendants().some(n => n.className === 'transcript-actor-owner' && n.textContent === 'You'));
   assert(conversation.descendants().some(n => n.className === 'mention-pill' && n.textContent === '→ @Neon'));
   assert(conversation.descendants().some(n => n.textContent === '@neon Proceed with sliding-window rate limiter'));
+
+  // Type a second draft before the first request and refresh finish.
+  composerInput.value = 'First message';
+  composerInput.oninput();
+  const sending = sendBtn.onclick();
+  assert.equal(sendBtn.textContent, 'Sending…');
+  assert.equal(sendBtn.disabled, true);
+  composerInput.value = 'Next draft';
+  composerInput.oninput();
+  await sending;
+  assert.equal(composerInput.value, 'Next draft');
+  assert.equal(sendBtn.disabled, false);
+  assert.equal(sendBtn.textContent, 'Send message');
+
+  // A transient read failure should recover without replaying the successful POST.
+  const snapshot = roomFixture.planning;
+  const writes = () => room.calls.filter(c => c.options.method === 'POST').length;
+  const before = writes();
+  const lastPoll = () => room.timers.filter(fn => fn.name === 'poll').at(-1);
+  const poll = lastPoll();
+  const pending = room.timers.length;
+  Object.defineProperty(roomFixture, 'planning', {configurable: true, get() { throw new Error('Offline'); }});
+  await poll();
+  const warning = nodes(room).find(n => n.className === 'room-refresh-warning');
+  assert.equal(warning.hidden, false);
+  assert(room.timers.slice(pending).includes(poll), 'A failed poll schedules another read');
+  Object.defineProperty(roomFixture, 'planning', {value: snapshot, writable: true});
+  await lastPoll()();
+  assert.equal(warning.hidden, true);
+  assert.equal(writes(), before);
+  assert.equal(composerInput.value, 'Next draft');
 
   console.log('Passed Unified Huddle Room UI smoke: 4-to-8 multi-model setup, workspaceMode & leader pickers, leader crown & 1-click override, git worktree provisioning, Astra -> @Neon peer review card, Neon -> @Owner checkpoint card approval, live @mention chat during approved work, blackboard contracts viewer, token cache telemetry, and safe fenced code blocks.');
 })().catch(error => {

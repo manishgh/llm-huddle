@@ -4,6 +4,16 @@ Short answers for common tasks. Each assumes a running node (`llm-huddle serve`)
 
 In the commands, `llm-huddle` means either a published executable or `dotnet run --project src/LlmHuddle.Cli -c Release --no-build --` from the checkout.
 
+## Live workspace on .NET
+
+- [Start a planning room and connect your agents](live-workspace.md#start-a-real-room)
+- [Send a handoff, check receipts and reply](live-workspace.md#send-a-handoff-and-track-the-answer)
+- [Report progress, approve checkpoints and recover a session](live-workspace.md#follow-work-and-recover-a-session)
+- [Connect Slack and Drive or send a link without OAuth](live-workspace.md#share-a-slack-or-drive-link)
+- [Configure GitHub, Linear and Sentry](live-workspace.md#look-up-an-issue-or-pull-request)
+
+Use **All projects** to reach Home and **Review plan and controls** to reach the detailed thread controls used below.
+
 ## Threads
 
 ### Start a thread

@@ -1,5 +1,7 @@
 # Start a project thread
 
+On .NET, [Live workspace](live-workspace.md) includes a quick start with a zero API budget and manual work approval. Choose **All projects** for the full setup below. Open **Review plan and controls** from the execution panel for connection and approval settings.
+
 Expand the project in the sidebar and choose **New thread**. For a configured project, the form names the saved participants and shows the folder and approval rule. Enter a goal, for example “Check whether a creator can preview a draft before publishing,” then choose **Create thread**. You can follow the shared conversation from the project.
 
 Each host can have its own project chat. To start a shared Huddle thread during setup, select two or more planning participants and enter an **Initial planning goal**. [Host project and chat choices](host-setup.md#create-a-project-and-its-first-chat)

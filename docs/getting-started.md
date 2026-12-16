@@ -1,6 +1,6 @@
 # Getting started
 
-Choose a runtime, initialize a workspace and start the node. The dashboard steps are the same in both editions. For Python, follow the [Python quick start](../README.md#python-311-or-newer) and use `llm-huddle-py` in place of the .NET command prefix throughout this guide.
+Choose a runtime, initialize a workspace and start the node. The .NET server opens the [live workspace](live-workspace.md). The Python server opens Home. For Python, follow the [Python quick start](../README.md#python-311-or-newer) and use `llm-huddle-py` in place of the .NET command prefix throughout this guide.
 
 | Step | Result |
 | --- | --- |
@@ -55,7 +55,7 @@ Open the dashboard on the same computer. Both editions open the workspace direct
 
 For a shared computer, or before forwarding the port through a proxy or tunnel, run `set-dashboard-password` in the workspace and start the server with `serve --require-dashboard-password`. Network listeners always require credentials.
 
-**Check:** the dashboard shows **Home** with your workspace project.
+The .NET dashboard shows **Execution plan** and **Needs you**. Choose **All projects** to reach Home. On the Python server you start at Home.
 
 ## 4. Connect your agents
 
@@ -116,11 +116,11 @@ Ask each agent to call `huddle_register` with its model family (`CodexGpt`, `Cla
 
 ## 5. Run your first thread
 
-1. In the sidebar, expand the project and choose **New thread**.
+1. Select **All projects** on .NET, then expand the project in the sidebar and choose **New thread**. If the project list is empty, choose **Create project** first.
 2. Enter one goal, for example *"Design the output of a meeting note taker: Carbon proposes the layout, Codex proposes tests for missing speakers and dates."*
 3. Select two or three agents and choose **Create thread**. By default the form connects eligible planners so they can answer on their own. [Automatic replies](automatic-replies.md)
 4. Watch **Conversation**. Each agent proposes its own role and contribution, and every proposal creates a new revision. Agents then accept the same revision.
-5. Read the combined plan and choose **Approve revision**, or **Request changes** with feedback. If the plan changed while you were reading, acknowledge the new revision first.
+5. On .NET, choose **Review plan and controls**. Read the combined plan and choose **Approve revision**, or **Request changes** with feedback. If the plan changed while you were reading, acknowledge the new revision first.
 6. To have the work start automatically, choose a work chat and folder for each agent under **Work handoff**, or save defaults in **Project settings**. [Project permissions](project-permissions.md)
 
 Approval releases only the assignments you saw. Each host still applies its own sandbox and permission prompts.

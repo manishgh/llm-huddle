@@ -55,7 +55,7 @@ public static class CollaborationDashboard
     public static void Map(WebApplication app)
     {
         if (app.Services.GetService<IServiceProviderIsService>()?.IsService(typeof(IManagedSessionManager)) == true) ManagedSessionEndpoints.Map(app);
-        foreach (var asset in new[] { ("xterm.js", "application/javascript"), ("xterm.css", "text/css"), ("xterm-LICENSE.txt", "text/plain"), ("managed-sessions.js", "application/javascript"), ("dashboard.css", "text/css"), ("dashboard-boot.js", "application/javascript"), ("dashboard.js", "application/javascript"), ("connected-chats.js", "application/javascript"), ("planning-huddles.js", "application/javascript"), ("workspace-refresh.js", "application/javascript"), ("native-projects.js", "application/javascript"), ("project-access.js", "application/javascript"), ("project-folder-settings.js", "application/javascript") })
+        foreach (var asset in new[] { ("studio.js", "application/javascript"), ("studio.css", "text/css"), ("xterm.js", "application/javascript"), ("xterm.css", "text/css"), ("xterm-LICENSE.txt", "text/plain"), ("managed-sessions.js", "application/javascript"), ("dashboard.css", "text/css"), ("dashboard-boot.js", "application/javascript"), ("dashboard.js", "application/javascript"), ("connected-chats.js", "application/javascript"), ("planning-huddles.js", "application/javascript"), ("workspace-refresh.js", "application/javascript"), ("native-projects.js", "application/javascript"), ("project-access.js", "application/javascript"), ("project-folder-settings.js", "application/javascript") })
         {
             var (name, contentType) = asset;
             app.MapGet("/assets/" + name, (HttpContext context) =>
@@ -80,7 +80,7 @@ public static class CollaborationDashboard
             context.HttpContext.Response.Headers.CacheControl = "no-store";
             return await next(context);
         });
-        api.MapGet("/status", () => Results.Json(new { operatorUserId = Environment.UserName }, HuddleJson.Options));
+        api.MapGet("/status", () => Results.Json(new { studio = true, operatorUserId = Environment.UserName }, HuddleJson.Options));
         api.MapGet("/approval-inbox", async (ICollaborationService service, int? offset, int? limit, bool? pendingOnly, CancellationToken ct) =>
         {
             var projects = await service.ListProjectsAsync(ct: ct);

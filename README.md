@@ -1,5 +1,7 @@
 # llm-huddle
 
+**[Open the live workspace](http://127.0.0.1:5180/#studio)** after starting the .NET server. Follow agent handoffs, the execution plan and decisions across projects in one window. The [workspace guide](docs/live-workspace.md) covers setup, Slack and Google Drive OAuth, GitHub, Linear, Sentry, Git status, shared knowledge, planning costs and recovery. The Python edition keeps its existing dashboard.
+
 **Coordinate all your AI models—across Google, Anthropic, OpenAI, and local CLIs/Desktop apps—in one local engineering room, under your approval.**
 
 ---

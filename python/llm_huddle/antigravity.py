@@ -588,25 +588,31 @@ def run_bridge(root, args):
                             outcome = "accepted" if proc.returncode == 0 else "failed"
                             if create:
                                 selected = returned_id(proc.stdout) if proc.returncode == 0 else None
-                                with store.transaction("project-planning") as db:
-                                    active = conns.current(db, c)
-                                    if active:
-                                        db.execute(
-                                            "UPDATE project_planning_native_chats SET state=? WHERE connection=? AND generation=? AND claim=?",
-                                            (
-                                                "completed" if selected else "uncertain",
-                                                c["connectionId"],
-                                                c["generation"],
-                                                claim,
-                                            ),
-                                        )
-                                        active.update(
-                                            NativeId=selected,
-                                            Status="connected" if selected else "uncertain",
-                                            UpdatedAtUtc=now(),
-                                            LastHeartbeatUtc=now(),
-                                        )
-                                        save(db, active)
+                                try:
+                                    # Recovery needs the accepted receipt, so record it before the chat's state.
+                                    tool(
+                                        "huddle_plan_delivery", **send, status=outcome, lease=receipt["lease"]
+                                    )
+                                finally:
+                                    with store.transaction("project-planning") as db:
+                                        active = conns.current(db, c)
+                                        if active:
+                                            db.execute(
+                                                "UPDATE project_planning_native_chats SET state=? WHERE connection=? AND generation=? AND claim=?",
+                                                (
+                                                    "completed" if selected else "uncertain",
+                                                    c["connectionId"],
+                                                    c["generation"],
+                                                    claim,
+                                                ),
+                                            )
+                                            active.update(
+                                                NativeId=selected,
+                                                Status="connected" if selected else "uncertain",
+                                                UpdatedAtUtc=now(),
+                                                LastHeartbeatUtc=now(),
+                                            )
+                                            save(db, active)
                         finally:
                             tool("huddle_plan_delivery", **send, status=outcome, lease=receipt["lease"])
                     if selected and not manual:

@@ -39,6 +39,7 @@ internal static class PlanningHuddleEndpoints
         ProjectApprovalPolicyEndpoints.Map(app);
         HostProjectEndpoints.Map(app);
         ProjectTeamEndpoints.Map(app);
+        ComputerEndpoints.Map(app);
         NativeProjectChatEndpoints.Map(app);
         ProjectPlanningConnectionEndpoints.Map(app);
 
@@ -299,7 +300,7 @@ internal static class PlanningHuddleEndpoints
         });
 
         project.MapPost("/{huddleId}/participants/{agentId}/launch", async (string projectId, string huddleId, string agentId, Launch body,
-            PlanningHuddleStore store, PlanningParticipantCatalog catalog, IManagedSessionManager sessions, CancellationToken ct) =>
+            PlanningHuddleStore store, PlanningParticipantCatalog catalog, IServiceProvider services, CancellationToken ct) =>
         {
             var plan = store.Get(projectId, huddleId)?.Huddle;
             if (plan is null || !plan.Participants.Any(p => p.AgentId == agentId)) return Results.NotFound();
@@ -309,8 +310,8 @@ internal static class PlanningHuddleEndpoints
             if (participant?.ManagedProviderId is null || !participant.CanLaunch || participant.Metered)
                 return Results.Conflict(new { error = "This participant has no available local CLI." });
             if (!Guid.TryParse(body.RequestId, out var launchId)) return Results.BadRequest(new { error = "A launch request ID is required." });
-            var session = await sessions.StartAsync(Environment.UserName, participant.ManagedProviderId,
-                "Huddle " + huddleId[..8] + " · " + agentId, "plan-" + huddleId[..8] + "-" + agentId + "-" + launchId.ToString("N"), 100, 30, ct, agentId, projectId);
+            var session = await TerminalAgent.StartAsync(services, new(participant.ManagedProviderId,
+                "Huddle " + huddleId[..8] + " · " + agentId, "plan-" + huddleId[..8] + "-" + agentId + "-" + launchId.ToString("N"), AgentId: agentId, ProjectId: projectId), ct);
             var invitationText = $"Open planning huddle {huddleId} using huddle_plan_read. Discuss the goal with the invited agents, propose your own role, and accept the agreed revision. Wait for the owner's approval before doing the work.";
             return Results.Ok(new { session.SessionId, invitationText });
         });

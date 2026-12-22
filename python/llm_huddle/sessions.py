@@ -120,7 +120,8 @@ class Sessions:
     def agent_for(self, host, requested=None):
         """The requested agent, or the only registered agent of that CLI's family."""
         family = dict(codex="CodexGpt", claude="Claude", gemini="Gemini", agy="Gemini", antigravity="Gemini").get(host)
-        matches = [a["agentId"] for a in self.store.agents() if a["family"] == family]
+        remote = self.store.remote_agents()
+        matches = [a["agentId"] for a in self.store.agents() if a["family"] == family and a["agentId"] not in remote]
         if not requested:
             return matches[0] if len(matches) == 1 else None
         agent = str(requested).strip().lower()

@@ -222,6 +222,12 @@ class Storage:
                 json.loads(r[0]) for r in db.execute("SELECT payload_json FROM agents ORDER BY agent_id")
             ]
 
+    def remote_agents(self):
+        """Agents that the .NET edition runs on another computer. This edition must not start them here."""
+        with self.transaction("native-destinations") as db:
+            known = db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='remote_agents'")
+            return {r[0] for r in db.execute("SELECT agent FROM remote_agents")} if known.fetchone() else set()
+
     def register(self, identity, model_family, model_id, billing, display_name):
         families = ("Claude", "CodexGpt", "Gemini", "DeepSeek", "OpenRouter", "OllamaLocal", "Custom")
         modes = ("SubscriptionInteractive", "SubscriptionCli", "MeteredApi", "LocalFree")

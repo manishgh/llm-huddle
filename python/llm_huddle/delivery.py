@@ -487,7 +487,7 @@ class Deliveries:
 
     def launch(self, project, hid, agent, revision, sidecar=None):
         key = (project, hid, agent)
-        if not self.prepare_worktree(*key):
+        if agent in self.store.remote_agents() or not self.prepare_worktree(*key):
             return
         with self.store.transaction("native-destinations") as db:
             row = db.execute(
@@ -650,6 +650,8 @@ class Deliveries:
 
     def launch_followup(self, project, hid, agent, revision):
         key = (project, hid, agent)
+        if agent in self.store.remote_agents():
+            return
         conv = self.plans.conversation(hid, project)
         h = conv["huddle"]
         if h.get("state") != "Approved" or h["revision"] != revision or not h.get("workAuthorized"):

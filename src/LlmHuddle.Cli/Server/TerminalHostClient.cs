@@ -180,6 +180,14 @@ internal sealed class TerminalHostClient(string workspace, string key, IReadOnly
         int columns = 100, int rows = 30, CancellationToken ct = default, string? agentId = null, string? projectId = null) =>
         LaunchTerminalAsync(new("start", ownerUserId) { Purpose = purpose, Workspace = workspace, NativeId = nativeId, Name = name, RequestId = requestId, Columns = columns, Rows = rows,
             AgentId = agentId, ProjectId = projectId }, purpose.ToString() is var p && p.StartsWith("Codex", StringComparison.Ordinal) ? "codex" : p.StartsWith("Claude", StringComparison.Ordinal) ? "claude" : "antigravity", ct);
+    public async Task<ManagedSessionInfo> StartConnectionAsync(string ownerUserId, ManagedCliProvider command, string name, string requestId,
+        int columns, int rows, string agentId, string projectId, CancellationToken ct = default)
+    {
+        Owner(ownerUserId);
+        await HistoryAsync(true, ct);
+        return await AskAsync<ManagedSessionInfo>(new("connect", ownerUserId) { Connection = command, Name = name, RequestId = requestId, Columns = columns, Rows = rows,
+            AgentId = agentId, ProjectId = projectId }, ct);
+    }
     private async Task<ManagedSessionInfo> LaunchTerminalAsync(TerminalRequest request, string host, CancellationToken ct)
     {
         Owner(request.Owner);

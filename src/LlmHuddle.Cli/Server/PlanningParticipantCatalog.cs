@@ -12,10 +12,15 @@ namespace LlmHuddle.Cli.Server;
 
 internal sealed record PlanningParticipant(string AgentId, string DisplayName, bool Registered, bool Listening,
     string? ManagedProviderId, bool CanLaunch, bool Metered, decimal MaxCallReserveUsd,
-    string? NativeHost = null, bool CanConnectPlanning = false);
+    string? NativeHost = null, bool CanConnectPlanning = false)
+{
+    /// <summary>The computer this agent runs on when it is not this one, and the projects in which it has a folder there.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] public string? Computer { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] public IReadOnlyList<string>? Projects { get; init; }
+}
 
 internal sealed class PlanningParticipantCatalog(WorkspaceConfig config, AgentRegistry bus, IManagedSessionManager sessions,
-    PlanningListenerPresence presence)
+    PlanningListenerPresence presence, NativeDestinationStore? destinations = null)
 {
     internal const int MaxCalls = 12;
     internal const int OutputCap = 512;
@@ -75,10 +80,12 @@ internal sealed class PlanningParticipantCatalog(WorkspaceConfig config, AgentRe
             items.Add(new(id, name, registered, presence.IsListening(id), launcher?.ProviderId, canLaunch, false, 0, nativeHost, canConnectPlanning));
         }
 
+        var places = destinations?.RemoteAgents() ?? new Dictionary<string, string>();
+        var computers = destinations?.Computers().Select(c => c.Name).ToHashSet(StringComparer.Ordinal) ?? [];
         foreach (var (id, name, family) in defaults)
         {
             var nativeHost = id == "gemini" ? "antigravity" : id;
-            var matches = registrations.Where(r => r.Family == family).ToArray();
+            var matches = registrations.Where(r => r.Family == family && !places.ContainsKey(r.AgentId)).ToArray();
             if (matches.Length == 0) Add(id, name, id, false, nativeHost);
             foreach (var r in matches)
             {
@@ -86,6 +93,12 @@ internal sealed class PlanningParticipantCatalog(WorkspaceConfig config, AgentRe
                     NativeDestinationService.SameFolder(r.WorkspaceRoot, root);
                 Add(r.AgentId, r.DisplayName == id ? name : r.DisplayName, id, true, nativeHost, supportsPlanning);
             }
+        }
+        foreach (var r in registrations.Where(r => places.ContainsKey(r.AgentId)))
+        {
+            var host = defaults.FirstOrDefault(d => d.Family == r.Family).Id;
+            items.Add(new(r.AgentId, r.DisplayName, true, presence.IsListening(r.AgentId), host, computers.Contains(places[r.AgentId]), false, 0, host, true)
+                { Computer = places[r.AgentId], Projects = destinations!.RemoteProjects(r.AgentId) });
         }
         foreach (var r in registrations) Add(r.AgentId, r.DisplayName, r.AgentId, true);
         foreach (var p in providers.Where(p => !defaults.Any(d => d.Id == p.ProviderId))) Add(p.ProviderId, p.DisplayName, p.ProviderId, false);

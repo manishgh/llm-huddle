@@ -11,6 +11,8 @@ public sealed record NativeDestination(string AgentId, string Host, string Mode,
   [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] public string? RunFolder {get;init;}
   /// <summary>Session of the same host that a new session starts as a copy of. The original session is never written to.</summary>
   [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] public string? ForkFrom {get;init;}
+  /// <summary>Where the agent runs when that is another computer, such as "devbox:~/app". Only shown, never saved.</summary>
+  [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] public string? Place {get;init;}
   [System.Text.Json.Serialization.JsonIgnore] public string SessionFolder=>RunFolder??WorkspacePath; }
 public sealed record NativeDelivery(string ProjectId,string HuddleId,string AgentId,string Host,int Revision,
     string Status,string Detail,string? NativeId,DateTimeOffset? ClaimedAtUtc,DateTimeOffset? CompletedAtUtc,
@@ -45,7 +47,7 @@ public sealed partial class NativeDestinationStore
             CREATE TABLE IF NOT EXISTS waiting_prompts(request TEXT PRIMARY KEY,value TEXT);
             CREATE TABLE IF NOT EXISTS codex_progress_permissions(project TEXT NOT NULL,agent TEXT NOT NULL,folder_key TEXT NOT NULL,
                 folder TEXT NOT NULL,enabled INTEGER NOT NULL,PRIMARY KEY(project,agent,folder_key));
-            """; command.ExecuteNonQuery();
+            """+RemoteSchema; command.ExecuteNonQuery();
         EnsureFollowUpSchema(db);
         if(!OperatingSystem.IsWindows()) File.SetUnixFileMode(path,UnixFileMode.UserRead|UnixFileMode.UserWrite);
     }

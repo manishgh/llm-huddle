@@ -191,6 +191,9 @@ public sealed class PtyManagedSessionManager : IManagedSessionManager
     public Task<ManagedSessionInfo> StartAsync(string ownerUserId, string providerId, string name, string requestId,
         int columns = 100, int rows = 30, CancellationToken ct = default, string? agentId = null, string? projectId = null, string? workspace = null)=>
         StartCoreAsync(ownerUserId,providerId,name,requestId,columns,rows,ct,nativeWorkspace:workspace is null?null:Folder(workspace),nativeTerms:workspace is null?null:new{workspace},agentId:agentId,projectId:projectId);
+    public Task<ManagedSessionInfo> StartConnectionAsync(string ownerUserId, ManagedCliProvider command, string name, string requestId,
+        int columns, int rows, string agentId, string projectId, CancellationToken ct = default) =>
+        StartCoreAsync(ownerUserId, command.ProviderId, name, requestId, columns, rows, ct, command, nativeTerms: new { command.Command, command.Arguments }, agentId: agentId, projectId: projectId, connection: true);
     private static string Folder(string workspace)=>Path.IsPathFullyQualified(workspace)&&Directory.Exists(workspace)
         ?Path.TrimEndingDirectorySeparator(Path.GetFullPath(workspace)):throw new ArgumentException("Use an existing absolute project folder.");
 
@@ -230,7 +233,7 @@ public sealed class PtyManagedSessionManager : IManagedSessionManager
             NativeManagedLaunch.AntigravityChatResume=>["--conversation="+nativeId],_=>throw new ArgumentException("Unsupported native launch.")};
     }
     private async Task<ManagedSessionInfo> StartCoreAsync(string ownerUserId,string providerId,string name,string requestId,
-        int columns,int rows,CancellationToken ct,ManagedCliProvider? nativeProvider=null,string? nativeWorkspace=null,object? nativeTerms=null,string? resumeId=null,string? agentId=null,string? projectId=null)
+        int columns,int rows,CancellationToken ct,ManagedCliProvider? nativeProvider=null,string? nativeWorkspace=null,object? nativeTerms=null,string? resumeId=null,string? agentId=null,string? projectId=null,bool connection=false)
     {
         Owner(ownerUserId); Required(name, 100); Dimensions(columns, rows);
         await _gate.WaitAsync(ct);
@@ -259,7 +262,7 @@ public sealed class PtyManagedSessionManager : IManagedSessionManager
                 Save(entry, "session.launch_requested");
                 CommandRetry("start", requestId, terms, entry.Info.SessionId);
                 var options = new PtyOptions { App = app, CommandLine = provider.Arguments.ToArray(), Cwd = launchWorkspace,
-                    Name = "xterm-256color", Cols = columns, Rows = rows, Environment = ChildEnvironment(agentId is null ? null : _credentials?.Invoke(providerId, agentId)),
+                    Name = "xterm-256color", Cols = columns, Rows = rows, Environment = connection ? OwnerEnvironment() : ChildEnvironment(agentId is null ? null : _credentials?.Invoke(providerId, agentId)),
                     UseAsyncIo = !OperatingSystem.IsLinux() || Environment.OSVersion.Version >= new Version(5, 3) };
                 if (OperatingSystem.IsWindows() && (Path.GetExtension(app).Equals(".cmd", StringComparison.OrdinalIgnoreCase) ||
                     Path.GetExtension(app).Equals(".bat", StringComparison.OrdinalIgnoreCase)))
@@ -513,6 +516,14 @@ public sealed class PtyManagedSessionManager : IManagedSessionManager
             environment[(string)variable.Key] = allowed.Contains((string)variable.Key) ? variable.Value?.ToString() ?? "" : "";
         environment["TERM"] = "xterm-256color"; environment["COLORTERM"] = "truecolor";
         foreach (var (key, value) in credentials ?? new Dictionary<string, string>()) environment[key] = value;
+        return environment;
+    }
+    private static Dictionary<string, string> OwnerEnvironment()
+    {
+        var environment = new Dictionary<string, string>(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
+        foreach (DictionaryEntry variable in Environment.GetEnvironmentVariables())
+            environment[(string)variable.Key] = ((string)variable.Key).StartsWith("LLM_HUDDLE_", StringComparison.OrdinalIgnoreCase) ? "" : variable.Value?.ToString() ?? "";
+        environment["TERM"] = "xterm-256color"; environment["COLORTERM"] = "truecolor";
         return environment;
     }
     private static string CmdArgument(string argument)

@@ -101,17 +101,20 @@ public static class HuddleServer
     }
     /// <summary>Builds the node: dashboard and owner API (<c>/</c>, <c>/api/operator</c>), dashboard sign-in
     /// (<c>/api/dashboard</c>) and the agent MCP endpoint (<c>/mcp</c>). Without <paramref name="securityOptions"/>
-    /// the node serves no MCP endpoint, runs no background runners and rejects owner calls.</summary>
+    /// the node serves no MCP endpoint, runs no background runners and rejects owner calls.
+    /// <paramref name="agentPort"/> opens a second local address that serves nothing but <c>/mcp</c>. SSH connections lead agents on other
+    /// computers there, because every program that reaches the first address from this computer counts as the owner.</summary>
     public static WebApplication BuildWebApplication(
         WorkspaceConfig config,
         string listenUrl,
-        HubSecurityOptions? securityOptions = null)
+        HubSecurityOptions? securityOptions = null,
+        int? agentPort = null)
     {
         var listener = HubSecurityOptions.ValidateListener(listenUrl, securityOptions);
         var activeSecurity = securityOptions;
         var hostPolicy = activeSecurity ?? new HubSecurityOptions("unused-host-policy");
         var builder = WebApplication.CreateBuilder();
-        builder.WebHost.UseUrls(listenUrl);
+        builder.WebHost.UseUrls(agentPort is null ? [listenUrl] : [listenUrl, $"http://127.0.0.1:{agentPort}"]);
         builder.Logging.ClearProviders();
         builder.Logging.AddJsonConsole(options =>
         {
@@ -134,7 +137,7 @@ public static class HuddleServer
             }
         });
 
-        builder.Services.AddLlmHuddleCore(config, activeSecurity?.OperatorKey);
+        builder.Services.AddLlmHuddleCore(config, activeSecurity?.OperatorKey, activeSecurity is null ? null : agentPort);
         if (activeSecurity is not null) { builder.Services.AddHostedService<PlanningModelRunner>(); builder.Services.AddHostedService<NativeDestinationRunner>(); builder.Services.AddHostedService<NativePlanningRunner>(); builder.Services.AddHostedService<ProjectApprovalPolicyRunner>(); }
         builder.Services.AddHttpContextAccessor();
         builder.Services.AddScoped(sp => new CollaborationActor(sp.GetRequiredService<IHttpContextAccessor>(), config, requireHttpAgent: true));
@@ -151,7 +154,9 @@ public static class HuddleServer
             ctx.Response.Headers.XContentTypeOptions = "nosniff";
             try
             {
-                if (!hostPolicy.Accepts(ctx.Request, listener))
+                var agentAddress = agentPort is not null && ctx.Connection.LocalPort == agentPort;
+                if (agentAddress && !ctx.Request.Path.StartsWithSegments("/mcp", StringComparison.OrdinalIgnoreCase)) { ctx.Response.StatusCode = StatusCodes.Status404NotFound; return; }
+                if (agentAddress ? !HubSecurityOptions.IsLoopbackHost(ctx.Request.Host.Host) || ctx.Request.Headers.Origin.Count > 0 : !hostPolicy.Accepts(ctx.Request, listener))
                 {
                     ctx.Response.StatusCode = StatusCodes.Status403Forbidden;
                     await ctx.Response.WriteAsJsonAsync(new { error = "Forbidden", traceId = ctx.TraceIdentifier });

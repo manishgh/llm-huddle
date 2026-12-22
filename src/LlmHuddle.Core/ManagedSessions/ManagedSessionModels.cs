@@ -7,7 +7,11 @@ public sealed record ManagedProviderInfo(string ProviderId, string DisplayName, 
 public sealed record ManagedSessionInfo(string SessionId, string OwnerUserId, string ProviderId, string ProviderName,
     string Name, string Workspace, ManagedSessionState State, int Columns, int Rows, int? ProcessId, int? ExitCode,
     DateTimeOffset CreatedAtUtc, DateTimeOffset? ExitedAtUtc, long FirstCursor, long NextCursor)
-{ public string? NativeChatId {get;init;} }
+{
+    public string? NativeChatId {get;init;}
+    /// <summary>Agent whose Huddle credential this terminal received, when one was chosen.</summary>
+    public string? AgentId {get;init;}
+}
 public sealed record ManagedSessionOutput(string SessionId, string Text, long FirstCursor, long NextCursor,
     bool Truncated, bool HasMore, ManagedSessionState State);
 
@@ -18,9 +22,9 @@ public interface IManagedSessionManager : IAsyncDisposable
     Task<IReadOnlyList<ManagedProviderInfo>> ListProvidersAsync(string ownerUserId, CancellationToken ct = default);
     Task<IReadOnlyList<ManagedSessionInfo>> ListAsync(string ownerUserId, CancellationToken ct = default);
     Task<ManagedSessionInfo> StartAsync(string ownerUserId, string providerId, string name, string requestId,
-        int columns = 100, int rows = 30, CancellationToken ct = default);
+        int columns = 100, int rows = 30, CancellationToken ct = default, string? agentId = null);
     Task<ManagedSessionInfo> StartNativeAsync(string ownerUserId,NativeManagedLaunch purpose,string workspace,string? nativeId,
-        string name,string requestId,int columns=100,int rows=30,CancellationToken ct=default)=>
+        string name,string requestId,int columns=100,int rows=30,CancellationToken ct=default,string? agentId=null)=>
         throw new NotSupportedException("This managed session provider does not support native chat launch.");
     Task<ManagedSessionInfo?> GetAsync(string ownerUserId, string sessionId, CancellationToken ct = default);
     Task<ManagedSessionOutput> ReadOutputAsync(string ownerUserId, string sessionId, long afterCursor = 0,

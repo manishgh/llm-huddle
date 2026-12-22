@@ -70,10 +70,13 @@ public sealed partial class PlanningHuddleStore
             var huddle=Find(db,tx,huddleId,includeTrashed:true);
             if(huddle is null || huddle.ProjectId!=projectId)throw new KeyNotFoundException("Thread not found in this project.");
             if(!huddle.Participants.Any(p=>p.AgentId==agentId))throw new UnauthorizedAccessException("Unknown participant.");
-            if(!Conversation(db,tx,huddle).Events.Any(e=>e.Kind=="work.approved"&&e.Revision==approvedRevision))
+            if(!huddle.IsChat&&!Conversation(db,tx,huddle).Events.Any(e=>e.Kind=="work.approved"&&e.Revision==approvedRevision))
                 throw new InvalidOperationException("This revision was never approved.");
+            // A peer named in a final answer is asked to act, exactly as if the agent had posted the message itself.
+            var mentions=ExtractMentions(huddle,message).Where(m=>m!=agentId).ToArray();
             return Event(db,tx,huddle,PlanningActorKind.Agent,agentId,"work.native_reply",message,
-                Json(new {host,nativeId,replyTruncated=truncated,source="managed-cli"}),approvedRevision);
+                mentions.Length==0?Json(new {host,nativeId,replyTruncated=truncated,source="managed-cli"}):
+                Json(new {host,nativeId,replyTruncated=truncated,source="managed-cli",mentions}),approvedRevision);
         },includeTrashed:true);
     }
 }

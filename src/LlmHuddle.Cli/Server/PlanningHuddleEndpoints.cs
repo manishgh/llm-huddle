@@ -38,6 +38,7 @@ internal static class PlanningHuddleEndpoints
         WorkspaceTrashEndpoints.Map(app);
         ProjectApprovalPolicyEndpoints.Map(app);
         HostProjectEndpoints.Map(app);
+        ProjectTeamEndpoints.Map(app);
         NativeProjectChatEndpoints.Map(app);
         ProjectPlanningConnectionEndpoints.Map(app);
 
@@ -104,7 +105,7 @@ internal static class PlanningHuddleEndpoints
         project.MapPut("/{huddleId}/title", (string projectId, string huddleId, ThreadTitle body, PlanningHuddleStore store) =>
             Results.Ok(store.SetTitle(projectId, huddleId, body.ExpectedRevision, body.Title)));
 
-        project.MapPost("", async (string projectId, Start body, PlanningHuddleStore store, PlanningParticipantCatalog catalog, HttpContext ctx, CancellationToken ct) =>
+        project.MapPost("", async (string projectId, Start body, PlanningHuddleStore store, NativeDestinationStore destinations, PlanningParticipantCatalog catalog, HttpContext ctx, CancellationToken ct) =>
         {
             if (body.AgentIds is not { Length: >= PlanningHuddleStore.MinParticipants and <= PlanningHuddleStore.MaxParticipants })
                 return Results.BadRequest(new { error = "Choose between two and eight distinct participants." });
@@ -123,7 +124,7 @@ internal static class PlanningHuddleEndpoints
                 routes.ToDictionary(r => r.AgentId, r => r.Binding),
                 requireManualApproval: body.RequireManualApproval,
                 leaderAgentId: body.LeaderAgentId,
-                workspaceMode: body.WorkspaceMode,
+                workspaceMode: body.WorkspaceMode ?? destinations.GetProjectWorkspaceMode(projectId),
                 pathLeases: body.PathLeases);
             Log(ctx, "start");
             return Results.Ok(result);
@@ -238,33 +239,27 @@ internal static class PlanningHuddleEndpoints
             if (string.IsNullOrWhiteSpace(workingFolder) || !Directory.Exists(workingFolder))
                 return Results.BadRequest(new { error = "Configure an existing project working folder before provisioning worktrees." });
 
-            var hasGit = HasGitRepository(workingFolder);
+            var hasGit = GitWorktrees.RepositoryRoot(workingFolder) is not null;
             var effectiveMode = item.Huddle.WorkspaceMode;
             if (hasGit && item.Huddle.State is not (PlanningHuddleState.Stopped or PlanningHuddleState.Expired))
             {
                 effectiveMode = store.SetWorkspaceMode(projectId, huddleId, "worktree", "worktree-mode:" + body.RequestId).WorkspaceMode;
             }
 
-            var shortId = huddleId.Length >= 8 ? huddleId[..8] : huddleId;
             var results = new List<object>();
 
             foreach (var participant in item.Huddle.Participants.Where(p => !p.AgentId.StartsWith("api-", StringComparison.Ordinal)))
             {
                 if (!System.Text.RegularExpressions.Regex.IsMatch(participant.AgentId, "^[a-z0-9_-]{1,64}$", System.Text.RegularExpressions.RegexOptions.CultureInvariant))
                     throw new ArgumentException("Invalid participant agent ID for worktree path.");
-                var branch = $"huddle/{shortId}/{participant.AgentId}";
-                var worktreePath = Path.Combine(workingFolder, ".llm-huddle", "worktrees", shortId, participant.AgentId);
+                var branch = GitWorktrees.Branch(huddleId, participant.AgentId);
+                var worktreePath = GitWorktrees.PathFor(workingFolder, huddleId, participant.AgentId);
                 if (!hasGit)
                 {
                     results.Add(new { agentId = participant.AgentId, branch, path = worktreePath, provisioned = false, detail = "Project folder is not a Git repository; using shared folder fallback." });
                     continue;
                 }
-                if (Directory.Exists(worktreePath) && (File.Exists(Path.Combine(worktreePath, ".git")) || Directory.Exists(Path.Combine(worktreePath, ".git"))))
-                {
-                    results.Add(new { agentId = participant.AgentId, branch, path = worktreePath, provisioned = true, detail = "Existing git worktree ready." });
-                    continue;
-                }
-                var (provisioned, detail) = await TryProvisionGitWorktreeAsync(workingFolder, branch, worktreePath, ct);
+                var (provisioned, detail) = await GitWorktrees.ProvisionAsync(workingFolder, huddleId, participant.AgentId, ct);
                 results.Add(new { agentId = participant.AgentId, branch, path = worktreePath, provisioned, detail });
             }
 
@@ -308,67 +303,10 @@ internal static class PlanningHuddleEndpoints
                 return Results.Conflict(new { error = "This participant has no available local CLI." });
             if (!Guid.TryParse(body.RequestId, out var launchId)) return Results.BadRequest(new { error = "A launch request ID is required." });
             var session = await sessions.StartAsync(Environment.UserName, participant.ManagedProviderId,
-                "Huddle " + huddleId[..8] + " · " + agentId, "plan-" + huddleId[..8] + "-" + agentId + "-" + launchId.ToString("N"), 100, 30, ct);
+                "Huddle " + huddleId[..8] + " · " + agentId, "plan-" + huddleId[..8] + "-" + agentId + "-" + launchId.ToString("N"), 100, 30, ct, agentId);
             var invitationText = $"Open planning huddle {huddleId} using huddle_plan_read. Discuss the goal with the invited agents, propose your own role, and accept the agreed revision. Wait for the owner's approval before doing the work.";
             return Results.Ok(new { session.SessionId, invitationText });
         });
-    }
-
-    private static bool HasGitRepository(string folder)
-    {
-        var current = new DirectoryInfo(Path.GetFullPath(folder));
-        while (current is not null)
-        {
-            var gitPath = Path.Combine(current.FullName, ".git");
-            if (Directory.Exists(gitPath) || File.Exists(gitPath)) return true;
-            current = current.Parent;
-        }
-        return false;
-    }
-
-    private static async Task<(bool Provisioned, string Detail)> TryProvisionGitWorktreeAsync(
-        string workingFolder, string branch, string worktreePath, CancellationToken ct)
-    {
-        try
-        {
-            Directory.CreateDirectory(Path.GetDirectoryName(worktreePath)!);
-            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            timeout.CancelAfter(TimeSpan.FromSeconds(20));
-            var start = new ProcessStartInfo("git")
-            {
-                WorkingDirectory = workingFolder,
-                UseShellExecute = false,
-                CreateNoWindow = true,
-                RedirectStandardOutput = true,
-                RedirectStandardError = true
-            }.WithUtf8Streams();
-            start.ArgumentList.Add("-c");
-            start.ArgumentList.Add("safe.directory=*");
-            start.ArgumentList.Add("worktree");
-            start.ArgumentList.Add("add");
-            start.ArgumentList.Add("-B");
-            start.ArgumentList.Add(branch);
-            start.ArgumentList.Add(worktreePath);
-
-            using var process = Process.Start(start);
-            if (process is null) return (false, "Git executable could not be started.");
-            var stdoutTask = process.StandardOutput.ReadToEndAsync(timeout.Token);
-            var stderrTask = process.StandardError.ReadToEndAsync(timeout.Token);
-            await process.WaitForExitAsync(timeout.Token);
-            _ = await stdoutTask;
-            var stderr = (await stderrTask).Trim();
-            if (process.ExitCode == 0)
-                return (true, "Git worktree provisioned.");
-            var summary = string.IsNullOrWhiteSpace(stderr)
-                ? $"git worktree add exited with code {process.ExitCode}."
-                : stderr.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries)[0];
-            return (false, summary.Length > 240 ? summary[..240] : summary);
-        }
-        catch (Exception ex) when (ex is IOException or InvalidOperationException or System.ComponentModel.Win32Exception or OperationCanceledException)
-        {
-            if (ct.IsCancellationRequested) throw;
-            return (false, "Git worktree provisioning unavailable in this environment; using shared folder fallback.");
-        }
     }
 
     private static void Log(HttpContext ctx, string action) =>

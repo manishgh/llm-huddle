@@ -21,7 +21,12 @@ Build or install Huddle and open the local dashboard. [Getting started](getting-
 
 ## Create a project and its first chat
 
-In **New project**, enter the project name and folder, then select the hosts.
+In **New project**, enter the project name and folder, select the agents and choose **Create project**. On .NET this one step registers each installed CLI as an agent, saves its work folder, connects it for planning and adds it to the project's **General** thread. An agent that could not join is listed with the reason; add it later under **Add agents** on the project page.
+
+- **Give each agent its own Git worktree for approved work** needs a Git repository with at least one commit. Without one, the agents share the folder.
+- **Let agents edit files after you approve a plan** saves the edit permission with each work folder. Chat answers never edit files.
+
+For Codex and Antigravity you can also choose how their app links to the folder.
 
 | Selection | What opens |
 | --- | --- |
@@ -34,7 +39,7 @@ In **New project**, enter the project name and folder, then select the hosts.
 
 For a project previously linked to a Codex folder, open its Huddle project page and select **Create Codex project and chat**. Existing terminal links remain available.
 
-A shared planning thread is a separate Huddle conversation. Enter an **Initial planning goal** when selecting two or more hosts to invite their participants. Configure the work chats and access under **Project settings** for delivery after approval.
+To start planning at once, enter a **Goal for a first work thread** when selecting two or more agents. Configure the work chats and access under **Project settings** for delivery after approval.
 
 ## What WIP means
 

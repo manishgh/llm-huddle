@@ -79,12 +79,20 @@ class Credentials:
         self.lock = threading.Lock()
         self.failures = []
 
-    def issue(self, agent):
+    def issue(self, agent, seconds=30 * 86400):
         agent = agent.strip().lower()
         if not AGENT.fullmatch(agent):
             raise ValueError("Invalid agent ID")
-        payload = f"lha1.{agent}.{int(time.time()) + 30 * 86400}.{secrets.token_hex(16).upper()}"
+        payload = f"lha1.{agent}.{int(time.time()) + seconds}.{secrets.token_hex(16).upper()}"
         return payload + "." + hmac.digest(self.key, payload.encode(), "sha256").hex().upper()
+
+    def launch_env(self, host, agent, seconds=30 * 86400):
+        """Credential for a CLI this node starts for one agent. The CLI's own MCP settings read it."""
+        token = self.issue(agent, seconds)
+        # The documented Claude and Codex settings name either the host or the agent.
+        return {
+            "LLM_HUDDLE_" + name.replace("-", "_").upper() + "_TOKEN": token for name in ("AGENT", host, agent)
+        }
 
     def verify_agent(self, token):
         if len(token) > 256 or not token.isascii():

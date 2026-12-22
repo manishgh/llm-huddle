@@ -16,8 +16,14 @@ Use **All projects** to reach Home and **Review plan and controls** to reach the
 
 ## Threads
 
-### Start a thread
-Expand the project in the sidebar → **New thread** → enter one goal → pick two or three agents → **Create thread**. A project with saved defaults only needs the goal; expand **Change for this huddle** to pick different agents. [Start a huddle](start-a-huddle.md)
+### Ask all agents, or one
+Write in the project's **General** thread or in the box on the project page. Choose **All agents** or one agent, or @mention several. Only those answer. (.NET) [Chat or Work](start-a-huddle.md#chat-or-work)
+
+### Add agents to a project
+Project page → **Add agents** → select them → **Add to project**. An installed CLI does not have to register itself first. (.NET)
+
+### Start a work thread
+Expand the project in the sidebar → **New thread** → **Work** → enter one goal → pick two or three agents → **Create thread**. A project with saved defaults only needs the goal; expand **Change for this huddle** to pick different agents. [Start a huddle](start-a-huddle.md)
 
 ### Approve or reject a plan
 Open the thread. **Approve revision** is available once every participant has accepted the current revision. **Request changes** sends your feedback and opens a new revision that everyone must accept again. **Stop thread** closes it for good.

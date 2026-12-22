@@ -6,7 +6,7 @@ using LlmHuddle.Infrastructure;
 
 namespace LlmHuddle.Infrastructure.Collaboration;
 
-public enum PlanningHuddleState { Planning, ChangesRequested, Approved, Stopped, Expired }
+public enum PlanningHuddleState { Planning, ChangesRequested, Approved, Stopped, Expired, Open }
 public enum PlanningActorKind { Owner, Agent, System }
 public sealed record PlanningParticipant(string AgentId, string? Role, string? Contribution, int? AcceptedRevision,
     int DiscussionCount, int ProposalCount, DateTimeOffset? LastActiveUtc)
@@ -26,6 +26,12 @@ public sealed record PlanningHuddle(string HuddleId, string ProjectId, string Go
     public string? Title { get; init; }
     public bool RequireManualApproval { get; init; }
     public string? LeaderAgentId { get; init; }
+    /// <summary>"chat" for a chat thread. Work threads, including all earlier ones, have no kind.</summary>
+    public string? Kind { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore] public bool IsChat => Kind == PlanningHuddleStore.ChatKind;
+    /// <summary>The project's "General" thread.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public bool IsDefault { get; init; }
     public string WorkspaceMode
     {
         get => _workspaceMode;
@@ -228,7 +234,7 @@ public sealed partial class PlanningHuddleStore
             if (planningRevision is { } expected) { RequirePlanning(huddle); Revision(huddle, expected); }
             if(approvedRevision is {} approved)
             {Revision(huddle,approved);if(!huddle.WorkAuthorized)throw new InvalidOperationException("This exact revision is no longer approved.");}
-            var participant = huddle.Participants.Single(p => p.AgentId == agentId); Budget(participant);
+            var participant = huddle.Participants.Single(p => p.AgentId == agentId); if (!huddle.IsChat) Budget(participant);
             participant = participant with { DiscussionCount = participant.DiscussionCount + 1, LastActiveUtc = _clock.GetUtcNow() };
             huddle = Replace(huddle, participant) with { UpdatedAtUtc = _clock.GetUtcNow() };
             Save(db, tx, huddle);
@@ -303,6 +309,7 @@ public sealed partial class PlanningHuddleStore
         return Change("owner.request_changes", requestId, new { projectId, huddleId, expectedRevision, feedback }, (db, tx) =>
         {
             var huddle = Owner(db, tx, projectId, huddleId); RequireOpen(huddle); Revision(huddle, expectedRevision);
+            if (huddle.IsChat) throw new InvalidOperationException("A chat thread has no plan to change.");
             huddle = NewRevision(huddle) with { State = PlanningHuddleState.ChangesRequested, OwnerFeedback = feedback,
                 PlanningExpiresAtUtc = _clock.GetUtcNow().Add(_planningTtl) };
             Save(db, tx, huddle); huddle = Event(db, tx, huddle, PlanningActorKind.Owner, Environment.UserName, "plan.changes_requested", feedback, PlanData(huddle)); return huddle;

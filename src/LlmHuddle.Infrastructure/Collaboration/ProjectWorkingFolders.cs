@@ -8,6 +8,19 @@ public sealed partial class NativeDestinationStore
         using var db=Open();using var cmd=db.CreateCommand();cmd.CommandText="SELECT workspace_path FROM project_working_folders WHERE project=$p";
         cmd.Parameters.AddWithValue("$p",project);return cmd.ExecuteScalar() as string;
     }
+    /// <summary>Whether new work threads of this project share the folder ("auto") or give each agent a Git worktree ("worktree").</summary>
+    public string GetProjectWorkspaceMode(string project)
+    {
+        using var db=Open();using var cmd=db.CreateCommand();cmd.CommandText="SELECT mode FROM project_workspace_modes WHERE project=$p";
+        cmd.Parameters.AddWithValue("$p",project);return cmd.ExecuteScalar() as string??"auto";
+    }
+    public void SetProjectWorkspaceMode(string project,string mode)
+    {
+        mode=PlanningHuddleStore.NormalizeWorkspaceMode(mode);
+        using var db=Open();using var cmd=db.CreateCommand();
+        cmd.CommandText="INSERT INTO project_workspace_modes(project,mode) VALUES($p,$m) ON CONFLICT(project) DO UPDATE SET mode=$m";
+        cmd.Parameters.AddWithValue("$p",project);cmd.Parameters.AddWithValue("$m",mode);cmd.ExecuteNonQuery();
+    }
     public static string? NormalizeProjectWorkingFolder(string? workspacePath, bool createFolder = false)
     {
         string? normalized=null;

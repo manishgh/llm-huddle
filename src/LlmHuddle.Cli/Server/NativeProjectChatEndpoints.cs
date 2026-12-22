@@ -10,7 +10,7 @@ namespace LlmHuddle.Cli.Server;
 
 internal static class NativeProjectChatEndpoints
 {
-    internal sealed record OpenChat(string Mode,string? NativeId,string RequestId,bool ProjectDefault=false);
+    internal sealed record OpenChat(string Mode,string? NativeId,string RequestId,bool ProjectDefault=false,string? AgentId=null);
     internal static void Map(WebApplication app)
     {
         var group=app.MapGroup("/api/operator/projects/{projectId}/host-projects/{host}/chats");
@@ -42,7 +42,7 @@ internal static class NativeProjectChatEndpoints
                     "Open a chat in this folder."});
         });
         group.MapPost("",async(string projectId,string host,OpenChat body,HostProjectService projects,HostProjectStore bindings,NativeDestinationStore destinations,
-            NativeDestinationService native,ProjectPlanningConnectionStore connections,IManagedSessionManager sessions,CancellationToken ct)=>
+            NativeDestinationService native,ProjectPlanningConnectionStore connections,IManagedSessionManager sessions,AgentRegistry agents,CancellationToken ct)=>
         {
             if(host is not ("codex" or "claude" or "antigravity"))throw new NotSupportedException("This host has no supported interactive chat launch route. Its planning connection has not been changed.");
             if(body.Mode is not ("new" or "existing"))throw new ArgumentException("Choose new or existing.");
@@ -80,7 +80,7 @@ internal static class NativeProjectChatEndpoints
                 ("antigravity","new")=>NativeManagedLaunch.AntigravityChatNew,_=>NativeManagedLaunch.AntigravityChatResume};
             var requestId=defaultBinding is null?body.RequestId:"host-project-default-"+defaultBinding.BindingId;
             var name=defaultBinding is null?host+(id is null?" new chat":" chat "+id):"Codex project chat";
-            var session=await sessions.StartNativeAsync(Environment.UserName,purpose,folder,host=="antigravity"&&body.Mode=="new"?nativeProjectId:id,name,requestId,ct:ct);
+            var session=await sessions.StartNativeAsync(Environment.UserName,purpose,folder,host=="antigravity"&&body.Mode=="new"?nativeProjectId:id,name,requestId,ct:ct,agentId:await TerminalAgent.ResolveAsync(agents,host,body.AgentId,ct));
             if(defaultBinding is not null)bindings.RecordDefaultChat(defaultBinding,session.SessionId);
             return Results.Ok(new {workflow="interactive-chat",session.SessionId,host,nativeId=id,
                 status=session.State==ManagedSessionState.Running?"terminal-started":"terminal-recorded"});

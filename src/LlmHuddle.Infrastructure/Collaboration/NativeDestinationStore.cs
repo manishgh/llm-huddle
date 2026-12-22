@@ -4,7 +4,12 @@ using Microsoft.Data.Sqlite;
 namespace LlmHuddle.Infrastructure.Collaboration;
 public sealed record NativeDestination(string AgentId, string Host, string Mode, string? NativeId, string WorkspacePath,
     string Status, string Detail, string? OpenUrl = null, int? DispatchedRevision = null, bool AllowWorkspaceEdits = false)
-{ [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] public int? RecoveryRevision {get;init;} }
+{ [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] public int? RecoveryRevision {get;init;}
+  /// <summary>Last thread sequence given to this agent's session. Later messages addressed to it need another turn.</summary>
+  [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] public long? DispatchedSequence {get;init;}
+  /// <summary>Folder the agent's session runs in when it is not <see cref="WorkspacePath"/>, for example its Git worktree. A session resumes only from its own folder.</summary>
+  [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] public string? RunFolder {get;init;}
+  [System.Text.Json.Serialization.JsonIgnore] public string SessionFolder=>RunFolder??WorkspacePath; }
 public sealed record NativeDelivery(string ProjectId,string HuddleId,string AgentId,string Host,int Revision,
     string Status,string Detail,string? NativeId,DateTimeOffset? ClaimedAtUtc,DateTimeOffset? CompletedAtUtc,
     bool ReplyRecorded,string? Reply,bool ReplyTruncated,string ReceiptId,long? TargetSequence=null);
@@ -33,6 +38,7 @@ public sealed partial class NativeDestinationStore
                 project TEXT NOT NULL,agent TEXT NOT NULL,created_ticks INTEGER NOT NULL,value TEXT,request TEXT UNIQUE NOT NULL,fingerprint TEXT NOT NULL);
             CREATE INDEX IF NOT EXISTS native_project_destination_lookup ON native_project_destination_versions(project,agent,created_ticks,sequence);
             CREATE TABLE IF NOT EXISTS project_working_folders(project TEXT PRIMARY KEY,workspace_path TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS project_workspace_modes(project TEXT PRIMARY KEY,mode TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS codex_progress_permissions(project TEXT NOT NULL,agent TEXT NOT NULL,folder_key TEXT NOT NULL,
                 folder TEXT NOT NULL,enabled INTEGER NOT NULL,PRIMARY KEY(project,agent,folder_key));
             """; command.ExecuteNonQuery();
@@ -108,7 +114,7 @@ public sealed partial class NativeDestinationStore
         cmd.Parameters.AddWithValue("$offset",Math.Max(0,offset));
         using var r=cmd.ExecuteReader();var result=new List<(string,string)>();while(r.Read())result.Add((r.GetString(0),r.GetString(1)));return result;
     }
-    public string? Claim(string project,string huddle,string agent,int revision,NativeDestination? expected=null)
+    public string? Claim(string project,string huddle,string agent,int revision,NativeDestination? expected=null,long? threadSequence=null,string? runFolder=null)
     {
         using var db=Open();using var tx=db.BeginTransaction(deferred:false);using var cmd=db.CreateCommand();cmd.Transaction=tx;
         cmd.CommandText="SELECT generation,value FROM native_destinations WHERE project=$p AND huddle=$h AND agent=$a";
@@ -129,7 +135,7 @@ public sealed partial class NativeDestinationStore
         cmd.CommandText="INSERT INTO native_delivery_receipts(project,huddle,agent,revision,generation,value) VALUES($p,$h,$a,$rev,$g,$receipt)";
         cmd.Parameters.AddWithValue("$receipt",JsonSerializer.Serialize(receipt));cmd.ExecuteNonQuery();
         cmd.CommandText="UPDATE native_destinations SET value=$v WHERE project=$p AND huddle=$h AND agent=$a AND generation=$g";
-        cmd.Parameters.AddWithValue("$v",JsonSerializer.Serialize(value with {Status="dispatching",Detail="Approved revision dispatch claimed; awaiting native host result.",DispatchedRevision=revision}));cmd.ExecuteNonQuery();tx.Commit();return generation;
+        cmd.Parameters.AddWithValue("$v",JsonSerializer.Serialize(value with {Status="dispatching",Detail="Approved revision dispatch claimed; awaiting native host result.",DispatchedRevision=revision,DispatchedSequence=threadSequence,RunFolder=runFolder??value.RunFolder}));cmd.ExecuteNonQuery();tx.Commit();return generation;
     }
     public void Complete(string project,string huddle,string agent,int revision,string generation,string status,string detail,string? nativeId=null,string? reply=null,bool replyTruncated=false)
     {
@@ -171,6 +177,13 @@ public sealed partial class NativeDestinationStore
         return Convert.ToInt64(cmd.ExecuteScalar());
     }
 
+    /// <summary>Last sequence given to this agent's session, or null for a record that predates it.</summary>
+    public long? DeliveredThrough(string project, string huddle, NativeDestination destination, int revision)
+    {
+        var followUp = LastFollowUpSequence(project, huddle, destination.AgentId, revision);
+        return destination.DispatchedSequence is { } sent ? Math.Max(sent, followUp) : followUp > 0 ? followUp : null;
+    }
+
     public string? ClaimFollowUp(string project, string huddle, string agent, int revision, long targetSequence, NativeDestination? expected = null)
     {
         if (targetSequence <= 0) return null;
@@ -202,9 +215,6 @@ public sealed partial class NativeDestinationStore
         cmd.Parameters.AddWithValue("$rev", revision);
         if (Convert.ToInt64(cmd.ExecuteScalar()) >= targetSequence) return null;
 
-        cmd.CommandText = "SELECT count(*) FROM native_followup_dispatches WHERE project=$p AND huddle=$h AND agent=$a AND revision=$rev";
-        if (Convert.ToInt64(cmd.ExecuteScalar()) >= 16) return null;
-
         var receiptId = Convert.ToHexStringLower(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new { project, huddle, agent, revision, targetSequence, generation })));
         var receipt = new NativeDelivery(project, huddle, agent, value.Host, revision, "claimed",
             $"Selective follow-up dispatch claimed for event #{targetSequence}.", value.NativeId, DateTimeOffset.UtcNow, null, false, null, false, receiptId, TargetSequence: targetSequence);
@@ -219,7 +229,7 @@ public sealed partial class NativeDestinationStore
 
         cmd.CommandText = "UPDATE native_destinations SET value=$v WHERE project=$p AND huddle=$h AND agent=$a AND generation=$g";
         cmd.Parameters.AddWithValue("$g", generation);
-        cmd.Parameters.AddWithValue("$v", JsonSerializer.Serialize(value with { Status = "dispatching", Detail = $"Selective follow-up turn running for event #{targetSequence}." }));
+        cmd.Parameters.AddWithValue("$v", JsonSerializer.Serialize(value with { Status = "dispatching", Detail = $"Selective follow-up turn running for event #{targetSequence}.", DispatchedSequence = targetSequence }));
         cmd.ExecuteNonQuery();
         tx.Commit();
         return generation;

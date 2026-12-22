@@ -104,6 +104,63 @@ public sealed class ManagedSessionTests : IDisposable
     }
 
     [Fact]
+    public async Task ATerminalReceivesOnlyTheCredentialOfItsOwnAgent()
+    {
+        var issued = new LlmHuddle.Cli.Security.AgentLaunchCredentials(new string('k', 64));
+        await using var manager = new PtyManagedSessionManager(_workspace, "owner",
+            [new("fixture", "Fixture", PtyManagedSessionManager.ResolveExecutable("dotnet")!, [typeof(FixtureAnchor).Assembly.Location])], 3,
+            credentials: (host, agent) => issued.For(host, agent, TimeSpan.FromMinutes(1)));
+        async Task<string> Ask(ManagedSessionInfo session)
+        {
+            await WaitFor(manager, session.SessionId, "READY");
+            await manager.WriteInputAsync("owner", session.SessionId, "whoami\r", Request());
+            return await WaitFor(manager, session.SessionId, "TURN=1");
+        }
+        var launch = Request();
+        var one = await manager.StartAsync("owner", "fixture", "One", launch, agentId: "terminal-one");
+        Assert.Equal("terminal-one", one.AgentId);
+        Assert.Contains("SPEAKS_AS=terminal-one,terminal-one,terminal-one", await Ask(one));
+        Assert.Equal(one.SessionId, (await manager.StartAsync("owner", "fixture", "One", launch, agentId: "terminal-one")).SessionId);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => manager.StartAsync("owner", "fixture", "One", launch, agentId: "someone-else"));
+        Assert.Contains("SPEAKS_AS=nobody,nobody,nobody", await Ask(await manager.StartAsync("owner", "fixture", "Two", Request())));
+        // The node's own key signs credentials and must stay in the node.
+        foreach (var file in Directory.GetFiles(Path.Combine(_workspace, ".llm-huddle")))
+            Assert.DoesNotContain("lha1.", System.Text.Encoding.Latin1.GetString(File.ReadAllBytes(file)));
+    }
+
+    [Fact]
+    public async Task TypingIsNotRecordedAndOldInputRecordsNeverBlockATerminal()
+    {
+        var launch = Request();
+        string database = Path.Combine(_workspace, ".llm-huddle", "managed-sessions.db"), id;
+        long Commands(string? setup = null)
+        {
+            using var db = new Microsoft.Data.Sqlite.SqliteConnection("Data Source=" + database + ";Pooling=False"); db.Open();
+            using var command = db.CreateCommand(); command.CommandText = setup + "SELECT count(*) FROM managed_session_commands;";
+            return (long)command.ExecuteScalar()!;
+        }
+        await using (var manager = Manager())
+        {
+            var session = await manager.StartAsync("owner", "fixture", "Typing", launch); id = session.SessionId;
+            await WaitFor(manager, id, "READY");
+            var before = Commands(); var once = Request();
+            for (var i = 0; i < 2; i++) await manager.WriteInputAsync("owner", id, "remember GREEN\r", once);
+            await WaitFor(manager, id, "TURN=1 MEMORY=GREEN");
+            await Assert.ThrowsAsync<InvalidOperationException>(() => manager.WriteInputAsync("owner", id, "other\r", once));
+            foreach (var key in "recall\r") await manager.WriteInputAsync("owner", id, key.ToString(), Request());
+            await WaitFor(manager, id, "TURN=2 MEMORY=GREEN");
+            Assert.Equal(before, Commands());
+        }
+        // A workspace used with an earlier version can hold hundreds of thousands of input rows.
+        Commands("WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<200500) " +
+            $"INSERT INTO managed_session_commands SELECT 'old-'||i,'x','{id}' FROM n;");
+        await using var restarted = Manager();
+        Assert.Equal(id, (await restarted.StartAsync("owner", "fixture", "Typing", launch)).SessionId);
+        Assert.InRange(Commands(), 1, 2100);
+        Assert.Equal(ManagedSessionState.Running, (await restarted.StartAsync("owner", "fixture", "Again", Request())).State);
+    }
+
+    [Fact]
     public async Task ShutdownKillsOwnedProcessAndRestartKeepsMetadataWithoutResumingWork()
     {
         var manager = Manager(); var launchKey = Request();

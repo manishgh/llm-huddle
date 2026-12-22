@@ -62,6 +62,8 @@ async function scenario(hash,authenticated,fixture={}){
    else if(url.includes('/destinations/')&&options.method==='POST'){if(fixture.failDestinationOnce){fixture.failDestinationOnce=false;return{ok:false,status:503,json:async()=>({error:'Fixture dispatch unavailable'})}}const record={agentId:url.split('/').at(-1),...JSON.parse(options.body),status:'Selected',detail:'Selection recorded; waiting for approval.'};fixture.destinations=(fixture.destinations||[]).filter(item=>item.agentId!==record.agentId).concat(record);body=record}
    else if(url.endsWith('/project-default')&&options.method==='DELETE'){fixture.projectDefaults=[];body={}}
    else if(url.endsWith('/destinations'))body={items:fixture.destinations||[],projectDefaults:fixture.projectDefaults||[]};
+   else if(url.endsWith('/team')){if(options.method==='POST'){if(fixture.failTeamOnce){fixture.failTeamOnce=false;return{ok:false,status:503,json:async()=>({error:'Agents could not be added'})}}fixture.team={workspacePath:fixture.workingFolder,workspaceMode:'auto',defaultThreadId:'general',agents:JSON.parse(options.body).agents.map(a=>({agentId:a.agentId||a.host,host:a.host,status:'ready',detail:'Ready.'})),...fixture.teamResult}}body=fixture.team||{agents:[]}}
+   else if(url.endsWith('/chats')&&options.method==='POST'&&!url.includes('/host-projects/'))body={huddleId:'new-chat',kind:'chat',...JSON.parse(options.body)};
    else if(url.endsWith('/huddles')&&options.method==='POST'){
     const payload=JSON.parse(options.body);
     body={huddleId:'new-huddle',...payload};

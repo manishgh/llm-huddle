@@ -25,7 +25,7 @@
 #studio small,#studio time{display:block;color:var(--dim);font-size:11px;font-weight:400;line-height:1.45}
 #studio .project small{color:#c0bbdc;margin-top:1px}
 #studio .agent,#studio .plug{width:100%;border-radius:7px;gap:10px;padding:8px 6px;font-weight:500}
-#studio .agent:hover,#studio .plug:hover,#studio .agent[aria-pressed=true],#studio .plug[aria-pressed=true]{background:#292932}
+#studio .agent:hover,#studio .plug:hover,#studio .agent[aria-pressed=true],#studio .plug[aria-pressed=true],#studio .plug[aria-current]{background:#292932}
 #studio .plug{font-size:12px;color:#dfdee8;padding:9px 7px}
 #studio .plug svg{height:17px;width:17px}
 #studio .signal{display:inline-block;width:7px;height:7px;flex:none;border-radius:50%;background:var(--ok);margin-right:2px}
@@ -250,3 +250,6 @@ body:has(#studio) #notice:not(:empty){position:absolute;top:8px;left:20%;max-wid
  #studio .plan,#studio .inbox{padding:28px 24px}
  #studio .step{padding-bottom:18px}
 }
+#studio .selection .plug{text-align:left}
+#studio .selection .plug .grow{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#studio .steps .row .link{white-space:nowrap}

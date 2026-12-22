@@ -41,8 +41,13 @@ def view(info):
 
 
 class Sessions:
-    def __init__(self, store):
+    # Terminal input can arrive per key press. Its request IDs only guard retries to a live process, so they stay in memory.
+    REMEMBERED_INPUTS = 4096
+
+    def __init__(self, store, credentials=None):
         self.store = store
+        self.credentials = credentials
+        self.inputs = {}
         config = store.state / "config.json"
         cfg = json.loads(config.read_text(encoding="utf-8-sig")) if config.exists() else {}
         providers = cfg.get(
@@ -74,6 +79,13 @@ class Sessions:
                 info["firstCursor"] = info["nextCursor"]
                 self.history[info["sessionId"]] = info
                 self.save(db, info, "server.observed")
+            # Keep every launch record, so an old launch retry can never start a second process.
+            # Older versions also stored each input here.
+            db.execute(
+                """DELETE FROM managed_session_commands WHERE rowid NOT IN
+                (SELECT min(rowid) FROM managed_session_commands GROUP BY session_id)
+                AND rowid NOT IN (SELECT rowid FROM managed_session_commands ORDER BY rowid DESC LIMIT 2000)"""
+            )
         self.output = {}
 
     @staticmethod
@@ -103,11 +115,20 @@ class Sessions:
                 raise Conflict("Request ID reused with different session terms.")
             return self.get(row[1])
         if sid:
-            if db.execute("SELECT count(*) FROM managed_session_commands").fetchone()[0] >= 200000:
-                raise Conflict("Session command limit reached.")
             db.execute("INSERT INTO managed_session_commands VALUES(?,?,?)", (key, digest, sid))
 
-    def native(self, host, mode, workspace, native_id, name, request):
+    def agent_for(self, host, requested=None):
+        """The requested agent, or the only registered agent of that CLI's family."""
+        family = dict(codex="CodexGpt", claude="Claude", gemini="Gemini", agy="Gemini", antigravity="Gemini").get(host)
+        matches = [a["agentId"] for a in self.store.agents() if a["family"] == family]
+        if not requested:
+            return matches[0] if len(matches) == 1 else None
+        agent = str(requested).strip().lower()
+        if agent not in matches:
+            raise ValueError("Choose a registered agent that uses this CLI.")
+        return agent
+
+    def native(self, host, mode, workspace, native_id, name, request, agent=None):
         prefix = {
             "codex": "Codex",
             "claude": "Claude",
@@ -140,9 +161,9 @@ class Sessions:
                 raise ValueError("Invalid native project ID.")
             args = ["--project=" + native_id, "--prompt-interactive",
                     default_prompt if setup else "This is a new Huddle project chat. Reply Ready and wait for an approved assignment."]
-        return self.start(host, name, request, native=(purpose, str(folder(workspace)), native_id, args))
+        return self.start(host, name, request, native=(purpose, str(folder(workspace)), native_id, args), agent=agent)
 
-    def start(self, host, name, request, cols=100, rows=30, native=None):
+    def start(self, host, name, request, cols=100, rows=30, native=None, agent=None):
         bounded(name, 100)
         dimensions(cols, rows)
         terms = dict(providerId=host, name=name, columns=cols, rows=rows)
@@ -151,12 +172,15 @@ class Sessions:
         if native:
             purpose, path, intent, extra = native
             terms["nativeTerms"] = dict(purpose=PURPOSES.index(purpose), workspace=path, nativeId=intent)
+        agent = self.agent_for(host, agent)
         provider = self.providers.get(host)
         if native and host in ("antigravity", "agy"):
             provider = dict(command="agy", displayName="Antigravity", arguments=[])
         with self.store.transaction("managed-sessions") as db:
             old = self.command(db, "start", terms, request)
             if old:
+                if agent and old.get("agentId") not in (None, agent):
+                    raise Conflict("Request ID already used for a terminal of another agent.")
                 return old
             if not provider:
                 raise ValueError("Choose a configured provider.")
@@ -192,6 +216,8 @@ class Sessions:
                 nextCursor=0,
                 nativeChatId=resume,
             )
+            if agent:
+                info["agentId"] = agent
             self.save(db, info, "session.launch_requested")
             self.command(db, "start", terms, request, sid)
         self.history[sid] = info
@@ -202,6 +228,8 @@ class Sessions:
                 from ptyprocess import PtyProcessUnicode as Terminal
             allowed = environment()
             allowed.update(TERM="xterm-256color", COLORTERM="truecolor")
+            if agent and self.credentials:
+                allowed.update(self.credentials.launch_env(host, agent))
             proc = Terminal.spawn(
                 [exe, *provider.get("arguments", []), *extra],
                 cwd=str(path),
@@ -281,22 +309,30 @@ class Sessions:
             proc.setwinsize(rows, cols)
             info.update(columns=cols, rows=rows)
         else:
-            terms = dict(sessionId=sid)
             if op == "input":
                 data = b["input"]
                 if not isinstance(data, str) or not 1 <= len(data) <= 16384:
                     raise ValueError("Invalid terminal input.")
-                terms["InputHash"] = sha256(data.encode()).hexdigest()
+                request = bounded(b["requestId"], 256)
+                digest = sha256((sid + "\n" + data).encode()).hexdigest()
+                if request in self.inputs:
+                    if self.inputs[request] != digest:
+                        raise Conflict("Request ID reused with different session terms.")
+                    return info
+                if not proc:
+                    raise Conflict("Terminal is closed.")
+                self.inputs[request] = digest
+                if len(self.inputs) > self.REMEMBERED_INPUTS:
+                    self.inputs.pop(next(iter(self.inputs)))
+                proc.write(data)
+                return info
+            terms = dict(sessionId=sid)
             with self.store.transaction("managed-sessions") as db:
                 old = self.command(db, op, terms, b["requestId"])
                 if old:
                     return old
-                if op == "input" and not proc:
-                    raise Conflict("Terminal is closed.")
                 self.command(db, op, terms, b["requestId"], sid)
-            if op == "input":
-                proc.write(data)
-            elif proc:
+            if proc:
                 info["state"] = "Stopping"
                 await asyncio.to_thread(proc.terminate, True)
                 await asyncio.wait_for(asyncio.shield(task), 10)

@@ -1,6 +1,11 @@
 'use strict';
 const nativeHostName=host=>({codex:'Codex',claude:'Claude',antigravity:'Antigravity',gemini:'Gemini CLI',agy:'Antigravity CLI',cursor:'Cursor',ollama:'Ollama'})[host]||host;
 const nativeHostTitle=(host,label)=>(label&&label!==host)?label:({codex:'ChatGPT / Codex',claude:'Claude / Claude CLI',antigravity:'Antigravity',gemini:'Gemini CLI',agy:'Antigravity CLI',cursor:'Cursor',ollama:'Ollama'})[host]||label||host;
+// The tools whose agents Huddle can start itself. Others connect through MCP.
+const TEAM_HOSTS=['codex','claude','gemini','antigravity'];
+const teamAgent=item=>({host:planningNativeHostId(item)==='agy'?'gemini':planningNativeHostId(item),...(item.registered?{agentId:item.agentId}:{})});
+const teamStatusLabel=status=>({ready:'Ready',completed:'Ready',cancelled:'Ready',dispatching:'Answering…',failed:'Failed','waiting-for-host':'Not available',uncertain:'No answer confirmed'})[status]||humanWords(status);
+const teamProblem=agent=>['failed','waiting-for-host'].includes(agent.status);
 const nativeProjectSetupNeedsReview=binding=>['requested','failed','uncertain'].includes(binding?.status);
 function nativeHostPresentation(host, capability) {
   const catalog = {
@@ -138,7 +143,7 @@ async function newNativeProjectPage(version) {
   ]);
   if(version!==routeVersion)return;
   const tip=text=>typeof infoTip==='function'?infoTip(text):node('span','?','info-tip');
-  append(view,heading('New project','Link a local folder and select the AI tools for this codebase.'));
+  append(view,heading('New project','Choose a folder and the agents that work on it together.'));
   const form=node('form',undefined,'native-project-create'),nameField=node('div',undefined,'guided-field'),nameLabel=node('label','Project name'),name=node('input'),descriptionField=node('div',undefined,'guided-field'),descriptionLabel=node('label','Description (optional)'),description=node('textarea'),folderField=node('div',undefined,'guided-field'),folderLabel=node('label','Project folder (optional)'),folder=node('input'),fieldset=node('fieldset',undefined,'host-fieldset'),hostGrid=node('div',undefined,'host-tile-grid'),submit=node('button','Create project','primary'),status=node('p',undefined,'help'),openProject=node('a','Open project','button-link');
   name.required=true;name.maxLength=200;name.setAttribute('aria-label','Project name');name.placeholder='e.g. Billing API';
   description.maxLength=4000;description.rows=2;description.setAttribute('aria-label','Project description');description.placeholder='Optional notes (e.g. .NET + React API)';
@@ -161,38 +166,37 @@ async function newNativeProjectPage(version) {
   const folderActions=node('div',undefined,'folder-inline-controls');
   append(folderActions,browse,createLabel);
   append(folderField,append(node('div',undefined,'field-heading-row'),folderLabel,tip('Local repo root. Models inspect it read-only during planning and edit or create Git worktrees here after approval.')),folderActions,browser);
-  const hostLegend=node('legend','Project hosts (optional)');
+  const hostLegend=node('legend','Agents');
   fieldset.append(
     hostLegend,
     append(node('div',undefined,'field-heading-row'),
-      node('p','Detected on this system — check to pre-link, or connect any MCP agent later.','help'),
+      node('p','Choose the agents for this project. You can add more later.','help'),
       tip('Checked tools are linked to your project folder automatically. Configure additional tools anytime via .llm-huddle/config.json or MCP.')
     ),
     hostGrid
   );
   submit.type='submit';status.setAttribute('role','status');openProject.hidden=true;
-  const planning=node('fieldset'),goalLabel=node('label','Initial planning goal'),goal=node('textarea'),skipLabel=node('label',undefined,'remember'),skip=node('input'),planningDetail=node('p',undefined,'help'),planningNote=node('p',undefined,'help');
-  goal.setAttribute('aria-label','Initial planning goal');goal.maxLength=20000;goal.rows=2;goal.placeholder='e.g. Design DB schema (Claude), API & auth (Neon), and review (Codex/Astra).';goalLabel.append(goal);
-  skip.type='checkbox';append(skipLabel,skip,node('span','Skip the shared planning thread for now'));
-  planning.append(node('legend','Shared planning thread'));
+  const planning=node('fieldset'),goalLabel=node('label','Goal for a first work thread (optional)'),goal=node('textarea'),planningDetail=node('p',undefined,'help');
+  const team=node('fieldset'),{element:teamOptions,worktrees,edits}=projectTeamOptions();
+  append(team,node('legend','Working together'),node('p','Every project starts with a General thread. Your message there goes to all agents or only to the ones you choose, and they answer straight away.','help'),teamOptions);
+  goal.setAttribute('aria-label','Goal for a first work thread');goal.maxLength=20000;goal.rows=2;goal.placeholder='e.g. Design DB schema (Claude), API & auth (Neon), and review (Codex/Astra).';goalLabel.append(goal);
+  planning.append(node('legend','Planning'));
   const participantFields=node('div');
-  append(planning,skipLabel,goalLabel,participantFields,planningDetail);
-  const choices=[],connected=new Set();
+  append(planning,goalLabel,participantFields,planningDetail);
+  const choices=[];
   const continueSetup=node('button','Continue after reviewing host setup');
   continueSetup.type='button';continueSetup.hidden=true;
-  let project=null,createRequestId=crypto.randomUUID(),busy=false,folderSaved=false,threadRequest=null,reviewedSetup=false;
+  let project=null,createRequestId=crypto.randomUUID(),busy=false,folderSaved=false,threadRequest=null,teamRequest=null,reviewedSetup=false;
   const current=()=>signedIn&&version===routeVersion&&form.isConnected;
   const selectedHosts=()=>choices.filter(item=>item.check.checked);
   const mappedHosts=()=>selectedHosts().filter(item=>item.participants.length);
   const chosenParticipant=choice=>choice.participants.find(item=>item.agentId===choice.participant.value);
-  const startsThread=()=>mappedHosts().length>=2&&!skip.checked;
+  const startsThread=()=>mappedHosts().length>=2&&Boolean(goal.value.trim());
+  const teamChoices=()=>selectedHosts().filter(item=>TEAM_HOSTS.includes(item.host));
   function updatePlanning() {
     const mapped=mappedHosts();
     planning.hidden=mapped.length<2;
-    planningNote.hidden=selectedHosts().length<2||!planning.hidden;
-    planningNote.textContent=catalog?'Select two or more hosts with a registered participant to start a thread right away, or create the project first.':'Planning participants are unavailable. You can still save host contexts.';
-    goalLabel.hidden=participantFields.hidden=planningDetail.hidden=skip.checked;
-    goal.required=startsThread();
+    team.hidden=!teamChoices().length;
     for(const choice of choices)choice.participantLabel.hidden=!choice.check.checked||choice.participants.length<2;
     planningDetail.textContent=mapped.map(choice=>{
       const participant=chosenParticipant(choice);
@@ -275,7 +279,7 @@ async function newNativeProjectPage(version) {
     check.onchange=()=>{
       row.dataset.selected=check.checked?'true':'false';
       mode.disabled=!check.checked;
-      if(check.checked)mode.value=capability.desktopChatSetup?'desktop':capability.canCreateNativeProject?'native':'folder';
+      if(check.checked)mode.value=capability.canCreateNativeProject?'native':'folder';
       mode.hidden=!check.checked||singleFolderOnly;
       modeWrap.hidden=!check.checked||singleFolderOnly;
       mode.onchange();
@@ -289,9 +293,9 @@ async function newNativeProjectPage(version) {
   const origBind=bind;
   async function bindWithState(choice,base){choice.state.hidden=false;await origBind(choice,base);choice.state.hidden=!choice.state.textContent}
   continueSetup.onclick=()=>{if(busy)return;reviewedSetup=true;continueSetup.hidden=true;return setup()};
-  skip.onchange=updatePlanning;
+  goal.oninput=updatePlanning;
   updatePlanning();
-  append(form,nameField,folderField,fieldset,descriptionField,planningNote,planning,status,submit,continueSetup,openProject);
+  append(form,nameField,folderField,fieldset,team,descriptionField,planning,status,submit,continueSetup,openProject);
   view.append(form);
   const change=()=>{if(!project)createRequestId=crypto.randomUUID()};
   name.oninput=description.oninput=change;
@@ -309,11 +313,11 @@ async function newNativeProjectPage(version) {
       status.textContent='Enter the selected chat’s UUID.';return;
     }
     const participants=startsThread()?mappedHosts().map(chosenParticipant):[];
-    if(participants.length&&(!goal.value.trim()||participants.some(item=>!item))){
-      status.textContent='Enter a planning goal and choose a participant for each mapped host.';
+    if(participants.some(item=>!item)){
+      status.textContent='Choose a participant for each selected tool.';
       return;
     }
-    busy=submit.disabled=browse.disabled=folder.readOnly=name.readOnly=description.readOnly=fieldset.disabled=planning.disabled=createFolder.disabled=true;
+    busy=submit.disabled=browse.disabled=folder.readOnly=name.readOnly=description.readOnly=fieldset.disabled=planning.disabled=team.disabled=createFolder.disabled=true;
     close();
     status.textContent='';
     try{
@@ -322,6 +326,8 @@ async function newNativeProjectPage(version) {
         for(const choice of choices)choice.check.disabled=choice.mode.disabled=choice.threadId.disabled=true;
         openProject.href=fragment('project',project.projectId);
         submit.textContent='Finish project setup';
+        if(teamChoices().length)teamRequest={agents:teamChoices().map(choice=>chosenParticipant(choice)?.registered?{host:choice.host,agentId:chosenParticipant(choice).agentId}:{host:choice.host}),
+          useWorktrees:worktrees.checked,allowWorkspaceEdits:edits.checked,requestId:crypto.randomUUID()};
         if(participants.length)threadRequest={goal:goal.value.trim(),agentIds:participants.map(item=>item.agentId),requestId:crypto.randomUUID(),requireManualApproval:true};
       }
       const base='/projects/'+encodeURIComponent(project.projectId);
@@ -347,29 +353,92 @@ async function newNativeProjectPage(version) {
         continueSetup.hidden=false;
         return;
       }
+      let destination=fragment('project',project.projectId);
+      const problems=[];
+      if(teamRequest){
+        status.textContent='Adding the agents to the project…';
+        const result=await api(base+'/team',{method:'POST',body:JSON.stringify(teamRequest)});
+        for(const agent of result.agents||[])if(teamProblem(agent))problems.push(agentName(agent.agentId)+': '+agent.detail);
+        if(result.warning)problems.push(result.warning);
+        if(result.defaultThreadId)destination=fragment('project',project.projectId,'huddle',result.defaultThreadId);
+      }
       if(threadRequest){
-        status.textContent='Connecting planning hosts and creating the shared thread…';
-        for(const participant of participants.filter(item=>item.canConnectPlanning&&!connected.has(item.agentId))){
-          await api(base+'/planning-connections/'+encodeURIComponent(participant.agentId),{method:'PUT',body:JSON.stringify({enabled:true,onlyIfMissing:true})});
-          connected.add(participant.agentId);
-        }
         const result=await api(base+'/huddles',{method:'POST',body:JSON.stringify(threadRequest)});
         const huddleId=(result.huddle||result).huddleId;
         if(!huddleId)throw new Error('The server did not confirm the thread ID.');
-        if(current())location.hash=fragment('project',project.projectId,'huddle',huddleId);
-      }else location.hash=fragment('project',project.projectId);
+        destination=fragment('project',project.projectId,'huddle',huddleId);
+      }
+      if(!current())return;
+      if(problems.length){status.textContent='Project created. '+problems.join(' ');openProject.href=destination;submit.hidden=true;return}
+      location.hash=destination;
     }catch(error){
       status.textContent=project&&!folderSaved?'Project created. Save its folder to finish setup. '+error.message:
-        threadRequest?'Project created. Retry to finish the shared planning thread. '+error.message:error.message;
+        project?'Project created. Retry to finish the setup. '+error.message:error.message;
     }finally{
       busy=submit.disabled=false;
       browse.disabled=folder.readOnly=folderSaved;
       name.readOnly=description.readOnly=Boolean(project);
       fieldset.disabled=false;
-      planning.disabled=Boolean(project);
+      planning.disabled=team.disabled=Boolean(project);
       createFolder.disabled=folderSaved;
     }
   }
+}
+
+function projectTeamOptions() {
+  const option=(text,checked)=>{const label=node('label',undefined,'remember'),input=node('input');input.type='checkbox';input.checked=checked;append(label,input,node('span',text));return {label,input}};
+  const worktrees=option('Give each agent its own Git worktree for approved work',false),edits=option('Let agents edit files after you approve a plan',true);
+  return {element:append(node('div'),worktrees.label,edits.label),worktrees:worktrees.input,edits:edits.input};
+}
+
+/** The project's agents, their status, and one prompt box for all of them or for one. */
+async function renderProjectTeam(project,version,mount) {
+  const section=node('section',undefined,'project-team'),base='/projects/'+encodeURIComponent(project.projectId);
+  const current=()=>signedIn&&version===routeVersion&&section.isConnected;
+  mount.append(section);
+  async function show(message=''){
+    const [team,hosts]=await Promise.all([api(base+'/team'),api('/native-project-hosts').catch(()=>({items:[]}))]);
+    if(!current())return;
+    const agents=team.agents||[];
+    section.replaceChildren(node('h3','Agents'));
+    for(const agent of agents)section.append(append(node('div',undefined,'settings-row'),node('strong',agentName(agent.agentId)),node('span',teamStatusLabel(agent.status)+(teamProblem(agent)?' · '+agent.detail:''),'settings-value')));
+    if(team.defaultThreadId){
+      const form=node('form',undefined,'project-prompt'),message=node('textarea'),to=node('select'),send=node('button','Send','primary'),result=node('p',undefined,'help');
+      message.rows=2;message.maxLength=8000;message.required=true;message.placeholder='Ask the agents about this project…';message.setAttribute('aria-label','Message to the project');
+      to.setAttribute('aria-label','Send project message to');send.type='submit';result.setAttribute('role','status');
+      for(const [value,text] of [['all','All agents'],...agents.map(a=>[a.agentId,agentName(a.agentId)])]){const item=node('option',text);item.value=value;to.append(item)}
+      to.value='all';let requestId=crypto.randomUUID();
+      message.oninput=to.onchange=()=>{requestId=crypto.randomUUID()};
+      form.onsubmit=async event=>{
+        event.preventDefault();if(!message.value.trim()||send.disabled)return;
+        send.disabled=true;
+        try{
+          await api(base+'/huddles/'+encodeURIComponent(team.defaultThreadId)+'/messages',{method:'POST',body:JSON.stringify({message:message.value.trim(),mentions:to.value==='all'?[]:[to.value],requestId})});
+          if(current())location.hash=fragment('project',project.projectId,'huddle',team.defaultThreadId);
+        }catch(error){result.textContent=error.message;send.disabled=false}
+      };
+      append(form,message,append(node('div',undefined,'planning-participant-actions'),to,send),result);section.append(form);
+    }
+    const add=node('details'),{element,worktrees,edits}=projectTeamOptions(),save=node('button','Add to project'),status=node('p',message,'help');
+    const checks=hosts.items.filter(item=>TEAM_HOSTS.includes(item.host)).map(item=>{
+      const label=node('label',undefined,'remember'),input=node('input');input.type='checkbox';input.value=item.host;
+      append(label,input,node('span',nativeHostTitle(item.host,item.label)+(item.available?'':' · not installed')));add.append(label);return input;
+    });
+    worktrees.checked=team.workspaceMode==='worktree';
+    save.type='button';status.setAttribute('role','status');add.open=!agents.length;
+    add.insertBefore(node('summary',agents.length?'Add agents':'Choose the agents for this project'),add.children[0]);
+    save.onclick=async()=>{
+      const chosen=checks.filter(input=>input.checked).map(input=>({host:input.value}));
+      if(!chosen.length){status.textContent='Choose at least one agent.';return}
+      save.disabled=true;
+      try{
+        const result=await api(base+'/team',{method:'POST',body:JSON.stringify({agents:chosen,useWorktrees:worktrees.checked,allowWorkspaceEdits:edits.checked,requestId:crypto.randomUUID()})});
+        await show([...(result.agents||[]).filter(teamProblem).map(a=>agentName(a.agentId)+': '+a.detail),result.warning].filter(Boolean).join(' '));
+      }catch(error){status.textContent=error.message;save.disabled=false}
+    };
+    append(add,element,save);append(section,add,status);
+  }
+  await show();
 }
 
 async function renderProjectHostWorkspace(project,version,section,refreshProjectLinks) {

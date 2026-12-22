@@ -29,6 +29,10 @@ A host can receive an invitation before its model answers. Only a participant-au
 
 Both dispatch paths, the Codex runner and Carbon's `work-bridge`, check the approved revision and the selected route again immediately before they start a host process. They never retry a start.
 
+## Chat threads
+
+A chat thread skips negotiation. For each agent a message addresses, Huddle claims one turn, starts the agent's CLI read-only in the project folder with the messages it has not read, and posts the final answer. The CLI session is resumed on the next turn. A failed turn marks nothing as read. `ChatThreads.cs` holds the rules, `ChatTurnClaims.cs` the at-most-once claims and `ChatTurns.cs` the runner. `ProjectTeam.cs` puts several agents into a project in one step.
+
 ## Background runners
 
 `serve` starts four runners. Each one only acts on records the owner has enabled.
@@ -37,7 +41,7 @@ Both dispatch paths, the Codex runner and Carbon's `work-bridge`, check the appr
 | --- | --- |
 | `PlanningModelRunner` | Calls the text-only API planners (`api-openai`, `api-anthropic`, `api-gemini`) within each thread's budget |
 | `NativePlanningRunner` | Asks Codex for a planning reply in connected projects |
-| `NativeDestinationRunner` | Hands approved assignments to the selected Codex or Claude Code chats and records receipts |
+| `NativeDestinationRunner` | Hands approved assignments to the selected Codex or Claude Code chats, starts one read-only CLI turn per addressed agent in chat threads (.NET), and records receipts |
 | `ProjectApprovalPolicyRunner` | Approves new threads that match an enabled standing policy |
 
 ## Storage

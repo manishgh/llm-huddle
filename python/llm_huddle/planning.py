@@ -221,7 +221,7 @@ def parse_mentions(h, message=None, explicit=None):
             if token:
                 raw_tokens.add(token)
     if isinstance(message, str) and message:
-        for match in re.findall(r"(?<![a-zA-Z0-9_.-])@([a-zA-Z0-9_-]+)", message):
+        for match in re.findall(r"(?<![a-zA-Z0-9_.-])@([a-zA-Z0-9_-]+)(?![a-zA-Z0-9_/-])", message):
             raw_tokens.add(match.lower())
     resolved = set()
     for token in raw_tokens:
@@ -234,6 +234,30 @@ def parse_mentions(h, message=None, explicit=None):
         elif token in valid_lower:
             resolved.add(valid_lower[token])
     return sorted(resolved)
+
+
+def is_chat(h):
+    """A chat thread has no roles or approval. The owner writes and the addressed agents answer."""
+    return h.get("kind") == "chat"
+
+
+def addressed_to(events, agent):
+    """Leaves out owner messages addressed to other agents, and the answers to them."""
+    addressed = True
+    for e in events:
+        if e["kind"] in ("owner.message", "planning.discussion"):
+            try:
+                data = json.loads(e.get("dataJson") or "{}")
+            except ValueError:
+                data = {}
+            named = (data.get("mentions") if isinstance(data, dict) else None) or []
+            if e["kind"] == "owner.message":
+                addressed = not named or agent in named
+            if not (agent in named if named else addressed):
+                continue
+        elif e["actorKind"] == "Owner":
+            addressed = True
+        yield e
 
 
 def snapshot(h):
@@ -776,6 +800,9 @@ class Plans:
                     raise Conflict("Huddle is closed.")
             elif not planning and not (
                 operation == "owner.stop"
+                or operation == "agent.discuss"
+                and live_open
+                and is_chat(h)
                 or h["workAuthorized"]
                 and operation
                 in (
@@ -793,7 +820,7 @@ class Plans:
                 in ("agent.propose_role", "agent.suggest_role", "agent.review", "agent.checkpoint")
                 or operation.startswith("agent.discuss")
             ):
-                if not p["remainingContributions"]:
+                if not p["remainingContributions"] and not is_chat(h):
                     raise Conflict("Participant contribution limit reached.")
                 p["lastActiveUtc"] = now()
             if operation == "agent.propose_role":
@@ -862,6 +889,8 @@ class Plans:
                 kind = "owner.message"
                 message = bounded(terms["message"], 8000)
                 mentions = parse_mentions(h, message, terms.get("mentions"))
+                if is_chat(h) and not mentions:
+                    mentions = parse_mentions(h, None, ["all"])
                 data = dict(mentions=mentions)
                 reply_to = terms.get("replyToEventId")
                 if reply_to is not None and str(reply_to).strip():

@@ -2,18 +2,20 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Logging;
 using LlmHuddle.Core.ManagedSessions;
+using LlmHuddle.Core.Protocol;
 using LlmHuddle.Infrastructure;
+using LlmHuddle.Infrastructure.Collaboration;
 
 namespace LlmHuddle.Cli.Server;
 
 public static class ManagedSessionEndpoints
 {
-    public sealed record StartRequest(string ProviderId, string Name, string RequestId, int Columns = 100, int Rows = 30);
+    public sealed record StartRequest(string ProviderId, string Name, string RequestId, int Columns = 100, int Rows = 30, string? AgentId = null);
     public sealed record InputRequest(string Input, string RequestId);
     public sealed record StopRequest(string RequestId);
     public sealed record ResizeRequest(int Columns, int Rows);
     private static object View(ManagedSessionInfo session) => new { session.SessionId, session.ProviderId,
-        session.ProviderName, session.Name, session.State, session.Columns, session.Rows, session.ExitCode,
+        session.ProviderName, session.Name, session.AgentId, session.State, session.Columns, session.Rows, session.ExitCode,
         session.CreatedAtUtc, session.ExitedAtUtc, session.FirstCursor, session.NextCursor };
 
     public static void Map(WebApplication app)
@@ -37,9 +39,10 @@ public static class ManagedSessionEndpoints
             return Results.Json(new { items = sessions.Skip(start).Take(count).Select(View), total = sessions.Length,
                 nextOffset = (long)start + count < sessions.Length ? (int?)(start + count) : null }, HuddleJson.Options);
         });
-        api.MapPost("", async (StartRequest request, IManagedSessionManager manager, HttpContext context, ILoggerFactory logs, CancellationToken ct) =>
+        api.MapPost("", async (StartRequest request, IManagedSessionManager manager, AgentRegistry agents, HttpContext context, ILoggerFactory logs, CancellationToken ct) =>
         {
-            var session = await manager.StartAsync(Environment.UserName, request.ProviderId, request.Name, request.RequestId, request.Columns, request.Rows, ct);
+            var agent = await TerminalAgent.ResolveAsync(agents, request.ProviderId, request.AgentId, ct);
+            var session = await manager.StartAsync(Environment.UserName, request.ProviderId, request.Name, request.RequestId, request.Columns, request.Rows, ct, agent);
             Log(logs, context, "start", session.State);
             return Results.Json(View(session), HuddleJson.Options, statusCode: StatusCodes.Status201Created);
         });
@@ -79,3 +82,20 @@ public static class ManagedSessionEndpoints
             "Managed session action={Action} state={State} traceId={TraceId}", action, state, context.TraceIdentifier);
 }
 
+/// <summary>Chooses which registered agent a terminal speaks as.</summary>
+internal static class TerminalAgent
+{
+    /// <summary>Uses the requested agent, or the only registered agent of that CLI's family. Null leaves the terminal without a Huddle credential.</summary>
+    internal static async Task<string?> ResolveAsync(AgentRegistry agents, string providerId, string? requested, CancellationToken ct)
+    {
+        ModelFamily? family = providerId switch
+        {
+            "codex" => ModelFamily.CodexGpt, "claude" => ModelFamily.Claude,
+            "gemini" or "agy" or "antigravity" => ModelFamily.Gemini, _ => null
+        };
+        var matches = (await agents.ListAgentsAsync(ct)).Where(a => a.Family == family).Select(a => a.AgentId).ToArray();
+        if (string.IsNullOrWhiteSpace(requested)) return matches.Length == 1 ? matches[0] : null;
+        return matches.FirstOrDefault(id => id.Equals(requested.Trim(), StringComparison.OrdinalIgnoreCase))
+            ?? throw new ArgumentException("Choose a registered agent that uses this CLI.");
+    }
+}

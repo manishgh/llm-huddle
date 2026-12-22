@@ -239,7 +239,10 @@ internal static class AntigravityPlanningWake
             { definiteFailure = true; return false; }
             finally { ledger.Complete(row, lease, success, definiteFailure); }
         }
-        if (PlanningHuddleStore.LatestTargetedFollowUp(current, agent) is not { } followUp) return false;
+        // This chat reports no delivery position. The ledger row below sends each message once, so consider every message since approval.
+        if (PlanningHuddleStore.LatestTargetedFollowUp(current, agent, 0) is not { } followUp) return false;
+        var readFrom = current.Events.Where(e => e.ActorId == agent && e.ActorKind == PlanningActorKind.Agent && e.Sequence < followUp.TargetSequence)
+            .Select(e => e.Sequence).Append(followUp.DeltaFromSequence).Max();
         var followRow = $"{huddleId}:approved-followup:{revision}:{followUp.TargetSequence}";
         if (ledger.Claim(followRow, "followup") is not { } followLease) return false;
         var followSuccess = false; var followFailure = false;
@@ -247,7 +250,7 @@ internal static class AntigravityPlanningWake
         {
             var latest = await read(ct);
             if (!Eligible(latest.Huddle) || latest.Huddle.Revision != revision) return false;
-            followSuccess = await send(FollowUpInvitation(huddleId, revision, agent, followUp.TargetSequence, followUp.DeltaFromSequence), ct);
+            followSuccess = await send(FollowUpInvitation(huddleId, revision, agent, followUp.TargetSequence, readFrom), ct);
             followFailure = !followSuccess;
             return followSuccess;
         }
@@ -275,7 +278,7 @@ internal static class AntigravityPlanningWake
         if (h.State is not (PlanningHuddleState.Planning or PlanningHuddleState.ChangesRequested) || h.PlanningExpiresAtUtc <= DateTimeOffset.UtcNow) return null;
         var own = h.Participants.FirstOrDefault(p => p.AgentId == agent);
         if (own is null || own.AcceptedRevision == h.Revision || own.RemainingContributions == 0) return null;
-        var peers = conversation.Events.Where(e =>
+        var peers = PlanningHuddleStore.AddressedTo(conversation, agent).Where(e =>
             (e.ActorKind == PlanningActorKind.Agent && e.ActorId != agent &&
              (e.Kind is "planning.discussion" or "plan.role_proposed" || e.Kind=="plan.role_suggested" && TargetedSuggestion(e.DataJson,agent))) ||
             (e.ActorKind == PlanningActorKind.Owner && e.Kind == "owner.message"))

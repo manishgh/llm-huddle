@@ -16,11 +16,11 @@ public sealed class CollaborationActor(IHttpContextAccessor http, WorkspaceConfi
 {
     public const string AgentItemKey = "LlmHuddle.VerifiedAgent";
 
-    public static string IssueAgentToken(string agentId, string operatorKey)
+    public static string IssueAgentToken(string agentId, string operatorKey, TimeSpan? lifetime = null)
     {
         agentId = agentId.Trim().ToLowerInvariant();
         if (!ValidAgentId(agentId)) throw new ArgumentException("Use 1–64 lowercase letters, digits, hyphens or underscores for the agent ID.");
-        var expiry = DateTimeOffset.UtcNow.AddDays(30).ToUnixTimeSeconds().ToString(CultureInfo.InvariantCulture);
+        var expiry = DateTimeOffset.UtcNow.Add(lifetime ?? TimeSpan.FromDays(30)).ToUnixTimeSeconds().ToString(CultureInfo.InvariantCulture);
         var payload = $"lha1.{agentId}.{expiry}.{Convert.ToHexString(RandomNumberGenerator.GetBytes(16))}";
         return payload + "." + Convert.ToHexString(Sign(payload, operatorKey));
     }

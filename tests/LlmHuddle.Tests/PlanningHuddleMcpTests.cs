@@ -278,7 +278,8 @@ public sealed class PlanningHuddleMcpTests
         }
         public async ValueTask DisposeAsync()
         {
-            await app.DisposeAsync();
+            try { await app.StopAsync(); }
+            finally { await app.DisposeAsync(); }
             using var pool = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = Path.Combine(root, ".llm-huddle", "collaboration.db"),
                 Mode = SqliteOpenMode.ReadWriteCreate, Pooling = true, DefaultTimeout = 5 }.ToString());
             SqliteConnection.ClearPool(pool);

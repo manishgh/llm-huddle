@@ -85,6 +85,8 @@ internal static class PlanningHuddleEndpoints
             catch (InvalidOperationException e) { return Results.Conflict(new { error = e.Message }); }
         });
 
+        StudioEndpoints.Map(owner, project, app.Lifetime.ApplicationStopping);
+
         project.MapGet("/{huddleId}/native-chats/{agentId}", async (string projectId, string huddleId, string agentId, string host, string workspacePath, NativeDestinationService service, CancellationToken ct) =>
             Results.Ok(new { items = await service.ChatsAsync(projectId, huddleId, agentId, host, workspacePath, ct) }));
 

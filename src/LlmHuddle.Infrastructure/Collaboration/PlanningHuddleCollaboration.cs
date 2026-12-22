@@ -614,7 +614,7 @@ public sealed partial class PlanningHuddleStore
         var approval = conversation.Events.LastOrDefault(e => e.Kind == "work.approved" && e.Revision == huddle.Revision);
         if (approval is null) return null;
         var lastOwnSequence = conversation.Events
-            .Where(e => e.Sequence > approval.Sequence && e.ActorKind == PlanningActorKind.Agent && e.ActorId == agentId)
+            .Where(e => e.Sequence > approval.Sequence && e.ActorKind == PlanningActorKind.Agent && e.ActorId == agentId && e.Kind != "handoff.receipt")
             .Select(e => e.Sequence)
             .DefaultIfEmpty(approval.Sequence)
             .Max();

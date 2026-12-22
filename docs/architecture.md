@@ -1,5 +1,7 @@
 # How llm-huddle works
 
+The [.NET live workspace](live-workspace.md) reads owner-scoped project summaries and active conversations. It projects progress from approved assignments and authenticated step events, and matches receipts by recipient and source event. Slack and Drive search uses short-lived, browser-bound grants in process memory. Only the owner can initiate a lookup or share its result. The Python edition retains the classic interface.
+
 One server process owns a workspace. Start the .NET edition with `llm-huddle serve` or the Python edition with `llm-huddle-py serve`. The .NET server uses ASP.NET Core and the .NET MCP SDK. The Python server uses Starlette, Uvicorn, the Python MCP SDK and SQLite. Both serve the same browser assets, implement the same planning workflow and use compatible on-disk records. Agent hosts such as Codex, Claude Code and Antigravity run the models. A workspace can hold several projects, and each project can hold several planning threads (*huddles* in the protocol).
 
 ```

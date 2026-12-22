@@ -5,6 +5,7 @@ using LlmHuddle.Cli.Security;
 using LlmHuddle.Cli.Server;
 using LlmHuddle.Core.Configuration;
 using LlmHuddle.Infrastructure;
+using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting.Server;
 using Microsoft.AspNetCore.Hosting.Server.Features;
 using Microsoft.Data.Sqlite;
@@ -20,12 +21,13 @@ public sealed class PlanningOwnerHttpTests
     public async Task OwnerStartsFromEmptyWorkspaceAndApprovesAgreementAcrossTwoMcpClients()
     {
         var root = Directory.CreateTempSubdirectory("huddle-owner-");
+        WebApplication? app = null;
         try
         {
             var config = await WorkspaceConfigLoader.LoadOrDefaultAsync(root.FullName);
             config.PlanningApiProfiles.Clear();
             const string ownerKey = "disposable-owner-test-key";
-            await using var app = HuddleServer.BuildWebApplication(config, "http://127.0.0.1:0", securityOptions: new(ownerKey));
+            app = HuddleServer.BuildWebApplication(config, "http://127.0.0.1:0", securityOptions: new(ownerKey));
             await app.StartAsync();
             var origin = new Uri(app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.Single());
             using var owner = new HttpClient { BaseAddress = origin };
@@ -103,6 +105,12 @@ public sealed class PlanningOwnerHttpTests
         }
         finally
         {
+            // Wait for the planning workers to release their SQLite files before deleting the workspace.
+            if (app is not null)
+            {
+                try { await app.StopAsync(); }
+                finally { await app.DisposeAsync(); }
+            }
             using var pool = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = Path.Combine(root.FullName,
                 ".llm-huddle", "collaboration.db"), Mode = SqliteOpenMode.ReadWriteCreate, Pooling = true, DefaultTimeout = 5 }.ToString());
             SqliteConnection.ClearPool(pool);

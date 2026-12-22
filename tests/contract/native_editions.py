@@ -180,9 +180,12 @@ def workflow(node, first, second):
     )
     node.request(folder_api + "/change", change, method="PUT")
     assert not node.request(policy)["policy"]["enabled"]
-    assert all(
-        Path(d["workspacePath"]) == moved for d in node.request(project + "/work-destinations")["items"]
-    )
+    destinations = node.request(project + "/work-destinations")["items"]
+    assert sorted(d["agentId"] for d in destinations) == sorted(tokens)
+    # Windows may expose the temporary directory under both short and long names.
+    for destination in destinations:
+        actual = Path(destination["workspacePath"])
+        assert actual.is_absolute() and actual.samefile(moved), (destination["agentId"], actual, moved)
     node.request(folder_api + "/change", change, method="PUT", expected=409)
     assert not node.request(url)["huddle"]["workAuthorized"]
     node.tool(
@@ -269,7 +272,8 @@ if __name__ == "__main__":
         parser.add_argument(arg, choices=("dotnet", "python"))
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as tmp:
-        node = Node(Path(tmp))
+        # The recovery bridge requires canonical runtime and event paths, including on Windows.
+        node = Node(Path(tmp).resolve(strict=True))
         try:
             workflow(node, args.first, args.second)
         finally:

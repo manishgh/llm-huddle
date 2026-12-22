@@ -238,7 +238,13 @@ async function startPlanningHuddlePage(initialProjectId,version) {
   }
   append(goalField,goalLabel,goalTemplates);
   const fieldset=node('fieldset',undefined,'planning-participant-picker');
-  fieldset.append(node('legend','Choose 2 to 8 participants'),append(node('div',undefined,'field-heading-row'),node('p','Pick models across Google, Anthropic, OpenAI, or custom MCP agents to negotiate roles and collaborate in one room.','help'),tip('Registered models use their own Desktop/CLI host subscriptions. Metered API participants only run text planning within an explicit USD allowance.')));
+  const participantCount=node('span',undefined,'participant-count');
+  participantCount.setAttribute('role','status');
+  const participantGrid=node('div',undefined,'participant-grid');
+  fieldset.append(node('legend','Choose 2 to 8 participants'),
+    append(node('div',undefined,'field-heading-row'),participantCount,
+      tip('Registered models use their own Desktop or CLI subscription. Metered participants need an explicit budget.')),
+    participantGrid);
   const checks=[];let requestId=crypto.randomUUID();
   const paidBox=node('section',undefined,'planning-budget-setup'),budgetLabel=node('label','Huddle metered planning limit (USD)'),budget=node('input'),paidConsentLabel=node('label',undefined,'remember'),paidConsent=node('input'),paidPolicy=node('p',undefined,'help');
   budget.type='number';budget.min='0.000001';budget.max='25';budget.step='any';budget.placeholder='e.g., 0.50 (max 25 USD)';budgetLabel.append(budget);paidConsent.type='checkbox';append(paidConsentLabel,paidConsent,node('span','I authorize metered planning API calls within this explicit Huddle reservation limit.'));append(paidBox,node('h3','Metered planning · explicit permission required'),budgetLabel,paidPolicy,paidConsentLabel);paidBox.hidden=true;
@@ -260,8 +266,10 @@ async function startPlanningHuddlePage(initialProjectId,version) {
   append(workspaceModeWrap,append(node('div',undefined,'field-heading-row'),workspaceModeLabelEl,tip('Controls how multiple models share or isolate files and Git branches once work is approved.')),workspaceModeHint);
   const leaderWrap=node('div',undefined,'guided-field'),leaderLabelEl=node('label','Thread leader'),leaderSelect=node('select'),leaderHint=node('p','0-token capability election picks the strongest reasoning model automatically; you can reassign the 👑 crown anytime.','help');
   leaderSelect.setAttribute('aria-label','Thread leader');
-  function updateLeaderOptions(){
+  function updateParticipantSelection(){
     const selected=selectedParticipants(),previous=leaderSelect.value;
+    for(const input of checks)input.disabled=!input.checked&&selected.length>=8;
+    participantCount.textContent=selected.length+' selected'+(selected.length===8?' · Limit reached':selected.length===1?' · Choose at least one more':'');
     const hasNative=selected.some(p=>!p.metered&&!String(p.agentId).startsWith('api-'));
     leaderSelect.replaceChildren();
     const autoOpt=node('option','Auto-elect by capability (0 tokens)');autoOpt.value='';leaderSelect.append(autoOpt);
@@ -273,7 +281,7 @@ async function startPlanningHuddlePage(initialProjectId,version) {
     const keep=selected.some(p=>p.agentId===previous&&!(hasNative&&(p.metered||String(p.agentId).startsWith('api-'))));
     leaderSelect.value=keep?previous:'';
   }
-  updateLeaderOptions();leaderLabelEl.append(leaderSelect);
+  leaderLabelEl.append(leaderSelect);
   append(leaderWrap,append(node('div',undefined,'field-heading-row'),leaderLabelEl,tip('The elected leader coordinates role division and integration. Auto-election is deterministic and burns 0 tokens.')),leaderHint);
   workspaceModeSelect.onchange=()=>{workspaceModeHint.textContent=workspaceModeDescriptions[workspaceModeSelect.value]||'';overrideChanged=true;requestId=crypto.randomUUID();updateSummary()};
   leaderSelect.onchange=()=>{overrideChanged=true;requestId=crypto.randomUUID();updateSummary()};
@@ -301,9 +309,13 @@ async function startPlanningHuddlePage(initialProjectId,version) {
   };
   for(const participant of participants.items){const label=node('label',undefined,'planning-participant-option'),check=node('input');check.type='checkbox';check.value=participant.agentId;checks.push(check);
     const availability=participant.metered?'Metered API':participant.registered?'Registered':'Manual invitation';
-    append(label,check,append(node('span'),node('strong',clearName(participant)),node('span',availability,'meta')));fieldset.append(label);
-    check.onchange=()=>{requestId=crypto.randomUUID();const selected=checks.filter(input=>input.checked).length;checks.forEach(input=>input.disabled=!input.checked&&selected>=8);overrideChanged=true;updateLeaderOptions();updateBudget();updateScopeVisibility();updateSummary()};
+    append(label,check,append(node('span'),node('strong',clearName(participant)),node('span',availability,'meta')));participantGrid.append(label);
+    check.onchange=()=>{
+      requestId=crypto.randomUUID();overrideChanged=true;
+      updateParticipantSelection();updateBudget();updateScopeVisibility();updateSummary();
+    };
   }
+  updateParticipantSelection();
   goal.oninput=()=>requestId=crypto.randomUUID();budget.oninput=()=>{requestId=crypto.randomUUID();paidConsent.checked=false};
   const submit=node('button','Create thread','primary');submit.type='submit';submit.disabled=true;
   setup.addEventListener('input',()=>{overrideChanged=true;requestId=crypto.randomUUID();updateSummary()});setup.addEventListener('change',()=>{overrideChanged=true;requestId=crypto.randomUUID();updateSummary()});append(setup,fieldset,coordinationBox,folderMount,connectionsMount,paidBox,destinationBox);append(form,projectField,goalField,summary,changes,connectOnCreateLabel,submit);view.append(form);
@@ -326,9 +338,11 @@ async function startPlanningHuddlePage(initialProjectId,version) {
       const policyMembers=activePolicy?.enabled?activePolicy.participants||[]:[],defaults=savedDestinations.filter(usable),preferred=policyMembers.length>=2&&policyMembers.length<=8&&policyMembers.every(item=>usable(item)&&savedDestinations.some(saved=>scopeKey(saved)===scopeKey(item)))?policyMembers:defaults.length>=2&&defaults.length<=8?defaults:[];
       const wasConfigured=configured;
       configured=preferred.length>=2;
-      checks.forEach(check=>{if(configured||wasConfigured)check.checked=preferred.some(item=>item.agentId===check.value);
-      check.disabled=!check.checked&&checks.filter(input=>input.checked).length>=8});
-      workspaceModeSelect.value='auto';leaderSelect.value='';updateLeaderOptions();
+      if(configured||wasConfigured){
+        for(const check of checks)check.checked=preferred.some(item=>item.agentId===check.value);
+      }
+      workspaceModeSelect.value='auto';workspaceModeHint.textContent=workspaceModeDescriptions.auto;
+      leaderSelect.value='';updateParticipantSelection();
       changes.open=!configured;
       projectField.hidden=Boolean(initialProjectId)&&configured;
 
@@ -609,8 +623,8 @@ function planningTranscript(names,handlers={}) {
     const guiding=Boolean(pendingCheckpointGuidance&&handlers.onResolveCheckpoint);
     guidanceBanner.hidden=!guiding;
     if(guiding)guidanceTextEl.textContent='Replying with guidance to '+displayNameFor(pendingCheckpointGuidance.actorId)+'’s checkpoint';
-    sendBtn.textContent=guiding?'Send guidance':'Send message';
-    sendBtn.disabled=sendingMessage||composerForm.hidden;
+    sendBtn.textContent=sendingMessage?'Sending…':guiding?'Send guidance':'Send message';
+    sendBtn.disabled=sendingMessage||composerForm.hidden||!composerInput.value.trim();
   }
   function clearGuidanceMode(){
     pendingCheckpointGuidance=null;
@@ -651,14 +665,18 @@ function planningTranscript(names,handlers={}) {
     if(!text){notice('Enter a message to send to the thread.');return}
     const guiding=pendingCheckpointGuidance&&handlers.onResolveCheckpoint?pendingCheckpointGuidance:null;
     if(!guiding&&!handlers.onSendMessage)return;
+    const sentRequestId=messageRequestId;
     sendingMessage=true;updateSendState();
     try{
       if(guiding){
-        await handlers.onResolveCheckpoint(guiding.eventId,'guide',text,messageRequestId);
+        await handlers.onResolveCheckpoint(guiding.eventId,'guide',text,sentRequestId);
       }else{
-        await handlers.onSendMessage(text,messageRequestId,pendingReplyToEventId);
+        await handlers.onSendMessage(text,sentRequestId,pendingReplyToEventId);
       }
-      composerInput.value='';pendingCheckpointGuidance=null;pendingReplyToEventId=null;messageRequestId=crypto.randomUUID();
+      // The room can refresh while the user is already composing their next message.
+      if(messageRequestId===sentRequestId){
+        composerInput.value='';pendingCheckpointGuidance=null;pendingReplyToEventId=null;messageRequestId=crypto.randomUUID();
+      }
     }catch(error){notice(error.message)}
     finally{sendingMessage=false;updateSendState()}
   }
@@ -898,19 +916,21 @@ async function planningHuddlePage(projectId,huddleId,version,openedRevision=null
   const telemetryBar=node('div',undefined,'huddle-telemetry-bar');telemetryBar.setAttribute('role','region');telemetryBar.setAttribute('aria-label','Token and cache telemetry');telemetryBar.hidden=true;
   const blackboardDrawer=node('details',undefined,'huddle-blackboard-drawer'),blackboardSummary=node('summary','Blackboard Contracts'),blackboardList=node('div',undefined,'blackboard-list');
   blackboardDrawer.hidden=true;append(blackboardDrawer,blackboardSummary,blackboardList);
+  const refreshWarning=node('p','Live updates paused. Retrying…','room-refresh-warning');
+  refreshWarning.setAttribute('role','status');refreshWarning.hidden=true;
   const handoff=planningHandoffNotice(id=>names.get(id)?.displayName||id);
   const transcript=planningTranscript(names,{
     onResolveCheckpoint:async(checkpointEventId,decision,note=null,reqId=null)=>{
       const payload={decision,requestId:reqId||crypto.randomUUID()};
       if(note)payload.note=note;
       await api(basePath+'/checkpoints/'+encodeURIComponent(checkpointEventId)+'/resolve',{method:'POST',body:JSON.stringify(payload)});
-      if(stillCurrent()){notice(decision==='guide'?'Checkpoint guidance sent.':'Checkpoint resolved.');await refresh()}
+      if(stillCurrent()){notice(decision==='guide'?'Checkpoint guidance sent.':'Checkpoint resolved.');await refreshRoom()}
     },
     onSendMessage:async(message,reqId,replyToEventId)=>{
       const payload={message,requestId:reqId};
       if(replyToEventId)payload.replyToEventId=replyToEventId;
       await api(basePath+'/messages',{method:'POST',body:JSON.stringify(payload)});
-      if(stillCurrent())await refresh();
+      if(stillCurrent())await refreshRoom();
     }
   });
   const planBox=node('section',undefined,'planning-joint-plan');
@@ -918,7 +938,7 @@ async function planningHuddlePage(projectId,huddleId,version,openedRevision=null
   append(planBox,planTitle,roles,planStatus,handoff.element);
   const destinationBox=node('details',undefined,'planning-native-destinations'),destinationStatuses=node('div'),workStatus=node('span',undefined,'work-setup-status');
   append(destinationBox,append(node('summary'),node('strong','Work handoff'),workStatus),node('p','Choose a chat to receive the approved plan.','help'),destinationStatuses);
-  append(main,planningConnections.element,roomStrip,telemetryBar,blackboardDrawer,planBox,transcript.element);append(layout,main);planBox.append(rail);view.append(layout);planningConnections.refresh();
+  append(main,planningConnections.element,roomStrip,telemetryBar,blackboardDrawer,planBox,refreshWarning,transcript.element);append(layout,main);planBox.append(rail);view.append(layout);planningConnections.refresh();
   const budgetBox=node('section',undefined,'planning-budget-status'),reviewNote=node('p',undefined,'help'),reviewRevision=node('button','Review latest revision'),reasonLabel=node('label','What should change?'),reason=node('textarea');reason.maxLength=4000;reasonLabel.append(reason);
   planTitle.id='thread-plan-title';planTitle.tabIndex=-1;rail.setAttribute('aria-labelledby',planTitle.id);planStatus.setAttribute('role','status');
   const approve=node('button','Approve joint plan','primary'),changes=node('button','Send change request'),stop=node('button','Stop thread','danger');for(const button of [approve,changes,stop,reviewRevision])button.type='button';
@@ -1079,8 +1099,31 @@ async function planningHuddlePage(projectId,huddleId,version,openedRevision=null
     if(shortened)roles.append(details);
     if(h.ownerFeedback && h.state==='ChangesRequested')roles.append(field('Owner feedback',h.ownerFeedback));
   }
-  async function refresh(){const value=await api(basePath);if(stillCurrent()){render(value);await refreshDestinations();await Promise.all([planningConnections.refresh(),...Array.from(transcript.records.children,row=>row.refreshRecord())])}}
-  async function poll(){if(!stillCurrent())return;try{await refresh();if(stillCurrent()&&!['Stopped','Revoked','Expired'].includes(current.huddle.state))timer=setTimeout(poll,2000)}catch(error){if(stillCurrent())notice(error.message)}}
+  let lastRefresh=0;
+  async function refresh(){
+    const sequence=++lastRefresh;
+    const value=await api(basePath);
+    if(!stillCurrent()||sequence!==lastRefresh)return;
+    refreshWarning.hidden=true;
+    render(value);
+    await refreshDestinations();
+    await Promise.all([planningConnections.refresh(),...Array.from(transcript.records.children,row=>row.refreshRecord())]);
+  }
+  // A failed read after a successful send must not invite a second submission.
+  async function refreshRoom(){
+    try{await refresh()}
+    catch(error){
+      if(stillCurrent()){
+        refreshWarning.textContent='Live updates paused. Retrying… '+error.message;
+        refreshWarning.hidden=false;
+      }
+    }
+  }
+  async function poll(){
+    if(!stillCurrent())return;
+    await refreshRoom();
+    if(stillCurrent()&&!['Stopped','Revoked','Expired'].includes(current.huddle.state))timer=setTimeout(poll,2000);
+  }
   planningRefreshCleanup=()=>{stopped=true;transcript.disconnect();if(timer)clearTimeout(timer)};render(snapshot);
   if(openUpdate){
     if(!transcript.jumpToUpdate(Number(openedRevision)))notice('No progress update was recorded for that plan.');

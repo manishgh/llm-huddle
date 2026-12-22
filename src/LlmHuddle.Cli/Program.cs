@@ -69,7 +69,7 @@ static async Task<int> InitAsync(string workspace)
     Console.WriteLine("Next steps:");
     Console.WriteLine("  1. llm-huddle serve                      start the node and dashboard on http://127.0.0.1:5180/");
     Console.WriteLine("  2. Open the local dashboard in your browser.");
-    Console.WriteLine("  3. llm-huddle agent-token --agent codex  issue a credential for each agent host, then connect it (docs/getting-started.md).");
+    Console.WriteLine("  3. llm-huddle agent-token --agent codex  issue a credential for each agent host, then connect it (docs/how-to.md).");
     return 0;
 }
 
@@ -247,7 +247,7 @@ static void PrintHelp()
       llm-huddle sessions                     Launch and manage local CLI sessions.
       llm-huddle stop-terminals               End the agent terminals that stayed open after serve stopped.
 
-    Guides: docs/getting-started.md
+    Guide: docs/how-to.md
     """);
 }
 

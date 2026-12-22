@@ -136,9 +136,7 @@ internal sealed class TerminalHostClient(string workspace, string key, IReadOnly
     {
         var source = AppContext.BaseDirectory;
         if (!OperatingSystem.IsWindows()) return source;
-        var files = Directory.GetFiles(source).Concat(Directory.Exists(Path.Combine(source, "runtimes"))
-            ? Directory.GetDirectories(Path.Combine(source, "runtimes"), "win*").SelectMany(d => Directory.GetFiles(d, "*", SearchOption.AllDirectories)) : [])
-            .Select(f => new FileInfo(f)).Where(f => f.Extension != ".pdb").ToArray();
+        var files = ProgramFiles(source);
         var stamp = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(string.Join('\n',
             files.Select(f => $"{Path.GetRelativePath(source, f.FullName)}|{f.Length}|{f.LastWriteTimeUtc.Ticks}").Order(StringComparer.Ordinal)))))[..16];
         var root = Path.Combine(workspace, WorkspaceConfigLoader.StateDirectoryName, "terminal-host");
@@ -154,6 +152,15 @@ internal sealed class TerminalHostClient(string workspace, string key, IReadOnly
         foreach (var old in Directory.GetDirectories(root).Where(d => d != target))
             try { Directory.Delete(old, true); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { /* Still in use. The next start removes it. */ }
         return target;
+    }
+
+    /// <summary>A published build keeps the Windows terminal program in a folder per processor type, a normal build under "runtimes".</summary>
+    internal static FileInfo[] ProgramFiles(string source)
+    {
+        var folders = new[] { "x64", "x86", "arm64" }.Select(d => Path.Combine(source, d)).Where(Directory.Exists).Concat(Directory.Exists(Path.Combine(source, "runtimes"))
+            ? Directory.GetDirectories(Path.Combine(source, "runtimes"), "win*") : []);
+        return Directory.GetFiles(source).Concat(folders.SelectMany(d => Directory.GetFiles(d, "*", SearchOption.AllDirectories)))
+            .Select(f => new FileInfo(f)).Where(f => f.Extension != ".pdb").ToArray();
     }
 
     public Task<IReadOnlyList<ManagedProviderInfo>> ListProvidersAsync(string ownerUserId, CancellationToken ct = default)

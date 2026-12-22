@@ -615,7 +615,7 @@ async function studioPage(version, projectId, huddleId) {
       endLive();
       live=livePanes({projectId:h.projectId,huddleId:h.huddleId,closed,refresh:()=>refresh(true),say:text=>{feedback.textContent=text},title:()=>project?.name||'Huddle',
         lastMessage:id=>threadExcerpt(events().findLast(e=>e.actorId===id&&e.actorKind==='Agent'&&e.message)?.message,600),
-        agents:()=>h.participants.map(p=>({id:p.agentId,name:name(p.agentId),host:planningNativeHostId(catalog.find(a=>a.agentId===p.agentId)||{agentId:p.agentId}),avatar:()=>avatar(p.agentId,true),
+        agents:()=>h.participants.map(p=>({id:p.agentId,name:name(p.agentId),host:catalog.find(a=>a.agentId===p.agentId)?.managedProviderId||planningNativeHostId({agentId:p.agentId}),avatar:()=>avatar(p.agentId,true),
           status:isChat()?teamStatusLabel((chatAgent(p.agentId)||{status:'waiting-for-host'}).status):closed()?h.state:h.workAuthorized?'Work approved':p.acceptedRevision===h.revision?'Accepted the plan':p.role?'Proposed a role':'Planning'}))});
       pane.classList.add('livepane');pane.replaceChildren(live.root);lastPane='';
     }

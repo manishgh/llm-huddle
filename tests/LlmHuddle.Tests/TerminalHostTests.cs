@@ -29,6 +29,19 @@ public sealed class TerminalHostTests : IAsyncLifetime
     }
 
     [Fact]
+    public void TheCopyForTerminalsIncludesTheTerminalProgramOfAPublishedBuild()
+    {
+        var app = Path.Combine(_workspace, "app");
+        string[] needed = ["llm-huddle.dll", Path.Combine("x64", "OpenConsole.exe"), Path.Combine("runtimes", "win-x64", "native", "conpty.dll")];
+        foreach (var file in needed.Append("llm-huddle.pdb").Append(Path.Combine("runtimes", "linux-x64", "native", "libe_sqlite3.so")))
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(Path.Combine(app, file))!);
+            File.WriteAllText(Path.Combine(app, file), "");
+        }
+        Assert.Equal(needed.Order(), TerminalHostClient.ProgramFiles(app).Select(f => Path.GetRelativePath(app, f.FullName)).Order());
+    }
+
+    [Fact]
     public async Task ATerminalStaysOpenWhileHuddleRestarts()
     {
         string id; int pid; var launch = Request();

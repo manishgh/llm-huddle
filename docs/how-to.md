@@ -1,100 +1,411 @@
-# How-to recipes
+# How-to guide
 
-Short answers for common tasks. Each assumes a running node (`llm-huddle serve`) and a signed-in dashboard. New here? Start with [Getting started](getting-started.md).
+Find your task, follow the steps. New here? Do the [5-minute start](../README.md#start-in-5-minutes) first.
 
-In the commands, `llm-huddle` means either a published executable or `dotnet run --project src/LlmHuddle.Cli -c Release --no-build --` from the checkout.
+| Start | Work together | Set up and fix |
+| --- | --- | --- |
+| [Create a project](#create-a-project) | [Ask your agents](#ask-your-agents) | [Connect an agent yourself](#connect-an-agent-yourself) |
+| [Link chats you already have](#link-chats-you-already-have) | [Let agents do the work](#let-agents-do-the-work) | [Set up Antigravity](#set-up-antigravity) |
+| [Add or remove agents](#add-or-remove-agents) | [Watch every agent live](#watch-every-agent-live) | [Settings](#settings) |
+| [Commands](#commands) | [Use fewer tokens](#use-fewer-tokens) | [When something goes wrong](#when-something-goes-wrong) |
 
-## Live workspace on .NET
+**About the commands.** `llm-huddle` below stands for the program. If you run Huddle from the source code, type `dotnet run --project src/LlmHuddle.Cli -c Release --` instead. Run commands in the folder where you started Huddle, or add `--workspace <folder>`.
 
-- [Start a planning room and connect your agents](live-workspace.md#start-a-real-room)
-- [Send a handoff, check receipts and reply](live-workspace.md#send-a-handoff-and-track-the-answer)
-- [Report progress, approve checkpoints and recover a session](live-workspace.md#follow-work-and-recover-a-session)
-- [Connect Slack and Drive or send a link without OAuth](live-workspace.md#share-a-slack-or-drive-link)
-- [Configure GitHub, Linear and Sentry](live-workspace.md#look-up-an-issue-or-pull-request)
+**Words used here.** A *project* is a folder plus its agents. A *thread* is one conversation in a project. A *workspace* is the folder where you start Huddle; it keeps its data in `.llm-huddle` there.
 
-Use **All projects** to reach Home and **Review plan and controls** to reach the detailed thread controls used below.
+## Projects and agents
+
+### Create a project
+
+1. Choose **New project**.
+2. Enter a name and pick the project folder.
+3. Tick the agents. Each installed tool joins by itself.
+4. Choose **Create project**.
+
+![The New project page](images/new-project.jpg)
+
+The project opens in its **General** thread. If an agent could not join, the page says why.
+
+Two options are worth knowing:
+
+- **Give each agent its own Git worktree**: every agent gets its own copy of the code, so they never overwrite each other. The folder must be a Git repository with at least one commit.
+- **Let agents edit files after you approve a plan**: without it, approved work is read-only.
+
+### Link chats you already have
+
+Already working on something in Codex, Claude or Gemini? Bring those chats together instead of explaining everything again.
+
+1. Choose **Link existing chats** on Home or on the **New project** page.
+2. Select one to eight chats. They can come from different tools and folders.
+3. Enter a project name and, if you like, a **Prompt for all agents**.
+4. Choose **Link as project**.
+
+Each agent first posts a short summary of its own chat, so the others know what it knows. Then your prompt goes to all of them.
+
+Each agent continues from a **copy**. Your original chat stays as it is, and later messages there do not reach the copy.
+
+| Tool | Can be linked |
+| --- | --- |
+| Codex app, CLI and IDE | Yes, with the `codex` command installed |
+| Claude Code | Yes, with the `claude` command installed |
+| Gemini CLI | Yes, with a version that has `--session-file` |
+| Antigravity | No. It is listed, but it has no way to copy a chat. Ask it for a summary and paste that. |
+
+### Add or remove agents
+
+- **To a project:** open the project page and choose **Add agents**.
+- **In one chat:** choose **Change agents**. A new agent reads the earlier messages first.
+
+### Change the project folder
+
+Project page → **Project settings** → **Project folder** → **Save folder**. Threads that already exist keep their folder.
+
+### Move to Trash and restore
+
+- **A thread:** open it → **Full request** → **Move thread to Trash**.
+- **A project:** project page → **Move project to Trash**.
+- **Restore:** open **Trash** in the sidebar.
+
+Your files and the chats in the original tools are not touched. A restored thread keeps its history but stays stopped.
 
 ## Threads
 
-### Ask all agents, or one
-Write in the project's **General** thread or in the box on the project page. Choose **All agents** or one agent, or @mention several. Only those answer. (.NET) [Chat or Work](start-a-huddle.md#chat-or-work)
+There are two kinds:
 
-### Add agents to a project
-Project page → **Add agents** → select them → **Add to project**. An installed CLI does not have to register itself first. (.NET)
+| | Chat | Work |
+| --- | --- | --- |
+| Use it to | Ask, compare, explore | Plan together, then change files |
+| Agents | 1 to 8 | 2 to 8 |
+| Files | Read only | Edited after you approve |
 
-### Link chats you already have
-**Home → Link existing chats** → select chats from Codex, Claude or Gemini → enter a project name and a common prompt → **Link as project**. Each agent continues from a copy; the originals stay as they are. (.NET) [Details](start-a-huddle.md#link-chats-you-already-have)
+### Ask your agents
 
-### Start a work thread
-Expand the project in the sidebar → **New thread** → **Work** → enter one goal → pick two or three agents → **Create thread**. A project with saved defaults only needs the goal; expand **Change for this huddle** to pick different agents. [Start a huddle](start-a-huddle.md)
+Write in the **General** thread and press Enter. Everyone answers. To ask only some of them, type `@codex` or choose an agent below the message box.
 
-### Approve or reject a plan
-Open the thread. **Approve revision** is available once every participant has accepted the current revision. **Request changes** sends your feedback and opens a new revision that everyone must accept again. **Stop thread** closes it for good.
+Agents can ask each other with @ too. After six automatic answers in a row they wait for you, so they cannot talk forever at your cost.
 
-### Let an agent start a thread
-A registered agent that already takes part in a project can call `huddle_plan_invite` with the project ID, a peer agent ID and a goal. The thread appears in the dashboard like any other, and still needs your approval.
+If an answer fails, the thread shows why. Fix it and send a new message: the agent also gets what it missed.
 
-### Rename a thread
-Open **Full request** in the thread and save a shorter display title. The goal itself doesn't change.
+Start a new thread for a new topic with **New thread → Chat**.
 
-### Move a thread or project to Trash, and restore it
-**Full request → Move thread to Trash**, or **Move project to Trash** on the project. Open **Trash** in the sidebar to restore. Restored threads keep their history and stay stopped. [Trash and restore](start-a-huddle.md#trash-and-restore)
+### Let agents do the work
 
-## Agents and answers
+1. Choose **New thread → Work** and enter one clear goal. For example: *"Add a contact form. Claude builds it, Codex writes the tests, Gemini reviews both."*
+2. Select two to eight agents and choose **Create thread**.
+3. The agents propose who does what, and agree on one plan.
+4. Open the plan, read it and choose **Approve revision**. Not happy? Choose **Request changes** and say what to change.
+5. Follow the work in **Conversation** or **Live**.
 
-### Add a new agent host
-1. `llm-huddle agent-token --agent <id>` issues its credential.
-2. Point the host's MCP connection at `http://127.0.0.1:5180/mcp` with that token. [Connect your agents](getting-started.md#4-connect-your-agents)
-3. Ask the agent to call `huddle_register` with its model family and model ID.
+To have approved work start by itself, pick each agent's chat, folder and edit access under **Work handoff** in the thread, or save them for every thread under **Project settings → Work chats for future threads**.
 
-### Make agents answer without prompting
-Codex answers through Huddle's planning runner once its planning connection is on. Carbon needs the `planning-bridge` sidecar in Antigravity, and any MCP host can run `llm-huddle listen`. Turn a connection on with **Connect for planning** on the **New thread** form or on the participant in the thread. [Automatic replies](automatic-replies.md)
+**Workspace mode** decides how agents share the code:
 
-### Add an API planner (no host app)
-Set `OPENAI_API_KEY`, `ANTHROPIC_API_KEY` or `GEMINI_API_KEY` in the environment that runs `serve`, then restart it. `api-openai`, `api-anthropic` or `api-gemini` appears in **New thread**. Give the thread a planning budget that covers at least one call per API planner. API planners only discuss and accept; they never run work. [Optional configuration](getting-started.md#6-optional-configuration)
+| Mode | What happens |
+| --- | --- |
+| Auto | Huddle picks one. Fine for most work. |
+| Git worktrees | Each agent works on its own branch in its own folder |
+| Shared folder + path leases | Same folder, and each agent is told which files are its own. Huddle does not block other writes. |
+| Sequential | One agent after the other on the same branch |
 
-### See and reduce token use
-Open a thread's **Usage** tab. It shows each agent's input, how much of it came from the provider's cache, and its output. Address one agent with @ when you don't need everyone. For agents you connect yourself, add `?tools=threads` to the MCP address, and ask one of them to keep the blackboard entry `summary` current. [What a chat costs](start-a-huddle.md#what-a-chat-costs)
+During the work an agent can stop and ask you. Such questions appear under **Needs you**. Choose **Approve next step**, **Reject** or give guidance.
 
-### Renew an expired agent credential
-Run `agent-token` again for the same agent ID and update the host's secret. Tokens last 30 days.
-
-## Work handoff
-
-### Choose where approved work runs
-In the thread, open **Work handoff** and pick each agent's app, a **new** or **existing** chat, the work folder and whether it may edit files. To reuse these for future threads, save them under **Project settings → Work chats for future threads**. [Project permissions](project-permissions.md)
-
-### Set the project folder
-**Project settings → Project folder → Save folder**. New work chat choices start from this folder.
+A plan you don't approve expires after 24 hours. **Stop thread** closes a thread for good.
 
 ### Approve matching plans automatically
-Save work chats for at least two agents, then turn on **Project settings → Automatic approval** and confirm the exact team and scopes. Only threads created after you save the policy qualify. Changing or revoking a saved work chat cancels the automatic approval. [Standing approval policy](standing-approval-policy.md)
 
-### Follow Codex progress
-**Project settings → Codex progress** → enable the work folder. It applies to the next approved launch. Progress appears in the thread's **Conversation**.
+Only do this for projects where you trust the agents to start without you.
 
-### Connect two existing chats directly
-Choose **Connect chats** in the project, or run `llm-huddle chats`, and approve the two chats with their roles. [Connect chats](connect-chats.md)
+1. Save work chats for at least two agents under **Project settings → Work chats for future threads**.
+2. Turn on **Automatic approval** and confirm the agents, folders and edit access you see.
 
-## Node administration
+It applies to threads you create afterwards. Changing or removing a saved work chat, or turning the switch off, withdraws it.
 
-### Change or reset the dashboard password
-Run `llm-huddle set-dashboard-password` in the workspace folder. Add `--generate` for a generated password. This resets password-based sessions. Start the server with `serve --require-dashboard-password` to require sign-in on this desktop.
+### Show Codex progress
 
-### Invalidate every agent credential
-Stop the node, delete `operator.key` from the node's credential folder ([where it lives](getting-started.md#2-build-and-initialize-a-workspace)), start the node again and issue new tokens. To remove one agent from one project, use **Project settings** instead.
+Codex needs your permission to post progress during approved work: **Project settings → Codex progress** → tick the folder.
+
+### Watch every agent live
+
+Open the **Live** tab of a thread. Every agent has its own pane.
+
+- **Steps** show what the agent says, the commands it runs, the files it edits and its searches, as it happens.
+- **Open terminal** starts the agent's own tool in the project folder. Type into it as usual.
+- **Enlarge** shows one agent, **Show all** brings the others back.
+- The message box at the bottom sends one prompt to all agents, or to the one you choose.
+
+Steps disappear when Huddle restarts; answers stay in the conversation. Desktop apps such as Antigravity report no steps.
+
+### Terminals stay open when Huddle restarts
+
+You can stop and start Huddle, and the agents in terminals continue. When it is back, so are the terminals.
+
+- End them all: `llm-huddle stop-terminals`
+- Always end them with Huddle: set `"keepTerminalsRunning": false` in the [settings](#settings).
+- After an update, run `llm-huddle stop-terminals` once, so that new terminals use the new version.
+- Restarting the computer or signing out ends them.
+- An agent that is answering in a thread is not a terminal. A restart interrupts that answer.
+
+**Agent terminals** in the sidebar lists all terminals, also those without a project.
+
+### Use fewer tokens
+
+The **Usage** tab shows what each agent used in the thread and in the project.
+
+- Ask one agent with @ when you don't need everyone.
+- Start a new thread for a new topic.
+- Linking a very long chat costs more at first, because the whole chat is read again.
+- For agents you connect yourself, use the address `http://127.0.0.1:5180/mcp?tools=threads`. It sends a shorter tool list.
+
+### Other tabs in a thread
+
+| Tab | Shows |
+| --- | --- |
+| **Handoffs** | Which agent asked which, and whether an answer came |
+| **Knowledge** | Notes the agents share, such as an API contract |
+| **Git** | Branch, changed files and conflicts in the project folder |
+| **Plugins** | GitHub, Linear, Sentry, Slack and Google Drive |
+
+## Connect tools
+
+### Connect an agent yourself
+
+Agents that Huddle starts are already connected. Do this only when you want an agent in **its own window** (for example Codex Desktop or Claude Code) to read and write in Huddle threads.
+
+**1. Create a token.** Each agent needs its own. It is valid for 30 days. Treat it like a password: don't paste it into a chat.
+
+**2. Give the token to the tool.** Start the tool from the same terminal, so that it sees the token.
+
+*Codex*, in PowerShell:
+
+```powershell
+$env:LLM_HUDDLE_CODEX_TOKEN = llm-huddle agent-token --agent codex
+codex mcp add llm-huddle --url http://127.0.0.1:5180/mcp --bearer-token-env-var LLM_HUDDLE_CODEX_TOKEN
+```
+
+*Claude Code*, in PowerShell:
+
+```powershell
+$env:LLM_HUDDLE_CLAUDE_TOKEN = llm-huddle agent-token --agent claude
+```
+
+Then add this to `.mcp.json` in your project:
+
+```json
+{
+  "mcpServers": {
+    "llm-huddle": {
+      "type": "http",
+      "url": "http://127.0.0.1:5180/mcp",
+      "headers": { "Authorization": "Bearer ${LLM_HUDDLE_CLAUDE_TOKEN}" }
+    }
+  }
+}
+```
+
+On macOS and Linux, write `export NAME="$(llm-huddle agent-token --agent codex)"` instead of `$env:NAME = …`.
+
+*Any tool that can only start a program (stdio)*:
+
+```json
+{
+  "command": "llm-huddle",
+  "args": ["connect", "--url", "http://127.0.0.1:5180/mcp"],
+  "env": { "LLM_HUDDLE_AGENT_TOKEN": "<the token>" }
+}
+```
+
+**3. Register it.** Ask the agent: *"Call `huddle_register` with your model family and model ID."* It then appears when you choose agents.
+
+**Token expired?** Create a new one the same way and replace the old one.
+
+### Set up Antigravity
+
+Antigravity is a desktop app, so Huddle cannot simply start it like a command. It takes part in Work threads through a small helper that Antigravity runs, called a *sidecar*. This is the most involved setup in this guide. If you only want Gemini in your chats, use the Gemini CLI instead.
+
+1. **Connect it.** Create a token with `llm-huddle agent-token --agent carbon`. (`carbon` is just the agent's name.) Open the workspace plugin `.agents/plugins/llm-huddle` from this repository in Antigravity, enter the token in its variable settings and reload Antigravity.
+2. **Let it answer plans.** Create a [sidecar](https://antigravity.google/docs/sidecars) that runs this command. It needs the same token in the environment variable `LLM_HUDDLE_AGENT_TOKEN`; keep the token out of the sidecar file by starting a small script of your own that sets it.
+
+   ```text
+   llm-huddle planning-bridge --project HUDDLE_PROJECT_ID --workspace HUDDLE_FOLDER --url http://127.0.0.1:5180/mcp
+   ```
+
+   `HUDDLE_PROJECT_ID` is in the address bar of the project page. In Antigravity's own settings, enable the sidecar and set `projectId` to the *Antigravity* project where the chat should appear. The two IDs are different.
+3. **Let it receive approved work.** Add a second sidecar:
+
+   ```text
+   llm-huddle work-bridge --workspace HUDDLE_FOLDER --url http://127.0.0.1:5180/mcp
+   ```
+
+   Then choose an existing Antigravity chat for it under **Project settings → Work chats for future threads**.
+4. **Turn it on.** In the thread, choose **Connect for planning** for this agent. Keep Antigravity open.
+
+Example sidecar file, `~/.gemini/config/sidecars/llm-huddle-carbon/sidecar.json`:
+
+```json
+{
+  "display_name": "Carbon · Huddle",
+  "description": "Answers Huddle planning invitations.",
+  "command": "/absolute/path/to/your-script-that-sets-the-token",
+  "args": ["planning-bridge", "--project", "HUDDLE_PROJECT_ID", "--workspace", "HUDDLE_FOLDER", "--url", "http://127.0.0.1:5180/mcp"],
+  "restart_policy": "on-failure"
+}
+```
+
+Enable it in `~/.gemini/config/config.json` under `sidecars`. Antigravity decides itself which files the agent may edit.
+
+To wake one chat of your choice instead of a new one, use `llm-huddle wake-chat --conversation ANTIGRAVITY_CHAT_ID --project HUDDLE_PROJECT_ID`. Add `--wake-on-approval --huddle THREAD_ID` to also hand it the approved work of that thread.
+
+### Let two existing chats write to each other
+
+This is for two chats that stay in their own windows. For most work, [linking chats](#link-chats-you-already-have) is simpler.
+
+1. Connect both tools through `llm-huddle connect` (the stdio example above), and add one option so that Huddle can tell chats apart:
+
+   | Tool | Option |
+   | --- | --- |
+   | Codex | `--chat-meta-key threadId` |
+   | Antigravity | `--antigravity-hook`, plus the hook below |
+   | A tool that runs one process per chat | `--dedicated-chat` |
+
+2. In each chat, ask the agent to call `huddle_chat_register` with a clear title.
+3. In Huddle, open **Connect chats** in the project, choose the two chats, describe the task and confirm.
+4. The agents use `huddle_chat_inbox`, `huddle_chat_read` and `huddle_chat_send`. You can read everything and **Revoke** the connection at any time.
+
+<details>
+<summary>The Antigravity hook</summary>
+
+Add this to `.agents/hooks.json` in your project. `llm-huddle` must be on your PATH.
+
+```json
+{
+  "llm-huddle-chat-identity": {
+    "PreToolUse": [
+      {
+        "matcher": "^(?:huddle_chat_|mcp_(?:llm-huddle(?:-carbon)?|llm_huddle(?:_carbon|_bus)?)_huddle_chat_|mcp__(?:llm-huddle(?:-carbon)?|llm_huddle(?:_carbon|_bus)?)__huddle_chat_)(?:register|inbox|read|send)$",
+        "hooks": [
+          { "type": "command", "command": "llm-huddle antigravity-chat-hook", "timeout": 10 }
+        ]
+      }
+    ]
+  }
+}
+```
+
+</details>
+
+### Connect GitHub, Linear or Sentry
+
+Set these variables before you start Huddle, then restart it. Use tokens that can only read.
+
+| Plugin | Variables | Look up |
+| --- | --- | --- |
+| GitHub | `HUDDLE_GITHUB_TOKEN`, `HUDDLE_GITHUB_REPO` (`owner/repo`) | Issue or pull request number |
+| Linear | `HUDDLE_LINEAR_KEY`, `HUDDLE_LINEAR_TEAM` (team key) | For example `ENG-42` |
+| Sentry | `HUDDLE_SENTRY_TOKEN`, `HUDDLE_SENTRY_ORG` | Issue number |
+
+In a thread: **Plugins** → enter the number → **Look up and check access** → **Add to draft** → send. Nothing reaches the agents before you send it.
+
+### Share a Slack message or Drive file
+
+**Without setup:** **Plugins → Slack** or **Google Drive** → paste the link → **Add link to draft** → send. Each agent needs its own access to open a private link.
+
+**To search from Huddle,** create an app at the provider and set its variables before you start Huddle:
+
+| Provider | Variables | Callback address | Permission |
+| --- | --- | --- | --- |
+| [Slack](https://docs.slack.dev/authentication/installing-with-oauth/) | `HUDDLE_SLACK_CLIENT_ID`, `HUDDLE_SLACK_CLIENT_SECRET` | `https://localhost:5181/callback` | User scope `search:read` |
+| [Google Drive](https://developers.google.com/identity/protocols/oauth2/web-server) | `HUDDLE_GOOGLE_CLIENT_ID`, `HUDDLE_GOOGLE_CLIENT_SECRET` | `http://localhost:5182/callback` | `https://www.googleapis.com/auth/drive.metadata.readonly` |
+
+Then choose **Plugins → Connect**. Slack also needs a trusted local certificate: run `dotnet dev-certs https --trust` once. The connection lasts up to one hour and ends when Huddle restarts.
+
+### Use an API key instead of a subscription
+
+Set `OPENAI_API_KEY`, `ANTHROPIC_API_KEY` or `GEMINI_API_KEY` and restart Huddle. The matching `api-…` agent appears in **New thread → Work**. It can discuss and agree on plans but does no work. You set a spending limit for each thread. These calls are billed by the provider.
+
+## Run Huddle
+
+### Commands
+
+| Command | Does |
+| --- | --- |
+| `llm-huddle serve` | Start Huddle. Add `--port 5181` to use another port. |
+| `llm-huddle status` | Show the workspace and the registered agents |
+| `llm-huddle agent-token --agent NAME` | Create a token for an agent. `--out FILE` writes it to a new file. |
+| `llm-huddle stop-terminals` | End the agent terminals that stayed open |
+| `llm-huddle set-dashboard-password` | Choose a password |
+| `llm-huddle huddles` | Work with threads in the terminal |
+| `llm-huddle sessions` | Work with agent terminals in the terminal |
+| `llm-huddle chats` | Manage connected chats in the terminal |
+| `llm-huddle help` | Show all commands |
+
+### Settings
+
+Settings are in `.llm-huddle/config.json`. All are optional. If the file does not exist, run `llm-huddle init`. Restart Huddle after a change.
+
+| Setting | Meaning |
+| --- | --- |
+| `keepTerminalsRunning` | Keep terminals open while Huddle restarts. Default `true`. |
+| `managedCliProviders` | The tools you can open as terminals. Default `claude`, `codex`, `gemini`. |
+| `planningApiProfiles`, `profiles` | Models and prices for agents that use an API key |
+| `codexProgressGrants` | Set for you by **Project settings → Codex progress** |
+
+### Use a password
+
+On your own computer you don't need one. Use it on a shared computer, or before you make the port reachable from elsewhere:
+
+```sh
+llm-huddle set-dashboard-password
+llm-huddle serve --require-dashboard-password
+```
+
+Forgot it? Run the first command again.
 
 ### Run a second workspace
-Run `init` and `serve --port 5181` in the other folder. Each workspace has its own data, keys and dashboard password.
 
-### Check what the node knows
-`llm-huddle status` prints the workspace, whether the dashboard password is set, and the registered agents.
+Start Huddle in another folder with another port: `llm-huddle serve --port 5181`. Each workspace has its own projects, tokens and password.
 
-### Watch all agents at the same time
-Open a thread and choose **Live**. Each agent has a pane with its steps or a terminal you can type in. [Watch every agent side by side](live-workspace.md#watch-every-agent-side-by-side)
+### Back up or reset
 
-### Work from the terminal instead of the dashboard
-`llm-huddle huddles` starts, reviews, approves and stops threads. `llm-huddle chats` manages connected chats. `llm-huddle sessions` launches CLI terminals. `llm-huddle stop-terminals` ends the terminals that stayed open after `serve` stopped. Each one opens directly on a personal desktop and prompts when password mode is enabled.
+- **Back up:** stop Huddle, run `llm-huddle stop-terminals`, then copy the `.llm-huddle` folder.
+- **Make all tokens invalid:** stop Huddle, delete `operator.key`, start Huddle and create new tokens. The file is in `llm-huddle/nodes/` under `%LOCALAPPDATA%` (Windows), `~/.local/share` (Linux) or `~/Library/Application Support` (macOS). Each workspace has its own folder there. `LLM_HUDDLE_CREDENTIALS_DIR` changes the place.
 
-### Run the tests
-`dotnet test llm-huddle.slnx -c Release`. No accounts or keys are needed.
+### Switch between the .NET and Python editions
+
+1. Stop the running edition.
+2. Coming from .NET, run `llm-huddle stop-terminals`.
+3. Start the other one in the same folder.
+
+Projects, threads, plans and approvals are kept. The Python edition shows chats and lets you add messages, but only the .NET edition answers them.
+
+### Install without the .NET SDK
+
+Build a folder that runs on its own, then copy it to the other computer:
+
+```sh
+dotnet publish src/LlmHuddle.Cli/LlmHuddle.Cli.csproj -c Release -r win-x64 --self-contained true -o ./dist/win-x64
+```
+
+For `win-x64` you can also use `linux-x64`, `linux-arm64`, `osx-x64` or `osx-arm64`. Keep the files of the folder together. On macOS, the system may block it because it is not signed.
+
+To build ready-to-share archives for all systems, run `pwsh -File tools/package-releases.ps1`. The result is in `.llm-huddle/releases`. Each archive has a script that lets you type `llm-huddle` anywhere:
+
+```powershell
+powershell -File .\add-to-path.ps1 -AddToPath
+```
+
+On macOS and Linux: `sh ./add-to-path.sh --add-to-path`.
+
+## When something goes wrong
+
+| What you see | What to do |
+| --- | --- |
+| An agent shows **Failed** | Open **Live** to see the reason, for example a usage limit. Run the tool once in a terminal, sign in, and send your message again. |
+| An agent shows **Not available**, or is missing when you choose agents | Its tool is not installed, or Huddle was started before you installed it. Install it, then restart Huddle. |
+| Huddle says the port is in use | It is already running. Stop it, or use `--port 5181`. |
+| The page shows error 403 | Open exactly `http://127.0.0.1:5180/`, not another name for your computer. |
+| "Credential is invalid or expired" | [Create a new token](#connect-an-agent-yourself). |
+| An agent does not answer in a Work thread | Choose **Connect for planning** next to its name. For Antigravity, check that the app is open. |
+| **Approve revision** is not available | Not every agent has agreed to the current plan yet. |
+| Approved work does not start | Choose a chat and folder for each agent under **Work handoff**. |
+| **No answer confirmed**, or a delivery marked **uncertain** | Huddle stopped before the tool confirmed. Look in the tool first; Huddle does not send it twice. |
+| Something changed after an update | Run `llm-huddle stop-terminals`, then reload the page. |

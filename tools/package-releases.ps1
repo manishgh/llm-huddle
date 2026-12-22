@@ -137,7 +137,7 @@ function Test-Archive([string] $Archive, [string] $Rid, [string] $Name) {
     $notices = @('licenses/Porta.Pty-LICENSE.txt', 'licenses/xterm-LICENSE.txt', 'licenses/dotnet-runtime-LICENSE.TXT',
         'licenses/dotnet-runtime-THIRD-PARTY-NOTICES.TXT', 'licenses/aspnetcore-LICENSE.TXT', 'licenses/aspnetcore-THIRD-PARTY-NOTICES.TXT', 'licenses/SOURCES.txt')
     if ($Rid.StartsWith('win-')) { $notices += @('licenses/ConPTY-LICENSE.txt', 'licenses/ConPTY-NOTICE.md') }
-    foreach ($required in @('llm-huddle.dll', 'llm-huddle.runtimeconfig.json', 'llm-huddle.deps.json', 'Microsoft.AspNetCore.dll', 'DEPLOYMENT.md', 'getting-started.md', 'managed-sessions.md', 'connect-chats.md', 'start-a-huddle.md', 'automatic-replies.md') + $native + $notices) {
+    foreach ($required in @('llm-huddle.dll', 'llm-huddle.runtimeconfig.json', 'llm-huddle.deps.json', 'Microsoft.AspNetCore.dll', 'README.md', 'docs/how-to.md', 'docs/code-and-design-map.md') + $native + $notices) {
         if (!$names.Contains("$Name/$required")) { throw "Archive is missing required self-contained file '$required': $Rid" }
     }
     return $names.Count
@@ -154,9 +154,9 @@ foreach ($rid in $Runtime) {
             -m:1 -nr:false --verbosity quiet
         if ($LASTEXITCODE -ne 0) { throw "dotnet publish failed for $rid" }
     }
-    Copy-Item -LiteralPath (Join-Path $repository 'docs/binary-releases.md') -Destination (Join-Path $publish 'DEPLOYMENT.md')
-    foreach ($guide in @('getting-started.md', 'managed-sessions.md', 'connect-chats.md', 'start-a-huddle.md', 'automatic-replies.md')) {
-        Copy-Item -LiteralPath (Join-Path $repository "docs/$guide") -Destination (Join-Path $publish $guide)
+    New-Item -ItemType Directory -Force -Path (Join-Path $publish 'docs/images') | Out-Null
+    foreach ($guide in @('README.md', 'docs/how-to.md', 'docs/code-and-design-map.md', 'docs/images/live-view.jpg', 'docs/images/new-project.jpg')) {
+        Copy-Item -LiteralPath (Join-Path $repository $guide) -Destination (Join-Path $publish $guide)
     }
     $pathInstaller = if ($rid.StartsWith('win-')) { 'add-to-path.ps1' } else { 'add-to-path.sh' }
     Copy-Item -LiteralPath (Join-Path $repository "tools/release-assets/$pathInstaller") -Destination (Join-Path $publish $pathInstaller)

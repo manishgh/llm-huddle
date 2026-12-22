@@ -51,11 +51,11 @@ async function studioPage(version, projectId, huddleId) {
   const roomPath=(p,id)=>'/projects/'+encodeURIComponent(p)+'/huddles/'+encodeURIComponent(id);
   const roomLink=t=>fragment('project',t.projectId,'huddle',t.huddleId);
   const post=(path,data)=>api(path,{method:'POST',body:JSON.stringify(data)});
-  const tabs=[['Conversation','chat'],['Handoffs','flow'],['Plugins','plug'],['Knowledge','book'],['Git','git'],['Costs','costs']];
+  const tabs=[['Conversation','chat'],['Handoffs','flow'],['Plugins','plug'],['Knowledge','book'],['Git','git'],['Usage','costs']];
   let links=[], index, catalog=[], snapshot, deliveries=[], base, h, project, timer, tick=0, busy=false, again=false;
   let tab='Conversation', filter='', replyId=null, lastPane='', lastPlan='', lastInbox='', lastRail='';
   let startPanel, startProject;
-  let messageId=crypto.randomUUID(), sending=false, follow=true, chatStatus=[], editing=false;
+  let messageId=crypto.randomUUID(), sending=false, follow=true, chatStatus=[], editing=false, usage=null;
   const name=id=>catalog.find(a=>a.agentId===id)?.displayName||agentName(id);
   const projectName=id=>index.projects.find(p=>p.projectId===id)?.name||'Workspace';
   const data=e=>planningEventData(e)||{};
@@ -115,6 +115,7 @@ async function studioPage(version, projectId, huddleId) {
     if(sending)return;
     drawer();tab=next;filter=agent;follow=true;lastPane='';
     if(index)render();
+    if(tab==='Usage')refresh(true);
   }
   function rail(){
     const roster=h?.participants||catalog;
@@ -566,6 +567,22 @@ async function studioPage(version, projectId, huddleId) {
     }
     return rows;
   }
+  function tokenUse(){
+    if(!usage)return [box('info',small('Loading token use… Only the .NET edition records it.'))];
+    const count=n=>Number(n).toLocaleString('en-US'), total=list=>list.reduce((t,u)=>({input:t.input+u.inputTokens,cached:t.cached+u.cachedInputTokens,output:t.output+u.outputTokens}),{input:0,cached:0,output:0});
+    const share=t=>t.input?Math.round(100*t.cached/t.input)+'% from cache':'none from cache';
+    const line=t=>count(t.input)+' in · '+share(t)+' · '+count(t.output)+' out';
+    const rows=[box('info',node('h2',count(total(usage.thread).input+total(usage.thread).output)+' tokens in this thread'),node('p',line(total(usage.thread))),
+      small('Whole project: '+line(total(usage.project))),
+      small('Reported by each agent’s command-line tool. Cached input costs less and is part of the input. Work in desktop apps is not counted.'))];
+    for(const p of h.participants){
+      const u=usage.thread.find(x=>x.agentId===p.agentId), missing=u?u.turns-u.reported:0;
+      rows.push(box('flowitem',avatar(p.agentId),box('grow',node('strong',name(p.agentId)),
+        small(!u?'No turns yet':u.turns+(u.turns===1?' turn':' turns')+(missing?' · '+missing+' without a token count':''))),
+        label(u?.reported?line(total([u])):'No token count','muted')));
+    }
+    return rows;
+  }
   function costs(){
     const b=snapshot.budget, t=snapshot.telemetry;
     const usd=n=>'$'+Number(n).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:6});
@@ -623,10 +640,10 @@ async function studioPage(version, projectId, huddleId) {
     if(lastPlan!==planKey){plan();lastPlan=planKey}
     const inboxKey=JSON.stringify(index.threads.filter(t=>t.needsApproval||t.questions.length).map(t=>[t.huddleId,t.revision,t.needsApproval,t.questions]).sort(([a],[b])=>a.localeCompare(b)));
     if(lastInbox!==inboxKey){inbox();lastInbox=inboxKey}
-    Array.from(el('.tabs').children).forEach((b,i)=>{b.setAttribute('aria-pressed',String(tab===tabs[i][0]));b.hidden=isChat()&&['Handoffs','Knowledge','Costs'].includes(tabs[i][0])});
+    Array.from(el('.tabs').children).forEach((b,i)=>{b.setAttribute('aria-pressed',String(tab===tabs[i][0]));b.hidden=isChat()&&['Handoffs','Knowledge'].includes(tabs[i][0])});
     composer.hidden=!h||closed()||tab!=='Conversation';
     const signature=JSON.stringify([tab,filter,h?.huddleId,tab==='Plugins'?index.plugins:tab==='Git'?null:!h?project?.projectId:
-      tab==='Costs'?snapshot.budget:tab==='Knowledge'?snapshot.blackboard:[h.lastEventSequence,h.state,snapshot.planningRoutes,deliveries,chatStatus]]);
+      tab==='Usage'?[snapshot.budget,usage]:tab==='Knowledge'?snapshot.blackboard:[h.lastEventSequence,h.state,snapshot.planningRoutes,deliveries,chatStatus]]);
     if(lastPane===signature)return;
     const scroll=lastPane?pane.scrollTop:0;
     let rows;
@@ -640,9 +657,9 @@ async function studioPage(version, projectId, huddleId) {
     else if(!h)rows=tab==='Conversation'?[welcome()]:[box('info',node('h2',tab),node('p',({
       Handoffs:'Address one participant or the whole room. Track directed messages, receipts and replies here.',
       Knowledge:'The shared blackboard keeps versioned contracts and notes with each thread.',
-      Costs:'API reservations, limits and estimated usage appear here once a thread starts.'
+      Usage:'The tokens each agent used appear here once a thread starts.'
     })[tab]),button('Start planning',()=>switchTab('Conversation'),'log'))];
-    else rows=tab==='Conversation'?conversation():tab==='Handoffs'?handoffs():tab==='Knowledge'?knowledge():costs();
+    else rows=tab==='Conversation'?conversation():tab==='Handoffs'?handoffs():tab==='Knowledge'?knowledge():[...tokenUse(),...(isChat()||!snapshot.budget.limitUsd&&!snapshot.budget.calls?[]:costs())];
     pane.replaceChildren(...rows);
     pane.scrollTop=tab==='Conversation'&&follow&&h?pane.scrollHeight:scroll;
     lastPane=signature;
@@ -666,9 +683,10 @@ async function studioPage(version, projectId, huddleId) {
       const path=target&&roomPath(projectId,huddleId);
       const full=force||tick%4===0||target?.updatedAtUtc!==h?.updatedAtUtc||target?.lastEventSequence>h?.lastEventSequence||target?.state!==h?.state;
       const chat=target?.kind==='chat';
-      const [people,value,historyData,statusData]=await Promise.all([
+      const [people,value,historyData,statusData,used]=await Promise.all([
         !catalog.length||tick%10===0?api('/planning-participants'):null,
-        path&&full?api(path):null,path&&(full||chat)?api(path+'/deliveries'):null,chat?api(path+'/destinations'):null
+        path&&full?api(path):null,path&&(full||chat)?api(path+'/deliveries'):null,chat?api(path+'/destinations'):null,
+        path&&tab==='Usage'?api(path+'/usage').catch(()=>null):null
       ]);
       if(!current())return;
       for(const p of accounts.items){
@@ -679,7 +697,7 @@ async function studioPage(version, projectId, huddleId) {
         }
       }
       links=accounts.items;
-      index=next;catalog=people?.items||catalog;snapshot=value||snapshot;deliveries=historyData?.items||deliveries;chatStatus=statusData?.items||[];
+      index=next;catalog=people?.items||catalog;snapshot=value||snapshot;deliveries=historyData?.items||deliveries;chatStatus=statusData?.items||[];usage=used;
       h=snapshot?.huddle;base=path;project=index.projects.find(p=>p.projectId===projectId)||index.projects[0];
       render();tick++;
       el('.live').classList.remove('amber');

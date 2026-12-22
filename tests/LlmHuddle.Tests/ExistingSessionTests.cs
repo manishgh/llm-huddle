@@ -104,7 +104,8 @@ public sealed class ExistingSessionTests : IDisposable
         var chat = new NativeDispatchScope("p", "h", "a", 1, Chat: true);
         NativeDestination First(string host) => new("a", host, "new", null, _root, "ready", "") { ForkFrom = "source" };
         string Command(string host, NativeDestination d) => string.Join(' ', new InstalledCliNativeAdapter(host, "fixture", _root, sessionFile: id => id + ".json").Arguments(d, "TEXT", chat));
-        Assert.Equal("exec --sandbox read-only --skip-git-repo-check fork source --json -", Command("codex", First("codex")));
+        var unused = string.Concat(InstalledCliNativeAdapter.UnusedInChat.Select(f => $" -c features.{f}=false"));
+        Assert.Equal($"exec --sandbox read-only --skip-git-repo-check{unused} fork source --json -", Command("codex", First("codex")));
         Assert.Contains("--resume source --fork-session --session-id ", Command("claude", First("claude")));
         Assert.Contains("--session-file source.json", Command("gemini", First("gemini")));
         Assert.DoesNotContain("--session-id", Command("gemini", First("gemini")));

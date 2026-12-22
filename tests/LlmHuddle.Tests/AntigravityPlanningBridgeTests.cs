@@ -43,7 +43,7 @@ public sealed class AntigravityPlanningBridgeTests
                 {
                     if(++reads==2&&revise)plan=plans.ProposeRole("claude",plan.HuddleId,plan.Revision,"Reviewer","Check choices",Id());
                     if(reads==2&&revokeBeforeCreate)connections.Set("news","carbon","antigravity",root,false);
-                    result=tools.Read(Text("huddleId"));
+                    result=tools.Read(Text("huddleId"),compact:input.GetProperty("compact").GetBoolean());
                 }
                 else result=tools.Delivery(Text("huddleId"),input.GetProperty("expectedRevision").GetInt32(),Text("requestId"),Text("mode"),Text("status"),input.TryGetProperty("lease",out var lease)?lease.GetString():null);
                 return JsonSerializer.Deserialize<JsonElement>(result);

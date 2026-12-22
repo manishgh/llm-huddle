@@ -167,7 +167,7 @@ public sealed class ChatThreadTests : IDisposable
         var result = await adapter.DispatchAsync(new("p", "h", "codex", 1, Chat: true), new("codex", "codex", "new", null, _root, "ready", ""), text, CancellationToken.None);
         Assert.True(result.Success);
         using var capture = JsonDocument.Parse(File.ReadAllText(output));
-        Assert.Equal(["exec", "--sandbox", "read-only", "--skip-git-repo-check", "--json", "-"],
+        Assert.Equal(["exec", "--sandbox", "read-only", "--skip-git-repo-check", .. InstalledCliNativeAdapter.UnusedInChat.SelectMany(f => new[] { "-c", $"features.{f}=false" }), "--json", "-"],
             capture.RootElement.GetProperty("arguments").EnumerateArray().Select(x => x.GetString()));
         Assert.Equal(text, capture.RootElement.GetProperty("prompt").GetString());
         var claude = new InstalledCliNativeAdapter("claude", "fixture", _root).Arguments(new("c", "claude", "new", null, _root, "ready", ""), "SECRET", new("p", "h", "c", 1, Chat: true));

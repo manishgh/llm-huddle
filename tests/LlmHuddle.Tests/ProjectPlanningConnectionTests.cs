@@ -121,7 +121,8 @@ public sealed class ProjectPlanningConnectionTests:IDisposable
         Assert.All(h.Participants,p=>Assert.Equal(p.AgentId+" independent role",p.Role));
         Assert.DoesNotContain(plans.Read("codex-a",h.HuddleId).Events,e=>e.Kind=="work.approved");
         Assert.All(plans.Read("codex-a",unrelated.HuddleId).Huddle.Participants,p=>Assert.Null(p.Role));
-        var completedBefore=Directory.GetFiles(evidence).Length;await worker.RunOnce(CancellationToken.None);Assert.Equal(completedBefore,Directory.GetFiles(evidence).Length);
+        // The leader drafts both roles and the other agent only accepts: two calls instead of three.
+        var completedBefore=Directory.GetFiles(evidence).Length;Assert.Equal(2,completedBefore);await worker.RunOnce(CancellationToken.None);Assert.Equal(completedBefore,Directory.GetFiles(evidence).Length);
         var processIds=new HashSet<int>();
         foreach(var file in Directory.GetFiles(evidence))
         {

@@ -76,7 +76,7 @@ $env:LLM_HUDDLE_CODEX_TOKEN = dotnet run --project src/LlmHuddle.Cli -c Release 
 codex mcp add llm-huddle --url http://127.0.0.1:5180/mcp --bearer-token-env-var LLM_HUDDLE_CODEX_TOKEN
 ```
 
-On Bash or zsh, use `export LLM_HUDDLE_CODEX_TOKEN="$(…agent-token --agent codex)"`. Start Codex from an environment that has the variable set. [Codex MCP configuration](https://developers.openai.com/codex/mcp/)
+On Bash or zsh, use `export LLM_HUDDLE_CODEX_TOKEN="$(…agent-token --agent codex)"`. Start Codex from an environment that has the variable set. To send fewer tool definitions with each request, use `http://127.0.0.1:5180/mcp?tools=threads`. It leaves out project invitations and connected chats. [Codex MCP configuration](https://developers.openai.com/codex/mcp/)
 
 ### Claude Code
 

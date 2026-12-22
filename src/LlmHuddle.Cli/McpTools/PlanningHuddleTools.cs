@@ -23,22 +23,57 @@ public sealed class PlanningHuddleTools(PlanningHuddleStore planning, Collaborat
     public string Inbox() => Use(agent => new { items = planning.Inbox(agent), reminder = Reminder });
 
     [McpServerTool(Name = "huddle_plan_read")]
-    [Description("Read the shared planning and progress history of a group in which your authenticated agent is selected. Pass afterSequence and compact=true on follow-up turns to fetch only delta events and the blackboard index. Does not read native chat transcripts.")]
-    public string Read(string huddleId, long? afterSequence = null, bool compact = false) =>
+    [Description("Read a thread you take part in. First read: the plan, its summary and the latest events. Afterwards pass the lastEventSequence you received as afterSequence to get only what is new; the plan is repeated only when it changed. afterSequence=0 returns every event. Does not read native chat transcripts.")]
+    public string Read(string huddleId, long? afterSequence = null, bool compact = true) =>
         Use<object>(agent =>
         {
             var full = planning.Read(agent, huddleId);
-            if (afterSequence is null && !compact)
-                return new { conversation = full, reminder = Reminder };
+            if (compact) return CompactRead(agent, full, afterSequence);
+            if (afterSequence is null) return new { conversation = full, reminder = Reminder };
 
             var from = Math.Max(0, afterSequence ?? 0);
             var deltaEvents = full.Events.Where(e => e.Sequence > from).ToArray();
             var conversation = new PlanningHuddleConversation(full.Huddle, deltaEvents);
             var blackboard = planning.ListBlackboardForAgent(agent, huddleId);
-            return compact
-                ? new { conversation, deltaFromSequence = from, lastEventSequence = full.Huddle.LastEventSequence, blackboard }
-                : new { conversation, deltaFromSequence = from, lastEventSequence = full.Huddle.LastEventSequence, blackboard, reminder = Reminder };
+            return new { conversation, deltaFromSequence = from, lastEventSequence = full.Huddle.LastEventSequence, blackboard, reminder = Reminder };
         });
+
+    private const int RecentEvents = 12;
+    private const string SummaryKey = "summary";
+    // These events store a copy of the whole plan, which the answer already contains.
+    private static bool ChangesPlan(PlanningHuddleEvent e) =>
+        e.Kind is "huddle.created" or "plan.role_proposed" or "plan.changes_requested" or "plan.goal_updated" or "work.approved";
+
+    /// <summary>Every token here is paid again by each agent that reads, so nothing is repeated that the reader already has.</summary>
+    private object CompactRead(string agent, PlanningHuddleConversation full, long? afterSequence)
+    {
+        var h = full.Huddle;
+        var from = Math.Max(0, afterSequence ?? 0);
+        var events = full.Events.Where(e => e.Sequence > from).ToArray();
+        var omitted = afterSequence is null ? Math.Max(0, events.Length - RecentEvents) : 0;
+        var blackboard = planning.ListBlackboardForAgent(agent, h.HuddleId);
+        object huddle = from == 0 || events.Any(ChangesPlan)
+            ? new
+            {
+                h.HuddleId, h.ProjectId, h.Title, h.Kind, h.Goal, h.Revision, h.State, h.WorkAuthorized, h.OwnerFeedback, h.LeaderAgentId, h.WorkspaceMode, h.PathLeases,
+                participants = h.Participants.Select(p => new { p.AgentId, p.Role, p.Contribution, p.AcceptedRevision }), h.LastEventSequence
+            }
+            : new { h.HuddleId, h.Revision, h.State, h.WorkAuthorized, h.LastEventSequence, planUnchanged = true };
+        return new
+        {
+            conversation = new
+            {
+                huddle,
+                events = events.Skip(omitted).Select(e => new { e.Sequence, e.EventId, e.Revision, e.ActorKind, e.ActorId, e.Kind, e.Message, dataJson = ChangesPlan(e) ? null : e.DataJson, e.CreatedAtUtc })
+            },
+            deltaFromSequence = from,
+            lastEventSequence = h.LastEventSequence,
+            blackboard,
+            summary = afterSequence is null && blackboard.Any(b => b.Key == SummaryKey) ? planning.GetBlackboardForAgent(agent, h.HuddleId, SummaryKey)?.Content : null,
+            olderEventsLeftOut = omitted > 0 ? omitted : (int?)null,
+            reminder = afterSequence is null ? Reminder : null
+        };
+    }
 
     [McpServerTool(Name = "huddle_plan_invite")]
     [Description("Invite one to seven registered native peers into a fresh 2..8 participant planning huddle in a project you already participate in. Uses the shared planning inbox with deterministic 0-token leader auto-election; no roles, acceptance, API calls or work permission are granted.")]
@@ -85,7 +120,7 @@ public sealed class PlanningHuddleTools(PlanningHuddleStore planning, Collaborat
 
     [McpServerTool(Name = "huddle_plan_suggest")]
     [Description("Suggest a role and contribution to another selected participant in the exact current planning revision. Records an attributed suggestion and wakes the planning inbox. Does not set that peer's role or accept for them; they must propose and accept themselves.")]
-    public string Suggest(string huddleId, int expectedRevision, string peerAgentId, string role, string contribution, string requestId, bool compact = false) =>
+    public string Suggest(string huddleId, int expectedRevision, string peerAgentId, string role, string contribution, string requestId, bool compact = true) =>
         Use(agent =>
         {
             if (IsManagedIdentity(peerAgentId)) throw new ArgumentException("Choose a native peer.");
@@ -105,7 +140,7 @@ public sealed class PlanningHuddleTools(PlanningHuddleStore planning, Collaborat
     [McpServerTool(Name = "huddle_plan_discuss")]
     [Description("Post to your group's transcript. Supply expectedRevision for an exact planning-only comment, or approvedRevision for progress bound to that exact currently approved revision. Do not combine them. Supports @mentions (@agent, @leader, @all) and compact=true receipts.")]
     public string Discuss(string huddleId, string message, string requestId, int? expectedRevision = null, int? approvedRevision = null,
-        string[]? mentions = null, bool compact = false) =>
+        string[]? mentions = null, bool compact = true) =>
         Use(agent =>
         {
             if (expectedRevision is not null && approvedRevision is not null)
@@ -120,27 +155,32 @@ public sealed class PlanningHuddleTools(PlanningHuddleStore planning, Collaborat
 
     [McpServerTool(Name = "huddle_plan_role")]
     [Description("Propose your own role and contribution against the latest combined plan revision. This creates a new revision and accepts it for you; all other participants must accept the new revision. It grants no owner approval.")]
-    public string Role(string huddleId, int expectedRevision, string role, string contribution, string requestId, bool compact = false) =>
+    public string Role(string huddleId, int expectedRevision, string role, string contribution, string requestId, bool compact = true) =>
         Use(agent => Status(planning.ProposeRole(agent, huddleId, expectedRevision, role, contribution, requestId), compact));
+
+    [McpServerTool(Name = "huddle_plan_draft")]
+    [Description("Leader only: propose the whole plan at once. Give your own role and one for each participant without a role; roles that participants already proposed are kept. Creates one new revision and accepts it for you. Every other participant must still accept it or propose a correction with huddle_plan_role. It grants no owner approval.")]
+    public string Draft(string huddleId, int expectedRevision, PlannedRole[] roles, string requestId, bool compact = true) =>
+        Use(agent => Status(planning.DraftPlan(agent, huddleId, expectedRevision, roles, requestId), compact));
 
     [McpServerTool(Name = "huddle_plan_accept")]
     [Description("Explicitly accept the exact combined plan revision as your authenticated participant. Every role must be proposed first. Agent acceptance never substitutes for owner approval and starts no work.")]
-    public string Accept(string huddleId, int expectedRevision, string requestId, bool compact = false) =>
+    public string Accept(string huddleId, int expectedRevision, string requestId, bool compact = true) =>
         Use(agent => Status(planning.Accept(agent, huddleId, expectedRevision, requestId), compact));
 
     [McpServerTool(Name = "huddle_plan_review")]
     [Description("Post a structured cross-model peer review (approved, changes_requested, or comment) targeting another participant's work during the currently approved revision.")]
     public string Review(string huddleId, int approvedRevision, string targetAgentId, string verdict, string summary, string requestId,
-        string? artifactRef = null, bool compact = false) =>
+        string? artifactRef = null, bool compact = true) =>
         Use(agent => Status(planning.ReviewWork(agent, huddleId, approvedRevision, targetAgentId, verdict, summary, requestId, artifactRef), compact));
 
     [McpServerTool(Name = "huddle_plan_checkpoint")]
     [Description("Request a mid-work owner checkpoint or micro-approval on the currently approved revision without revoking work authorization.")]
-    public string Checkpoint(string huddleId, int approvedRevision, string question, string proposedAction, string requestId, bool compact = false) =>
+    public string Checkpoint(string huddleId, int approvedRevision, string question, string proposedAction, string requestId, bool compact = true) =>
         Use(agent => Status(planning.RequestCheckpoint(agent, huddleId, approvedRevision, question, proposedAction, requestId), compact));
 
     [McpServerTool(Name = "huddle_blackboard_put")]
-    [Description("Publish or update a shared artifact (schema, API contract, interface definition, or diff summary) on the huddle blackboard without bloating chat transcripts.")]
+    [Description("Publish or update a shared artifact (schema, API contract, interface definition, or diff summary) on the huddle blackboard without bloating chat transcripts. Keep the entry with key \"summary\" short and current: agents that return read it instead of the whole history.")]
     public string BlackboardPut(string huddleId, string key, string title, string content, string requestId, string? contentType = null) =>
         Use(agent => new { ok = true, entry = planning.PutBlackboard(agent, huddleId, key, title, content, requestId, contentType) });
 

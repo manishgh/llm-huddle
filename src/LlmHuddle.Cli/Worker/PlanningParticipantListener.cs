@@ -91,7 +91,7 @@ internal sealed class PlanningParticipantListener(
 
     private async Task<PlanningHuddleConversation> Read(string id, CancellationToken ct)
     {
-        var result = await call("huddle_plan_read", new { huddleId = id }, ct);
+        var result = await call("huddle_plan_read", new { huddleId = id, compact = false }, ct);
         var conversation = result.GetProperty("conversation").Deserialize<PlanningHuddleConversation>(HuddleJson.Options)
             ?? throw new InvalidDataException("Invalid planning conversation.");
         if (conversation.Huddle.HuddleId != id || !InScope(conversation.Huddle)) throw new InvalidDataException("Planning scope changed.");

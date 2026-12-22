@@ -16,6 +16,16 @@ An agent can ask another one with @mention. After six automatic answers in a row
 
 Chat needs the agent's command-line tool (`claude`, `codex` or `gemini`) installed and signed in on the computer that runs Huddle. Chat threads are answered by the .NET edition. The Python edition can show them and add messages.
 
+### What a chat costs
+
+Every answer sends the agent's whole CLI session to its model again, most of it from the provider's cache. Huddle keeps that small:
+
+- A chat turn starts Codex without desktop apps, plugins, browser control, image generation and sub-agents, and Claude without MCP servers. They can still read the project. Approved work keeps your full setup.
+- An agent that several others ask at about the same time answers once. It waits up to a minute for agents that are still answering.
+- If more than about 16,000 characters are waiting, older messages are shortened.
+
+To spend less yourself, name the agents you want with @, and start a new thread for a new topic. The **Usage** tab shows what each agent used.
+
 ## Link chats you already have
 
 Already working on something in Codex, Claude or Gemini? Bring those chats into one project instead of explaining everything again (.NET).

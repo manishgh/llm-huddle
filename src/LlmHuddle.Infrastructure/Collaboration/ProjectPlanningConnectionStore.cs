@@ -6,7 +6,8 @@ namespace LlmHuddle.Infrastructure.Collaboration;
 public sealed record ProjectPlanningConnection(string ConnectionId,string ProjectId,string AgentId,string Host,string WorkspacePath,
     bool Enabled,string Generation,string Status,string Detail,string? NativeId,DateTimeOffset? LastHeartbeatUtc,DateTimeOffset UpdatedAtUtc)
 {public bool Ready {get;init;}public bool HostAlive {get;init;}public bool RequiresProjectBoundHost {get;init;}}
-public sealed record ProjectPlanningTurn(string ConnectionId,string HuddleId,int Revision,long EventSequence,string Claim,string Status,string Detail,DateTimeOffset StartedAtUtc,DateTimeOffset? CompletedAtUtc);
+public sealed record ProjectPlanningTurn(string ConnectionId,string HuddleId,int Revision,long EventSequence,string Claim,string Status,string Detail,DateTimeOffset StartedAtUtc,DateTimeOffset? CompletedAtUtc)
+{ [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] public TurnUsage? Usage {get;init;} }
 
 /// <summary>Owner planning opt-in and fenced delivery metadata, never work authorization or a native transcript.</summary>
 public sealed class ProjectPlanningConnectionStore
@@ -102,14 +103,18 @@ public sealed class ProjectPlanningConnectionStore
         using var cmd=Command(db,tx,"INSERT OR IGNORE INTO project_planning_turns VALUES($id,$g,$h,$rev,$event,$claim,$v)",("$id",id),("$g",generation),("$h",huddleId),("$rev",revision),("$event",eventSequence),("$claim",claim),("$v",JsonSerializer.Serialize(turn)));
         if(cmd.ExecuteNonQuery()!=1)return null;Save(db,tx,c! with {Status="running",Detail=turn.Detail,UpdatedAtUtc=_clock.GetUtcNow()});return claim;
     });
-    public bool CompleteTurn(string id,string generation,string claim,string status,string detail)=>Transaction((db,tx)=>
+    public bool CompleteTurn(string id,string generation,string claim,string status,string detail,TurnUsage? usage=null)=>Transaction((db,tx)=>
     {
         var c=FindRaw(db,tx,id);if(!Current(c,generation))return false;
         using var lookup=Command(db,tx,"SELECT value FROM project_planning_turns WHERE connection=$id AND generation=$g AND claim=$claim",("$id",id),("$g",generation),("$claim",claim));
         if(lookup.ExecuteScalar() is not string json)return false;var turn=JsonSerializer.Deserialize<ProjectPlanningTurn>(json)!;if(turn.CompletedAtUtc is not null)return false;
-        using var cmd=Command(db,tx,"UPDATE project_planning_turns SET value=$v WHERE claim=$claim",("$v",JsonSerializer.Serialize(turn with {Status=status,Detail=detail,CompletedAtUtc=_clock.GetUtcNow()})),("$claim",claim));cmd.ExecuteNonQuery();
+        using var cmd=Command(db,tx,"UPDATE project_planning_turns SET value=$v WHERE claim=$claim",("$v",JsonSerializer.Serialize(turn with {Status=status,Detail=detail,CompletedAtUtc=_clock.GetUtcNow(),Usage=usage})),("$claim",claim));cmd.ExecuteNonQuery();
         Save(db,tx,c! with {Status=status=="failed"?"failed":"idle",Detail=detail,UpdatedAtUtc=_clock.GetUtcNow()});return true;
     });
+    /// <summary>Token use of planning turns, for one thread or for the whole project.</summary>
+    public IReadOnlyList<AgentUsage> Usage(string project,string? huddle)
+    {using var db=Open();using var cmd=Command(db,null,"",("$p",project),("$h",(object?)huddle??DBNull.Value));
+        return AgentUsage.Sum(cmd,"SELECT c.agent,t.value FROM project_planning_turns t JOIN project_planning_connections c ON c.id=t.connection WHERE c.project=$p AND ($h IS NULL OR t.huddle=$h)");}
     public IReadOnlyList<ProjectPlanningTurn> Turns(string id)
     {using var db=Open();using var cmd=Command(db,null,"SELECT value FROM project_planning_turns WHERE connection=$id ORDER BY rowid DESC LIMIT 128",("$id",id));using var r=cmd.ExecuteReader();var result=new List<ProjectPlanningTurn>();while(r.Read())result.Add(JsonSerializer.Deserialize<ProjectPlanningTurn>(r.GetString(0))!);return result;}
     private ProjectPlanningConnection Present(ProjectPlanningConnection c)

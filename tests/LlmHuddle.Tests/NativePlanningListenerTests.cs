@@ -194,7 +194,7 @@ public sealed class NativePlanningListenerTests
                     case "huddle_plan_delivery":json=Tools.Delivery(IdValue(),input.GetProperty("expectedRevision").GetInt32(),Text("requestId"),Text("mode"),Text("status"),input.TryGetProperty("lease",out var lease)?lease.GetString():null);break;
                     case "huddle_plan_wait": json = await Tools.WaitAsync(input.GetProperty("afterCursor").GetString(), input.GetProperty("timeoutSeconds").GetInt32(), ct,
                         input.TryGetProperty("projectId",out var project)?project.GetString():null,listenerMode:input.TryGetProperty("listenerMode",out var mode)?mode.GetString():null); break;
-                    case "huddle_plan_read": ReadIds.Add(IdValue()); json = Tools.Read(IdValue()); break;
+                    case "huddle_plan_read": ReadIds.Add(IdValue()); json = Tools.Read(IdValue(), compact: input.GetProperty("compact").GetBoolean()); break;
                     case "huddle_plan_discuss": Actions++; json = Tools.Discuss(IdValue(), Text("message"), Text("requestId"), input.GetProperty("expectedRevision").GetInt32()); break;
                     case "huddle_plan_role": Actions++; json = Tools.Role(IdValue(), input.GetProperty("expectedRevision").GetInt32(), Text("role"), Text("contribution"), Text("requestId")); break;
                     case "huddle_plan_accept": Actions++; json = Tools.Accept(IdValue(), input.GetProperty("expectedRevision").GetInt32(), Text("requestId")); break;

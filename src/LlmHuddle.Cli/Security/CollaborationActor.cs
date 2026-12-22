@@ -83,6 +83,30 @@ public static class AgentToolPolicy
         name.StartsWith("huddle_plan_", StringComparison.Ordinal) ||
         name is "huddle_blackboard_put" or "huddle_blackboard_get";
 
+    /// <summary>Tools for a turn on approved work that Huddle starts.</summary>
+    internal static readonly string[] WorkTools = ["huddle_plan_inbox", "huddle_plan_read", "huddle_plan_discuss", "huddle_plan_step", "huddle_plan_receipt",
+        "huddle_plan_review", "huddle_plan_checkpoint", "huddle_blackboard_get", "huddle_blackboard_put"];
+
+    internal static bool Listed(string name, AgentToolSet tools) => tools switch
+    {
+        // Huddle posts the final answer of a chat turn, so the agent only ever needs to look something up.
+        AgentToolSet.Chat => name is "huddle_plan_read" or "huddle_blackboard_get",
+        AgentToolSet.Work => WorkTools.Contains(name),
+        // Without project invitations, connected chats and the delivery receipts of host bridges.
+        AgentToolSet.Threads => name is "huddle_register" || name.StartsWith("huddle_blackboard_", StringComparison.Ordinal) ||
+            name.StartsWith("huddle_plan_", StringComparison.Ordinal) && name != "huddle_plan_delivery",
+        _ => true
+    };
+
+    private static AgentToolSet ToolSet(IServiceProvider services)
+    {
+        if (services.GetService<IHttpContextAccessor>()?.HttpContext?.Request is not { } request) return AgentToolSet.All;
+        var auth = request.Headers.Authorization.ToString();
+        var issued = auth.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase) && services.GetService<AgentLaunchCredentials>() is { } credentials
+            ? credentials.ToolsFor(auth[7..]) : AgentToolSet.All;
+        return issued == AgentToolSet.All && request.Query["tools"] == "threads" ? AgentToolSet.Threads : issued;
+    }
+
     public static IMcpServerBuilder WithHuddleAgentPolicy(this IMcpServerBuilder server) =>
         server.WithRequestFilters(filters =>
         {
@@ -92,7 +116,8 @@ public static class AgentToolPolicy
                 var id = actor.CurrentAgent();
                 var result = await next(request, ct);
                 if (id is null) return result;
-                return new ListToolsResult { Tools = result.Tools.Where(t => Allowed(t.Name)).ToList(), NextCursor = result.NextCursor };
+                var tools = ToolSet(request.Services!);
+                return new ListToolsResult { Tools = result.Tools.Where(t => Allowed(t.Name) && Listed(t.Name, tools)).ToList(), NextCursor = result.NextCursor };
             });
             filters.AddCallToolFilter(next => async (request, ct) =>
             {

@@ -83,7 +83,7 @@ public sealed class PlanningHuddleMcpTests
         await Rejected(carbon,"huddle_plan_accept",new {huddleId=id,expectedRevision=1,requestId=Id()});
         var role=await Call(carbon,"huddle_plan_role",new {huddleId=id,expectedRevision=1,role="Designer",contribution="My design",requestId=Id()});
         await Rejected(claude,"huddle_plan_suggest",suggestion with {requestId=Id()});
-        Assert.Equal(2,role.GetProperty("huddle").GetProperty("revision").GetInt32());
+        Assert.Equal(2,role.GetProperty("revision").GetInt32());
         fixture.Planning.Stop(existing.ProjectId,id,2,Id());
         await Rejected(claude,"huddle_plan_suggest",new {huddleId=id,expectedRevision=2,peerAgentId="carbon",role="Designer",contribution="Design X",requestId=Id()});
     }
@@ -115,10 +115,10 @@ public sealed class PlanningHuddleMcpTests
         Assert.False(discussion.GetProperty("workAuthorized").GetBoolean());
         var firstRole = await Call(alpha, "huddle_plan_role", new { huddleId = huddle.HuddleId, expectedRevision = huddle.Revision,
             role = "Implementer", contribution = "Build the selected design", requestId = Id() });
-        var revision = firstRole.GetProperty("huddle").GetProperty("revision").GetInt32();
+        var revision = firstRole.GetProperty("revision").GetInt32();
         var secondRole = await Call(beta, "huddle_plan_role", new { huddleId = huddle.HuddleId, expectedRevision = revision,
             role = "Reviewer", contribution = "Test the edge cases", requestId = Id() });
-        revision = secondRole.GetProperty("huddle").GetProperty("revision").GetInt32();
+        revision = secondRole.GetProperty("revision").GetInt32();
         await Rejected(alpha, "huddle_plan_accept", new { huddleId = huddle.HuddleId, expectedRevision = revision - 1, requestId = Id() });
         var accepted = await Call(alpha, "huddle_plan_accept", new { huddleId = huddle.HuddleId, expectedRevision = revision, requestId = Id() });
         Assert.False(accepted.GetProperty("workAuthorized").GetBoolean());

@@ -1,4 +1,5 @@
 using System.Text.Json;
+using LlmHuddle.Infrastructure.Collaboration;
 
 namespace LlmHuddle.Cli.Server;
 
@@ -11,6 +12,9 @@ internal sealed class NativeCliReplyCapture(string host,string? expectedId,bool 
     private readonly System.Text.StringBuilder _streamed=new();
     private string? _observedId, _reply;
     private bool _failed, _mismatch, _completed, _truncated;
+    private TurnUsage? _usage;
+    // Claude Code names the input of each model call in its messages. Its final total can include earlier runs of a resumed session.
+    private readonly Dictionary<string,TurnUsage> _claudeCalls=new(StringComparer.Ordinal);
     internal void Observe(string line)
     {
         try
@@ -37,7 +41,11 @@ internal sealed class NativeCliReplyCapture(string host,string? expectedId,bool 
                 if(type=="item.completed"&&root.TryGetProperty("item",out var item)&&item.ValueKind==JsonValueKind.Object&&String(item,"type")=="agent_message"&&
                     (String(item,"phase") is not {} phase||phase=="final_answer"))
                     SetReply(String(item,"text"));
-                if(type=="turn.completed")_completed=true;
+                if(type=="turn.completed")
+                {
+                    _completed=true;
+                    if(root.TryGetProperty("usage",out var used))_usage=CodexSessionUsage.Read(used);
+                }
             }
             else if(host is "gemini" or "agy")
             {
@@ -52,13 +60,23 @@ internal sealed class NativeCliReplyCapture(string host,string? expectedId,bool 
                 else if(type is "tool_use" or "tool_result")_streamed.Clear();
                 else if(type=="result")
                 {
+                    if(root.TryGetProperty("stats",out var stats)&&Tokens(stats,"input_tokens") is {} input&&Tokens(stats,"output_tokens") is {} output)
+                        _usage=new(input,Tokens(stats,"cached")??0,0,output);
                     var ok=(String(root,"status")=="success"||String(root,"subtype")=="success")&&!_failed;
                     if(ok){if(String(root,"result") is {} res)SetReply(res);_completed=true;}
                     else _failed=true;
                 }
             }
+            else if(type=="assistant")
+            {
+                if(root.TryGetProperty("message",out var message)&&message.ValueKind==JsonValueKind.Object&&String(message,"id") is {} call&&
+                    message.TryGetProperty("usage",out var used)&&ClaudeUsage(used) is {} spent&&(_claudeCalls.Count<4096||_claudeCalls.ContainsKey(call)))_claudeCalls[call]=spent;
+            }
             else if(type=="result")
             {
+                if(root.TryGetProperty("usage",out var used)&&ClaudeUsage(used) is {} total)
+                    _usage=_claudeCalls.Count==0?total:new(_claudeCalls.Values.Sum(u=>u.InputTokens),_claudeCalls.Values.Sum(u=>u.CachedInputTokens),
+                        _claudeCalls.Values.Sum(u=>u.CacheWriteTokens),total.OutputTokens);
                 if(String(root,"subtype")=="success"&&!_failed){SetReply(String(root,"result"));_completed=true;}
                 else _failed=true;
             }
@@ -75,7 +93,7 @@ internal sealed class NativeCliReplyCapture(string host,string? expectedId,bool 
             !success?"Native CLI did not confirm a successful completed turn; no reply was recorded. No automatic retry.":
             verified&&_reply is not null?"Native CLI completed; its assistant reply was captured. This is not verification that the milestone is complete.":
             "Native CLI completed without a verified assistant reply; no participant reply was recorded.",
-            verified?_reply:null,verified&&_reply is not null&&_truncated);
+            verified?_reply:null,verified&&_reply is not null&&_truncated){Usage=_mismatch?null:_usage};
     }
     private void SetReply(string? value)
     {
@@ -90,6 +108,14 @@ internal sealed class NativeCliReplyCapture(string host,string? expectedId,bool 
         if(char.IsHighSurrogate(value[head-1]))head--;
         if(char.IsLowSurrogate(value[tail]))tail++;
         return value[..head]+Shortened+value[tail..];
+    }
+    internal static long? Tokens(JsonElement element,string key)=>element.ValueKind==JsonValueKind.Object&&element.TryGetProperty(key,out var value)&&
+        value.ValueKind==JsonValueKind.Number&&value.TryGetInt64(out var count)&&count>=0?count:null;
+    private static TurnUsage? ClaudeUsage(JsonElement used)
+    {
+        if(Tokens(used,"input_tokens") is not {} fresh||Tokens(used,"output_tokens") is not {} output)return null;
+        var read=Tokens(used,"cache_read_input_tokens")??0;var written=Tokens(used,"cache_creation_input_tokens")??0;
+        return new(fresh+read+written,read,written,output);
     }
     private static string? String(JsonElement element,string key)=>element.TryGetProperty(key,out var value)&&value.ValueKind==JsonValueKind.String?value.GetString():null;
 }

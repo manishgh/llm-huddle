@@ -61,14 +61,20 @@ public static class ServiceRegistration
         services.AddSingleton<INativePlanningCaller, ClaudePlanningCaller>();
         services.AddSingleton<INativePlanningCaller>(_ => new GeminiCliPlanningCaller("gemini"));
         services.AddSingleton<INativePlanningCaller>(_ => new GeminiCliPlanningCaller("agy"));
+        static string ToolHome(string variable, string folder) =>
+            Environment.GetEnvironmentVariable(variable) ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), folder);
+        services.AddSingleton(new ExistingSessionCatalog(ToolHome("CODEX_HOME", ".codex"), ToolHome("CLAUDE_CONFIG_DIR", ".claude"), ToolHome("GEMINI_CONFIG_DIR", ".gemini"),
+            host => InstalledCliNativeAdapter.ResolveInstalled(host) is not null));
+        services.AddSingleton<SessionLinks>();
         services.AddSingleton<INativeHostAdapter>(provider => new InstalledCliNativeAdapter("codex", InstalledCliNativeAdapter.ResolveInstalled("codex"),
-            Path.Combine(Environment.GetEnvironmentVariable("CODEX_HOME") ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".codex"), "sessions"),
+            Path.Combine(ToolHome("CODEX_HOME", ".codex"), "sessions"),
             allowsProgress: provider.GetRequiredService<NativeDestinationStore>().AllowsCodexProgress, credentials: credentials));
         services.AddSingleton<INativeHostAdapter>(_ => new InstalledCliNativeAdapter("claude", InstalledCliNativeAdapter.ResolveInstalled("claude"),
-            Path.Combine(Environment.GetEnvironmentVariable("CLAUDE_CONFIG_DIR") ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".claude"), "projects"), credentials: credentials));
-        services.AddSingleton<INativeHostAdapter>(_ => new InstalledCliNativeAdapter("gemini",
+            Path.Combine(ToolHome("CLAUDE_CONFIG_DIR", ".claude"), "projects"), credentials: credentials));
+        services.AddSingleton<INativeHostAdapter>(provider => new InstalledCliNativeAdapter("gemini",
             InstalledCliNativeAdapter.ResolveInstalled("gemini") ?? InstalledCliNativeAdapter.ResolveInstalled("agy"),
-            Path.Combine(Environment.GetEnvironmentVariable("GEMINI_CONFIG_DIR") ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".gemini"), "sessions"), credentials: credentials));
+            Path.Combine(ToolHome("GEMINI_CONFIG_DIR", ".gemini"), "sessions"), credentials: credentials,
+            sessionFile: provider.GetRequiredService<ExistingSessionCatalog>().GeminiFile));
         services.AddSingleton<INativeHostAdapter>(_ => new AntigravityDestinationHost(root));
         services.AddSingleton<IAntigravityDesktopLauncher, AntigravityDesktopLauncher>();
         services.AddSingleton<NativeDestinationService>();

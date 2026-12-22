@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 
 namespace LlmHuddle.Cli.Server;
@@ -49,7 +50,7 @@ public sealed record LocalHubCredentials(string OperatorKey, string OperatorKeyP
                 if (!OperatingSystem.IsWindows()) options.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
                 using (var stream = new FileStream(temporary, options))
                 using (var writer = new StreamWriter(stream)) writer.Write(Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(32)));
-                try { RetrySharingViolation(() => { File.Move(temporary, path, overwrite: false); return true; }); }
+                try { RetrySharingViolation(() => { PublishOnce(temporary, path); return true; }); }
                 catch (IOException) when (File.Exists(path)) { /* Another process published its complete credential first. */ }
             }
             finally { if (File.Exists(temporary)) RetrySharingViolation(() => { File.Delete(temporary); return true; }); }
@@ -67,6 +68,24 @@ public sealed record LocalHubCredentials(string OperatorKey, string OperatorKeyP
         if (value.Length < 32 || value.Any(char.IsWhiteSpace)) throw new InvalidOperationException("Invalid local credential file.");
         return value;
     }
+
+    /// <summary>Gives a complete file its final name, or throws IOException when that name is already taken.</summary>
+    internal static void PublishOnce(string temporary, string path)
+    {
+        // On Unix, File.Move checks for the target and then renames, so two processes can both succeed and the last one wins.
+        // A hard link never replaces an existing file. The caller deletes the temporary name.
+        if (!OperatingSystem.IsWindows())
+        {
+            if (Link(temporary, path) == 0) return;
+            const int alreadyExists = 17; // EEXIST on Linux and macOS.
+            if (Marshal.GetLastPInvokeError() == alreadyExists) throw new IOException("The file already exists.");
+        }
+        File.Move(temporary, path, overwrite: false); // Windows, or a file system without hard links.
+    }
+
+    [DllImport("libc", EntryPoint = "link", SetLastError = true)]
+    private static extern int Link([MarshalAs(UnmanagedType.LPUTF8Str)] string existing, [MarshalAs(UnmanagedType.LPUTF8Str)] string created);
+
     private static T RetrySharingViolation<T>(Func<T> action)
     {
         var elapsed = System.Diagnostics.Stopwatch.StartNew();

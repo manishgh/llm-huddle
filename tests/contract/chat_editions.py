@@ -1,5 +1,6 @@
 """Create a project on every agent in one step, chat in its default thread, and share that thread with the Python edition."""
 
+import json
 import os
 from pathlib import Path
 import shutil
@@ -15,7 +16,8 @@ def workflow(node):
     suffix = ".exe" if os.name == "nt" else ""
     shutil.copy2(bin_dir / ("LlmHuddle.SessionFixture" + suffix), bin_dir / ("codex" + suffix))
     node.env["PATH"] = str(bin_dir) + os.pathsep + str(Path(shutil.which("dotnet")).parent)
-    node.env["CODEX_HOME"] = str(node.workspace.parent / "private-codex")
+    for name in ("CODEX_HOME", "CLAUDE_CONFIG_DIR", "GEMINI_CONFIG_DIR"):
+        node.env[name] = str(node.workspace.parent / name.lower())
     (node.workspace / ".fixture-host").touch()
     node.edition = "dotnet"
     password = Path(node.cli("set-dashboard-password", "--generate")).read_text().strip()
@@ -54,6 +56,24 @@ def workflow(node):
     huddle = node.request(url)["huddle"]
     assert huddle["kind"] == "chat" and huddle["isDefault"] and huddle["title"] == "General", huddle
     assert node.request(project + "/team")["agents"][0]["status"] == "completed"
+
+    # A chat that already exists on this computer joins the same project as a second agent.
+    source = key()
+    sessions = Path(node.env["CODEX_HOME"]) / "sessions"
+    sessions.mkdir(parents=True)
+    meta = dict(id=source, cwd=str(node.workspace), source="cli", thread_name="Earlier work")
+    (sessions / f"rollout-{source}.jsonl").write_text(json.dumps(dict(type="session_meta", payload=meta)) + "\n")
+    found = node.request("/api/operator/existing-sessions")["items"]
+    assert [(s["sessionId"], s["title"], s["problem"]) for s in found] == [(source, "Earlier work", None)], found
+    link = dict(sessions=[dict(host="codex", sessionId=source)], prompt="Work together", requestId=key())
+    linked = node.request(project + "/sessions", link)
+    assert linked["sessions"][0]["agentId"] == "codex-2" and linked["promptWaiting"], linked
+    until(replies, lambda r: len(r) == 5)  # One summary, then both agents answer the common prompt.
+    owner = [e["message"] for e in node.request(url)["events"] if e["kind"] == "owner.message"]
+    assert owner[-1] == "Work together" and owner[-2].startswith("Summarize your earlier chat"), owner
+
+    node.start("python")
+    assert len(node.request(url)["huddle"]["participants"]) == 2
 
 
 if __name__ == "__main__":

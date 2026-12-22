@@ -88,15 +88,18 @@ def workflow(n, server, bridge):
     )
     try:
         for _ in range(120):
+            # The listener ends after one call, so look at the process first and then at what it left behind.
+            exited = proc.poll() is not None
             read = n.request(base + "/" + h["huddleId"])
-            if any(p.get("role") == "Reviewer" for p in read["huddle"]["participants"]):
+            if any(p.get("role") == "Reviewer" for p in read["huddle"]["participants"]) and any(
+                r["status"] == "accepted" for r in read["planningDeliveries"]
+            ):
                 break
-            if proc.poll() is not None:
-                raise AssertionError(("listener exited", proc.returncode))
+            if exited:
+                raise AssertionError(("listener exited", proc.returncode, read))
             time.sleep(0.1)
         else:
             raise AssertionError(read)
-        assert any(r["status"] == "accepted" for r in read["planningDeliveries"])
     finally:
         if proc.poll() is None:
             proc.terminate()

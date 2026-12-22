@@ -62,6 +62,7 @@ public sealed class PlanningWorkThreadsTests
         }
         finally
         {
+            await app.StopAsync(); // Dispose alone does not wait for the background runners, which can still have a database open.
             await app.DisposeAsync();
             using var pool=new Microsoft.Data.Sqlite.SqliteConnection(new Microsoft.Data.Sqlite.SqliteConnectionStringBuilder {
                 DataSource=Path.Combine(root,".llm-huddle","collaboration.db"),Mode=Microsoft.Data.Sqlite.SqliteOpenMode.ReadWriteCreate,Pooling=true,DefaultTimeout=5}.ToString());

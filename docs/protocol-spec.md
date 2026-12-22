@@ -69,7 +69,7 @@ All routes are under `/api/operator` and need the dashboard cookie. Changes take
 | --- | --- |
 | Projects | `GET /projects`, `POST /projects`, `POST /workspace-project`, `GET/PUT /projects/{id}/working-folder`, `GET /local-directories` |
 | Threads | `GET/POST /projects/{id}/huddles`, `GET /projects/{id}/huddles/{huddleId}`, `PUT …/{huddleId}/title`, `POST …/{huddleId}/decision`, `GET …/{huddleId}/work/{revision}` |
-| Project team (.NET) | `GET/POST /projects/{id}/team`, `POST /projects/{id}/chats`, `PUT /projects/{id}/chats/{huddleId}/participants` |
+| Project team (.NET) | `GET/POST /projects/{id}/team`, `POST /projects/{id}/chats`, `PUT /projects/{id}/chats/{huddleId}/participants`, `GET /existing-sessions`, `POST /projects/{id}/sessions` |
 | Work handoff | `GET /native-hosts`, `GET …/{huddleId}/destinations`, `POST …/{huddleId}/destinations/{agentId}`, `GET …/{huddleId}/deliveries`, `GET …/{huddleId}/native-chats/{agentId}` |
 | Project defaults | `GET/PUT/DELETE /projects/{id}/work-destinations…`, `PUT …/work-destinations/progress/codex` |
 | Automatic approval | `GET/PUT /projects/{id}/auto-approval-policy` [Policy rules](standing-approval-policy.md) |
@@ -86,6 +86,10 @@ All routes are under `/api/operator` and need the dashboard cookie. Changes take
 `POST /projects/{id}/team` takes `{ "agents": [{ "host": "codex" | "claude" | "gemini" | "antigravity", "agentId"?: "…" }], "useWorktrees"?: bool, "allowWorkspaceEdits"?: bool, "requestId": "…" }`. It registers missing agents, connects them for planning, saves their work folder and creates the `General` thread. It is safe to repeat. The answer lists every agent with a `status` and `detail`, plus `defaultThreadId` and an optional `warning`.
 
 `POST /projects/{id}/chats` takes `{ "title", "agentIds", "requestId" }`. Send messages to a chat with `POST …/huddles/{huddleId}/messages`. Without `mentions`, every participant answers.
+
+`GET /existing-sessions` lists the chats of Codex, Claude Code, Gemini CLI and Antigravity on this computer: `host`, `sessionId`, `title`, `folder`, `lastActiveUtc`, `status` (`working`, `open` or `idle`) and `problem`, which says why a chat cannot be linked. The title can be the first message of the chat; no other text is returned.
+
+`POST /projects/{id}/sessions` takes `{ "sessions": [{ "host", "sessionId" }], "prompt"?: "…", "shareSummaries"?: true, "allowWorkspaceEdits"?: false, "requestId": "…" }` and answers with `defaultThreadId`, the `agentId` of each session and `promptWaiting`. It is safe to repeat.
 
 ### Decisions on a thread
 

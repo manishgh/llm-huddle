@@ -79,6 +79,32 @@ async function verifyChatThread() {
  assert.deepEqual(JSON.parse(posts(app)[0].options.body).agentIds,['carbon']);
  assert.equal(posts(app)[1].url,'/api/operator/projects/one/huddles/new-chat/messages');assert.equal(app.location.hash,'#project/one/huddle/new-chat');
 }
+async function verifyLinkedSessions() {
+ const session=(host,id,title,more)=>({host,sessionId:id,title,folder:'C:/fixture',lastActiveUtc:'2026-12-22T10:00:00Z',status:'idle',problem:null,...more});
+ const sessions=[session('codex','s1','Fix login',{status:'working'}),session('claude','s2','Payment API'),session('antigravity','s3','Design notes',{problem:'It cannot be copied.'})];
+ const app=await scenario('#link-sessions',true,{sessions,failLinkOnce:true}),form=nodes(app).find(item=>item.className==='link-sessions');
+ const boxes=nodes(app).filter(item=>item.type==='checkbox'&&item.value?.includes(':'));
+ assert.deepEqual(boxes.map(item=>item.value),['codex:s1','claude:s2'],'A chat that cannot be linked is not selectable');
+ assert(nodes(app).some(item=>item.textContent==='1 chat cannot be linked yet'));assert(nodes(app).some(item=>item.textContent==='It cannot be copied.'));
+ assert(nodes(app).some(item=>item.textContent==='Codex · C:/fixture · Working now'));
+ const search=find(app,'Search chats');search.value='payment';search.oninput();
+ assert.deepEqual(nodes(app).filter(item=>item.className==='session-row').map(item=>Boolean(item.hidden)),[true,false]);
+ const submit=()=>form.onsubmit({preventDefault(){}});
+ await submit();assert.equal(posts(app).length,0);
+ for(const box of boxes){box.checked=true;box.onchange()}
+ await submit();assert.equal(posts(app).length,0,'A new project needs a name');
+ find(app,'Project name').value='Shop';find(app,'Prompt for all agents').value='Agree on the next step';
+ await submit();assert.equal(app.location.hash,'#link-sessions');
+ await submit();assert.equal(app.location.hash,'#project/created-project/huddle/general');
+ const links=posts(app).filter(call=>call.url.endsWith('/projects/created-project/sessions'));
+ assert.equal(posts(app).filter(call=>call.url==='/api/operator/projects').length,1,'A retry keeps the created project');
+ assert.equal(links.length,2);assert.equal(links[0].options.body,links[1].options.body);
+ const body=JSON.parse(links[0].options.body);
+ assert.deepEqual(body.sessions,[{host:'codex',sessionId:'s1'},{host:'claude',sessionId:'s2'}]);
+ assert.equal(body.prompt,'Agree on the next step');assert.equal(body.shareSummaries,true);
+ const inside=await scenario('#project/one/link-sessions',true,{sessions});
+ assert(!find(inside,'Project name'));assert(button(inside,'Link to project'));
+}
 async function verifyUncertainNativeSetup() {
  const hosts={items:projectHosts.items.map(item=>({...item,canCreateNativeProject:item.host==='codex'}))};
  const {app,submit}=await openProjectForm({projectHosts:hosts,participantCatalog,uncertainHostBinding:'codex'},['codex','antigravity']);
@@ -109,5 +135,5 @@ async function verifyUncertainNativeSetup() {
    assert.equal(binding.mode,mode);assert.equal(binding.threadId,id2);
    assert.equal(posts(app).filter(c=>c.url.endsWith('/chats')).length,0);
  }
- await verifySharedProject();await verifyDefaultThread();await verifyProjectPrompt();await verifyChatThread();await verifyUncertainNativeSetup();
+ await verifySharedProject();await verifyDefaultThread();await verifyProjectPrompt();await verifyChatThread();await verifyLinkedSessions();await verifyUncertainNativeSetup();
  console.log('Passed native project UI, shared planning setup, optional native chat, partial-write retries, exact chat selection and unsupported host gates.');})().catch(e=>{console.error(e);process.exitCode=1});

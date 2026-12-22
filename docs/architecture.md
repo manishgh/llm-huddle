@@ -33,6 +33,8 @@ Both dispatch paths, the Codex runner and Carbon's `work-bridge`, check the appr
 
 A chat thread skips negotiation. For each agent a message addresses, Huddle claims one turn, starts the agent's CLI read-only in the project folder with the messages it has not read, and posts the final answer. The CLI session is resumed on the next turn. A failed turn marks nothing as read. `ChatThreads.cs` holds the rules, `ChatTurnClaims.cs` the at-most-once claims and `ChatTurns.cs` the runner. `ProjectTeam.cs` puts several agents into a project in one step.
 
+`ExistingSessions.cs` reads the session lists that the tools keep on this computer, and never writes to them. `SessionLinks.cs` turns selected sessions into agents: it saves a work destination with `ForkFrom`, asks for summaries and stores the common prompt until they are in. The first turn copies the session with `codex exec fork`, `claude --resume … --fork-session` or `gemini --session-file`. Later turns resume the copy. The Python edition ignores `ForkFrom` and starts a new session.
+
 ## Background runners
 
 `serve` starts four runners. Each one only acts on records the owner has enabled.

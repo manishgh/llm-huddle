@@ -55,8 +55,7 @@ internal sealed class ProjectTeam(NativeDestinationService native, NativeDestina
                     failures[id] = new(id, agent.DisplayName, choice.Host, "waiting-for-host", "Its command-line tool is not installed on this computer.");
                     if (choice.Host != "antigravity") continue;
                 }
-                if (!connections.List(project).Any(c => c.AgentId == id))
-                    connections.Set(project, id, PlanningHost(choice.Host), Root, true, onlyIfMissing: true);
+                Connect(project, id, choice.Host);
                 if (cli is { Available: true } && destinations.CurrentProjectDefaults(project, [id]).Count == 0)
                     await native.SetProjectWorkDestinationAsync(project, id, cli.Host, "new", null, folder, StepId(setup.RequestId, id), setup.AllowWorkspaceEdits, ct);
                 members.Add(id);
@@ -95,6 +94,22 @@ internal sealed class ProjectTeam(NativeDestinationService native, NativeDestina
         return agentIds;
     }
 
+    /// <summary>Adds one more agent of this host to the project under a free name, such as "codex" and then "codex-2".</summary>
+    internal async Task<string> JoinAsync(string project, string host, IReadOnlySet<string> taken, CancellationToken ct)
+    {
+        var id = (await RegisterAsync(new(host), ct)).AgentId;
+        for (var n = 2; taken.Contains(id); n++) id = Known[host].AgentId + "-" + n;
+        await RegisterAsync(new(host, id), ct);
+        Connect(project, id, host);
+        return id;
+    }
+
+    private void Connect(string project, string agentId, string host)
+    {
+        if (!connections.List(project).Any(c => c.AgentId == agentId))
+            connections.Set(project, agentId, PlanningHost(host), Root, true, onlyIfMissing: true);
+    }
+
     private async Task<AgentRegistration> RegisterAsync(TeamAgent choice, CancellationToken ct)
     {
         if (!Known.TryGetValue(choice.Host, out var known))
@@ -107,16 +122,17 @@ internal sealed class ProjectTeam(NativeDestinationService native, NativeDestina
         if (existing is not null)
             return existing.Family == known.Family && NativeDestinationService.SameFolder(existing.WorkspaceRoot, Root) ? existing
                 : throw new InvalidOperationException("Another agent already uses this name.");
-        if (id != known.AgentId) throw new ArgumentException("This agent is not registered.");
+        var number = id.StartsWith(known.AgentId + "-", StringComparison.Ordinal) && int.TryParse(id.AsSpan(known.AgentId.Length + 1), out var n) && n is > 1 and < 100 ? " " + n : null;
+        if (id != known.AgentId && number is null) throw new ArgumentException("This agent is not registered.");
         var now = DateTimeOffset.UtcNow;
-        return await registry.UpsertAgentAsync(new(id, known.Name, known.Family, "default", BillingMode.SubscriptionCli, Root, now, now), ct);
+        return await registry.UpsertAgentAsync(new(id, known.Name + number, known.Family, "default", BillingMode.SubscriptionCli, Root, now, now), ct);
     }
 
     // Google ships its CLI as "gemini" or, with Antigravity, as "agy".
     private static string PlanningHost(string host) =>
         host == "gemini" && InstalledCliNativeAdapter.ResolveInstalled("gemini") is null && InstalledCliNativeAdapter.ResolveInstalled("agy") is not null ? "agy" : host;
 
-    private static string StepId(string requestId, string step) =>
+    internal static string StepId(string requestId, string step) =>
         new Guid(SHA256.HashData(Encoding.UTF8.GetBytes("team:" + requestId + ":" + step))[..16]).ToString("D");
 }
 
@@ -141,6 +157,7 @@ internal static class ProjectTeamEndpoints
             catch (KeyNotFoundException) { return Results.NotFound(new { error = "Thread not found." }); }
             catch (InvalidOperationException e) { return Results.Conflict(new { error = e.Message }); }
         });
+        SessionLinks.Map(app, group);
         group.MapGet("/team", async (string projectId, ProjectTeam team, CancellationToken ct) => Results.Ok(await team.ReadAsync(projectId, ct)));
         group.MapPost("/team", async (string projectId, TeamSetup body, ProjectTeam team, CancellationToken ct) => Results.Ok(await team.SetUpAsync(projectId, body, ct)));
         group.MapPost("/chats", async (string projectId, NewChat body, ProjectTeam team, PlanningHuddleStore plans, CancellationToken ct) =>

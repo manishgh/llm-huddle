@@ -291,7 +291,7 @@ internal sealed class NativeDestinationRunner(NativeDestinationService service):
 }
 /// <summary>Official persistent CLI turn interfaces. Does not open or impersonate a desktop window.</summary>
 internal sealed class InstalledCliNativeAdapter(string host,string? executable,string sessionRoot,IReadOnlyList<string>? prefixArguments=null,
-    Func<string,string,string,bool>? allowsProgress=null,LlmHuddle.Cli.Security.AgentLaunchCredentials? credentials=null):INativeHostAdapter
+    Func<string,string,string,bool>? allowsProgress=null,LlmHuddle.Cli.Security.AgentLaunchCredentials? credentials=null,Func<string,string?>? sessionFile=null):INativeHostAdapter
 {
     internal static string? ResolveInstalled(string command)
     {
@@ -392,6 +392,7 @@ internal sealed class InstalledCliNativeAdapter(string host,string? executable,s
                 allowsProgress?.Invoke(scope.ProjectId,d.AgentId,d.WorkspacePath)==true)
                 args.AddRange(["-c","mcp_servers.llm-huddle.tools.huddle_plan_discuss.approval_mode=\"approve\""]);
             if(d.NativeId is not null)args.AddRange(["resume",d.NativeId]);
+            else if(d.ForkFrom is not null)args.AddRange(["fork",d.ForkFrom]);
             args.AddRange(["--json",scope?.Chat==true?"-":instruction]);
             return args;
         }
@@ -401,6 +402,7 @@ internal sealed class InstalledCliNativeAdapter(string host,string? executable,s
             if(IsConcreteModelId(modelId))args.AddRange(["--model",modelId!]);
             args.AddRange(["--approval-mode",d.AllowWorkspaceEdits?"auto_edit":"plan"]);
             if(d.NativeId is not null)args.AddRange(["--resume",d.NativeId]);
+            else if(d.ForkFrom is not null)args.AddRange(["--session-file",sessionFile?.Invoke(d.ForkFrom)??throw new InvalidOperationException("The linked chat no longer exists.")]);
             else args.AddRange(["--session-id",Guid.NewGuid().ToString("D")]);
             args.AddRange(["--output-format","stream-json"]);
             if(scope?.Chat!=true)args.AddRange(["--prompt",instruction]);
@@ -408,6 +410,7 @@ internal sealed class InstalledCliNativeAdapter(string host,string? executable,s
         }
         var claudeArgs=new List<string>{"--permission-mode",d.AllowWorkspaceEdits?"acceptEdits":"plan","--allowedTools",ClaudeHuddleTools,"--print","--output-format","stream-json","--verbose"};
         if(IsConcreteModelId(modelId))claudeArgs.AddRange(["--model",modelId!]);
+        if(d.NativeId is null&&d.ForkFrom is not null)claudeArgs.AddRange(["--resume",d.ForkFrom,"--fork-session"]);
         if(d.NativeId is null)claudeArgs.AddRange(["--session-id",Guid.NewGuid().ToString("D")]);
         else claudeArgs.AddRange(["--resume",d.NativeId]);
         if(scope?.Chat!=true)claudeArgs.Add(instruction);
@@ -452,7 +455,10 @@ internal sealed class InstalledCliNativeAdapter(string host,string? executable,s
         try
         {
             await Task.WhenAll(SendPrompt(),ReadOutput(),DiscardError(),process.WaitForExitAsync(timeout.Token));
-            return capture.Complete(process.ExitCode);
+            var result=capture.Complete(process.ExitCode);
+            // Without a copy, the next turn would write into the owner's original chat.
+            return d.NativeId is null&&d.ForkFrom is not null&&d.ForkFrom.Equals(result.NativeId,StringComparison.OrdinalIgnoreCase)
+                ?new(false,null,"The tool did not copy the linked chat."):result;
         }
         catch{try{if(!process.HasExited)process.Kill(true);}catch(InvalidOperationException){ }throw;}
     }

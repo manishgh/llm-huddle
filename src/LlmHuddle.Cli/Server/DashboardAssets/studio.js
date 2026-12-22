@@ -227,8 +227,8 @@ async function studioPage(version, projectId, huddleId) {
     goal.oninput=update;checks.forEach(c=>c.onchange=update);update();
     append(card,node('p','Selected agents can plan once connected. This uses no metered API budget. Work requires your approval.'),status,
       box('row',start,link('Project setup →','#new-project')));
-    return startPanel=box('welcome',askCard(),card,box('flowitem',icon('flow'),box('grow',node('strong','Already have agent chats?'),
-      small('Connect a registered chat to a project for direct messages.')),link('Connect chats','#connect-chats')));
+    return startPanel=box('welcome',askCard(),card,box('flowitem',icon('flow'),box('grow',node('strong','Already have chats in Codex, Claude or Gemini?'),
+      small('Link them as one project. The originals stay as they are.')),link('Link chats','#link-sessions')));
   }
 
   // Who is in this chat. The owner can change it at any time.
@@ -664,7 +664,7 @@ async function studioPage(version, projectId, huddleId) {
       const target=next.threads.find(t=>t.huddleId===huddleId&&t.projectId===projectId);
       if(huddleId&&!target){location.replace('#studio');return}
       const path=target&&roomPath(projectId,huddleId);
-      const full=force||tick%4===0||target?.updatedAtUtc!==h?.updatedAtUtc||target?.state!==h?.state;
+      const full=force||tick%4===0||target?.updatedAtUtc!==h?.updatedAtUtc||target?.lastEventSequence>h?.lastEventSequence||target?.state!==h?.state;
       const chat=target?.kind==='chat';
       const [people,value,historyData,statusData]=await Promise.all([
         !catalog.length||tick%10===0?api('/planning-participants'):null,

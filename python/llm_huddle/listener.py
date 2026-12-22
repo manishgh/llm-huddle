@@ -207,7 +207,7 @@ def listen(root, args):
                 if not needs(h):
                     continue
                 hid, rev = h["huddleId"], h["revision"]
-                conv = tool("huddle_plan_read", huddleId=hid)["conversation"]
+                conv = tool("huddle_plan_read", huddleId=hid, compact=False)["conversation"]
                 if not needs(conv["huddle"]) or conv["huddle"]["revision"] != rev:
                     continue
                 tracked = state["Huddles"]
@@ -240,7 +240,7 @@ def listen(root, args):
                 else:
                     tool("huddle_plan_delivery", **delivery, status="accepted", lease=receipt["lease"])
                     try:
-                        latest = tool("huddle_plan_read", huddleId=hid)["conversation"]["huddle"]
+                        latest = tool("huddle_plan_read", huddleId=hid, compact=False)["conversation"]["huddle"]
                         if needs(latest) and latest["revision"] == rev:
                             message = action.get("message")
                             if message and digest(message) not in checkpoint["Messages"]:

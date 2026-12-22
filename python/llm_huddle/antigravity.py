@@ -300,7 +300,7 @@ def recover_chat(store, connections, c, runtime, inbox, tool):
     if len(matches) != 1:
         return None
     native, hid, _, _ = matches.pop()
-    h = tool("huddle_plan_read", huddleId=hid)["conversation"]["huddle"]
+    h = tool("huddle_plan_read", huddleId=hid, compact=False)["conversation"]["huddle"]
     if h["projectId"] != c["projectId"] or not any(p["agentId"] == c["agentId"] for p in h["participants"]):
         return None
     with store.transaction("project-planning") as db:
@@ -433,7 +433,7 @@ def run_bridge(root, args):
                         hid, rev = h["huddleId"], h["revision"]
                         if h["projectId"] != project or args.huddle and hid != args.huddle:
                             continue
-                        conv = tool("huddle_plan_read", huddleId=hid)["conversation"]
+                        conv = tool("huddle_plan_read", huddleId=hid, compact=False)["conversation"]
                         if conv["huddle"]["projectId"] != project or not current():
                             continue
                         if (
@@ -551,7 +551,7 @@ def run_bridge(root, args):
                             continue
                         outcome = "uncertain"
                         try:
-                            latest = tool("huddle_plan_read", huddleId=hid)["conversation"]
+                            latest = tool("huddle_plan_read", huddleId=hid, compact=False)["conversation"]
                             if (
                                 not current()
                                 or latest["huddle"]["revision"] != rev

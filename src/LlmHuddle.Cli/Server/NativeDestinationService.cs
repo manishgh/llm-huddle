@@ -10,7 +10,7 @@ namespace LlmHuddle.Cli.Server;
 internal sealed record NativeHostInfo(string Host,string Label,bool Available,bool CanCreate,bool CanResume,string Detail,bool CanRequestWorkspaceEdits=false);
 internal sealed record NativeChatChoice(string NativeId,string Label,string? Title=null,string? Summary=null,DateTimeOffset? LastActiveUtc=null,string Provenance="verified-native-session",string? Preview=null,string? DescriptionKind=null);
 internal sealed record NativeDispatchScope(string ProjectId,string HuddleId,string AgentId,int Revision,string? ModelId=null,bool Chat=false);
-internal sealed record NativeDispatchResult(bool Success,string? NativeId,string Detail,string? Reply=null,bool ReplyTruncated=false);
+internal sealed record NativeDispatchResult(bool Success,string? NativeId,string Detail,string? Reply=null,bool ReplyTruncated=false){public TurnUsage? Usage{get;init;}}
 internal interface INativeHostAdapter
 {
     NativeHostInfo Info {get;}
@@ -198,11 +198,11 @@ internal sealed partial class NativeDestinationService(NativeDestinationStore de
                     ()=>adapter.DispatchAsync(new(project,huddle,destination.AgentId,plan.Revision,modelId),destination,instruction,ct),currentDefaults);
             });
             var result=await task;
-            if(result.NativeId is null&&destination.Mode=="new")result=new(false,null,"Native conversation ID was not confirmed; inspect native host. No further creation will be attempted.");
+            if(result.NativeId is null&&destination.Mode=="new")result=new(false,null,"Native conversation ID was not confirmed; inspect native host. No further creation will be attempted."){Usage=result.Usage};
             if(result.NativeId is not null&&destination.NativeId is not null&&(!Guid.TryParse(result.NativeId,out var returned)||!Guid.TryParse(destination.NativeId,out var requested)||returned!=requested))
-                result=new(false,destination.NativeId,"Native host returned a different session ID; requested binding retained. Inspect native host.");
+                result=new(false,destination.NativeId,"Native host returned a different session ID; requested binding retained. Inspect native host."){Usage=result.Usage};
             destinations.Complete(project,huddle,destination.AgentId,plan.Revision,generation,result.Success?"completed":"failed",result.Detail,result.NativeId,
-                result.Success?result.Reply:null,result.ReplyTruncated);
+                result.Success?result.Reply:null,result.ReplyTruncated,result.Usage);
             FlushReplies();
         }
         catch(OperationCanceledException){destinations.Complete(project,huddle,destination.AgentId,plan.Revision,generation,"uncertain","Dispatch interrupted; inspect native host before any further action.");throw;}
@@ -265,9 +265,9 @@ internal sealed partial class NativeDestinationService(NativeDestinationStore de
             });
             var result=await task;
             if(result.NativeId is not null&&(!Guid.TryParse(result.NativeId,out var returned)||!Guid.TryParse(destination.NativeId,out var requested)||returned!=requested))
-                result=new(false,destination.NativeId,"Native host returned a different session ID on follow-up; retained bound session.");
+                result=new(false,destination.NativeId,"Native host returned a different session ID on follow-up; retained bound session."){Usage=result.Usage};
             destinations.CompleteFollowUp(project,huddle,destination.AgentId,plan.Revision,targetSequence,generation,result.Success?"completed":"failed",result.Detail,destination.NativeId,
-                result.Success?result.Reply:null,result.ReplyTruncated);
+                result.Success?result.Reply:null,result.ReplyTruncated,result.Usage);
             FlushReplies();
         }
         catch(OperationCanceledException){destinations.CompleteFollowUp(project,huddle,destination.AgentId,plan.Revision,targetSequence,generation,"uncertain","Follow-up dispatch interrupted; inspect native host before any further action.");throw;}
@@ -376,9 +376,10 @@ internal sealed class InstalledCliNativeAdapter(string host,string? executable,s
             if(choice is not null)yield return choice;
         }
     }
+    internal static readonly string[] UnusedInChat=["apps","plugins","browser_use","computer_use","image_generation","multi_agent","goals","tool_suggest",
+        "skill_mcp_dependency_install","workspace_dependencies"];
     // A --print turn cannot ask for permission, so every other call that needs approval is refused.
-    private static readonly string ClaudeHuddleTools=string.Join(',',new[]{"huddle_plan_inbox","huddle_plan_read","huddle_plan_discuss","huddle_plan_step","huddle_plan_receipt",
-        "huddle_plan_review","huddle_plan_checkpoint","huddle_blackboard_get","huddle_blackboard_put"}.Select(tool=>"mcp__llm-huddle__"+tool));
+    private static readonly string ClaudeHuddleTools=string.Join(',',LlmHuddle.Cli.Security.AgentToolPolicy.WorkTools.Select(tool=>"mcp__llm-huddle__"+tool));
     internal IReadOnlyList<string> Arguments(NativeDestination d,string instruction,NativeDispatchScope? scope=null)
     {
         var modelId = scope?.ModelId;
@@ -388,6 +389,9 @@ internal sealed class InstalledCliNativeAdapter(string host,string? executable,s
             // Codex refuses to start outside a Git repository. Reading there is safe; editing still needs a repository.
             if(!d.AllowWorkspaceEdits)args.Add("--skip-git-repo-check");
             if(IsConcreteModelId(modelId))args.AddRange(["--model",modelId!]);
+            // Codex sends the definitions of every enabled feature with each request. A read-only answer needs none of these,
+            // and leaving them out saves over a third of the input of a short turn. Approved work keeps the owner's full setup.
+            if(scope?.Chat==true)foreach(var feature in UnusedInChat)args.AddRange(["-c",$"features.{feature}=false"]);
             if(scope is not null && scope.AgentId==d.AgentId && d.Host==host &&
                 allowsProgress?.Invoke(scope.ProjectId,d.AgentId,d.WorkspacePath)==true)
                 args.AddRange(["-c","mcp_servers.llm-huddle.tools.huddle_plan_discuss.approval_mode=\"approve\""]);
@@ -413,7 +417,9 @@ internal sealed class InstalledCliNativeAdapter(string host,string? executable,s
         if(d.NativeId is null&&d.ForkFrom is not null)claudeArgs.AddRange(["--resume",d.ForkFrom,"--fork-session"]);
         if(d.NativeId is null)claudeArgs.AddRange(["--session-id",Guid.NewGuid().ToString("D")]);
         else claudeArgs.AddRange(["--resume",d.NativeId]);
-        if(scope?.Chat!=true)claudeArgs.Add(instruction);
+        // A chat answer needs no MCP servers, and their tool definitions would be sent with every request.
+        if(scope?.Chat==true)claudeArgs.Add("--strict-mcp-config");
+        else claudeArgs.Add(instruction);
         return claudeArgs;
     }
     public async Task<NativeDispatchResult> DispatchAsync(NativeDispatchScope scope,NativeDestination d,string instruction,CancellationToken ct)
@@ -427,7 +433,10 @@ internal sealed class InstalledCliNativeAdapter(string host,string? executable,s
         var allowed=new HashSet<string>(["PATH","SystemRoot","WINDIR","COMSPEC","PATHEXT","TEMP","TMP","TMPDIR","HOME","USERPROFILE","APPDATA","LOCALAPPDATA",
             "XDG_CONFIG_HOME","XDG_DATA_HOME","XDG_CACHE_HOME","LANG","LC_ALL","LC_CTYPE","USER","LOGNAME","CODEX_HOME","CLAUDE_CONFIG_DIR","GEMINI_CONFIG_DIR"],StringComparer.OrdinalIgnoreCase);
         foreach(var key in start.Environment.Keys.Where(k=>!allowed.Contains(k)).ToArray())start.Environment.Remove(key);
-        foreach(var (key,value) in credentials?.For(host,scope.AgentId,LlmHuddle.Cli.Security.AgentLaunchCredentials.Turn)??new Dictionary<string,string>())start.Environment[key]=value;
+        foreach(var (key,value) in credentials?.For(host,scope.AgentId,LlmHuddle.Cli.Security.AgentLaunchCredentials.Turn,
+            scope.Chat?LlmHuddle.Cli.Security.AgentToolSet.Chat:LlmHuddle.Cli.Security.AgentToolSet.Work)??new Dictionary<string,string>())start.Environment[key]=value;
+        var continued=d.NativeId??d.ForkFrom;
+        var before=host!="codex"?null:continued is null?new TurnUsage(0,0,0,0):CodexSessionUsage.Total(sessionRoot,continued);
         using var process=Process.Start(start)??throw new IOException("Native process unavailable.");
         // Chat text goes through standard input: command lines are visible to other processes and limited in length.
         // Written while output is read, so neither side can block the other.
@@ -456,9 +465,10 @@ internal sealed class InstalledCliNativeAdapter(string host,string? executable,s
         {
             await Task.WhenAll(SendPrompt(),ReadOutput(),DiscardError(),process.WaitForExitAsync(timeout.Token));
             var result=capture.Complete(process.ExitCode);
+            if(host=="codex")result=result with {Usage=before is null?null:result.Usage?.Since(before)};
             // Without a copy, the next turn would write into the owner's original chat.
             return d.NativeId is null&&d.ForkFrom is not null&&d.ForkFrom.Equals(result.NativeId,StringComparison.OrdinalIgnoreCase)
-                ?new(false,null,"The tool did not copy the linked chat."):result;
+                ?new(false,null,"The tool did not copy the linked chat."){Usage=result.Usage}:result;
         }
         catch{try{if(!process.HasExited)process.Kill(true);}catch(InvalidOperationException){ }throw;}
     }

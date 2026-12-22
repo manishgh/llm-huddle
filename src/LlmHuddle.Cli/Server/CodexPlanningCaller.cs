@@ -46,7 +46,7 @@ internal sealed class CodexPlanningCaller : INativePlanningCaller
         try
         {
             var schema = Path.Combine(neutral.FullName, "reply.schema.json");
-            await File.WriteAllTextAsync(schema, """{"type":"object","properties":{"action":{"type":"string","enum":["propose","accept","discuss"]},"role":{"type":"string"},"contribution":{"type":"string"},"message":{"type":"string"}},"required":["action","role","contribution","message"],"additionalProperties":false}""", ct);
+            await File.WriteAllTextAsync(schema, """{"type":"object","properties":{"action":{"type":"string","enum":["propose","draft","accept","discuss"]},"role":{"type":"string"},"contribution":{"type":"string"},"message":{"type":"string"},"roles":{"type":"array","items":{"type":"object","properties":{"agentId":{"type":"string"},"role":{"type":"string"},"contribution":{"type":"string"}},"required":["agentId","role","contribution"],"additionalProperties":false}}},"required":["action","role","contribution","message","roles"],"additionalProperties":false}""", ct);
             var start = new ProcessStartInfo(_executable) { WorkingDirectory = neutral.FullName, UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true }.WithUtf8Streams();
             foreach (var arg in _prefix.Concat(Arguments(schema, modelId))) start.ArgumentList.Add(arg);
             var allowed = new HashSet<string>(["PATH", "SystemRoot", "WINDIR", "COMSPEC", "PATHEXT", "TEMP", "TMP", "TMPDIR", "HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "LANG", "LC_ALL", "LC_CTYPE", "USER", "LOGNAME", "CODEX_HOME"], StringComparer.OrdinalIgnoreCase);
@@ -70,8 +70,8 @@ internal sealed class CodexPlanningCaller : INativePlanningCaller
                 await process.StandardInput.WriteAsync(input.AsMemory(), ct); process.StandardInput.Close();
                 await Task.WhenAll(output, error, process.WaitForExitAsync(ct)); var result = capture.Complete(process.ExitCode);
                 return result.Success && !result.ReplyTruncated && result.Reply is not null
-                    ? new(true, result.Reply, "Native structured planning reply received.")
-                    : new(false, null, "Native CLI did not return a confirmed bounded final planning reply; no fallback account/provider was used.");
+                    ? new NativePlanningReply(true, result.Reply, "Native structured planning reply received.") { Usage = result.Usage }
+                    : new(false, null, "Native CLI did not return a confirmed bounded final planning reply; no fallback account/provider was used.") { Usage = result.Usage };
             }
             catch { try { if (!process.HasExited) { process.Kill(true); await process.WaitForExitAsync(CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(5)); } } catch (InvalidOperationException) { } throw; }
         }
@@ -131,8 +131,8 @@ internal sealed class ClaudePlanningCaller : INativePlanningCaller
                 await Task.WhenAll(output, error, process.WaitForExitAsync(ct));
                 var result = capture.Complete(process.ExitCode);
                 return result.Success && !result.ReplyTruncated && result.Reply is not null
-                    ? new(true, result.Reply, "Native structured planning reply received.")
-                    : new(false, null, "Native CLI did not return a confirmed bounded final planning reply.");
+                    ? new NativePlanningReply(true, result.Reply, "Native structured planning reply received.") { Usage = result.Usage }
+                    : new(false, null, "Native CLI did not return a confirmed bounded final planning reply.") { Usage = result.Usage };
             }
             catch { try { if (!process.HasExited) { process.Kill(true); await process.WaitForExitAsync(CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(5)); } } catch (InvalidOperationException) { } throw; }
         }
@@ -203,8 +203,8 @@ internal sealed class GeminiCliPlanningCaller : INativePlanningCaller
                 await Task.WhenAll(output, error, process.WaitForExitAsync(ct));
                 var result = capture.Complete(process.ExitCode);
                 return result.Success && !result.ReplyTruncated && result.Reply is not null
-                    ? new(true, result.Reply, "Native structured planning reply received.")
-                    : new(false, null, "Native CLI did not return a confirmed bounded final planning reply.");
+                    ? new NativePlanningReply(true, result.Reply, "Native structured planning reply received.") { Usage = result.Usage }
+                    : new(false, null, "Native CLI did not return a confirmed bounded final planning reply.") { Usage = result.Usage };
             }
             catch { try { if (!process.HasExited) { process.Kill(true); await process.WaitForExitAsync(CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(5)); } } catch (InvalidOperationException) { } throw; }
         }

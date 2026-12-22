@@ -94,6 +94,13 @@ internal static class PlanningHuddleEndpoints
         project.MapGet("/{huddleId}/deliveries", (string projectId, string huddleId, PlanningHuddleStore plans, NativeDestinationStore store) =>
             plans.Get(projectId, huddleId) is null ? Results.NotFound() : Results.Ok(new { items = store.History(projectId, huddleId) }));
 
+        project.MapGet("/{huddleId}/usage", (string projectId, string huddleId, PlanningHuddleStore plans, NativeDestinationStore store, ProjectPlanningConnectionStore planners) =>
+            plans.Get(projectId, huddleId) is null ? Results.NotFound() : Results.Ok(new
+            {
+                thread = AgentUsage.Merge(store.Usage(projectId, huddleId), planners.Usage(projectId, huddleId)),
+                project = AgentUsage.Merge(store.Usage(projectId, null), planners.Usage(projectId, null))
+            }));
+
         project.MapGet("/{huddleId}/destinations", async (string projectId, string huddleId, PlanningHuddleStore plans, NativeDestinationService service, CancellationToken ct) =>
             plans.Get(projectId, huddleId) is null ? Results.NotFound() : Results.Ok(new { items = await service.ListAsync(projectId, huddleId, ct), projectDefaults = service.ProjectDefaults(projectId, huddleId) }));
 

@@ -58,7 +58,7 @@ internal static class AntigravityPlanningBridge
                     await Tool("huddle_plan_inbox",new {},stop.Token);
                     await bridge.PollAsync(async (id,cancellation)=>
                     {
-                        var result=await Tool("huddle_plan_read",new {huddleId=id},cancellation);
+                        var result=await Tool("huddle_plan_read",new {huddleId=id,compact=false},cancellation);
                         return result.GetProperty("conversation").Deserialize<PlanningHuddleConversation>(HuddleJson.Options)!;
                     },(_,destination,instruction,cancellation)=>AntigravityDestinationHost.SendAsync(command,destination,instruction,cancellation),stop.Token);
                     await Task.Delay(TimeSpan.FromSeconds(5),stop.Token);
@@ -75,7 +75,7 @@ internal static class AntigravityPlanningBridge
                 var found=AntigravityPlanningRecovery.Find(data,binding,claim,receipts,DateTimeOffset.UtcNow,
                     allowLegacy:!store.NativeChatUsesCorrelation(binding.ConnectionId,binding.Generation,claim));
                 if(found is null)return null;
-                var authenticated=await Tool("huddle_plan_read",new {huddleId=found.Receipt.HuddleId},cancellation);
+                var authenticated=await Tool("huddle_plan_read",new {huddleId=found.Receipt.HuddleId,compact=false},cancellation);
                 var conversation=authenticated.GetProperty("conversation").Deserialize<PlanningHuddleConversation>(HuddleJson.Options)!;
                 if(conversation.Huddle.ProjectId!=binding.ProjectId||!conversation.Huddle.Participants.Any(p=>p.AgentId==agent)||!Active(store,binding))return null;
                 return store.RecoverNativeChat(binding.ConnectionId,binding.Generation,claim,found.NativeId)?found.NativeId:null;
@@ -164,7 +164,7 @@ internal static class AntigravityPlanningBridge
                         candidate.State is not (PlanningHuddleState.Planning or PlanningHuddleState.ChangesRequested))continue;
                     async Task<PlanningHuddleConversation> Read()
                     {
-                        var result=await tool("huddle_plan_read",new {huddleId=candidate.HuddleId},ct);
+                        var result=await tool("huddle_plan_read",new {huddleId=candidate.HuddleId,compact=false},ct);
                         return result.GetProperty("conversation").Deserialize<PlanningHuddleConversation>(HuddleJson.Options)!;
                     }
                     var plan=await Read();

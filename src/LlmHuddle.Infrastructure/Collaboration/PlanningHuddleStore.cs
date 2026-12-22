@@ -41,6 +41,8 @@ public sealed record PlanningHuddle(string HuddleId, string ProjectId, string Go
 }
 public sealed record PlanningHuddleEvent(long Sequence, string EventId, string HuddleId, int Revision,
     PlanningActorKind ActorKind, string ActorId, string Kind, string? Message, string? DataJson, DateTimeOffset CreatedAtUtc);
+/// <summary>One participant's part in a plan that the leader drafts.</summary>
+public sealed record PlannedRole(string AgentId, string Role, string Contribution);
 public sealed record PlanningHuddleConversation(PlanningHuddle Huddle, IReadOnlyList<PlanningHuddleEvent> Events);
 
 /// <summary>Goal-first planning among 2–8 authenticated agent identities. The host verifies participant IDs
@@ -275,6 +277,38 @@ public sealed partial class PlanningHuddleStore
             huddle = Replace(huddle, current); Save(db, tx, huddle);
             huddle = Event(db, tx, huddle, PlanningActorKind.Agent, agentId, "plan.role_proposed", null, PlanData(huddle));
             return huddle;
+        });
+    }
+    /// <summary>Lets the leader propose a role for everyone in one revision instead of one revision per participant.
+    /// A role that its participant already proposed is kept, and everyone but the leader still has to accept.</summary>
+    public PlanningHuddle DraftPlan(string agentId, string huddleId, int expectedRevision, IReadOnlyList<PlannedRole> roles, string requestId)
+    {
+        agentId = Agent(agentId);
+        if (roles is not { Count: >= 1 and <= MaxParticipants }) throw new ArgumentException("Give one role per participant.");
+        roles = roles.Select(r => r with { AgentId = Agent(r.AgentId) }).ToArray();
+        foreach (var r in roles) { Text(r.Role, 256); Text(r.Contribution, 8000); }
+        if (roles.Select(r => r.AgentId).Distinct(StringComparer.Ordinal).Count() != roles.Count) throw new ArgumentException("Give one role per participant.");
+        return Change("agent.draft_plan", requestId, new { agentId, huddleId, expectedRevision, roles }, (db, tx) =>
+        {
+            var huddle = Participant(db, tx, agentId, huddleId); RequirePlanning(huddle); Revision(huddle, expectedRevision);
+            if (huddle.LeaderAgentId != agentId) throw new InvalidOperationException("Only the leader can draft the whole plan.");
+            Budget(huddle.Participants.Single(p => p.AgentId == agentId));
+            if (roles.Any(r => huddle.Participants.All(p => p.AgentId != r.AgentId))) throw new ArgumentException("Choose only selected participants.");
+            if (huddle.Participants.Any(p => (p.AgentId == agentId || p.Role is null) && roles.All(r => r.AgentId != p.AgentId)))
+                throw new ArgumentException("Include your own role and one for each participant without a role.");
+            huddle = NewRevision(huddle);
+            huddle = huddle with
+            {
+                Participants = huddle.Participants.Select(p =>
+                {
+                    if (p.AgentId != agentId && p.Role is not null) return p;
+                    var planned = roles.Single(r => r.AgentId == p.AgentId);
+                    p = p with { Role = planned.Role, Contribution = planned.Contribution };
+                    return p.AgentId == agentId ? p with { AcceptedRevision = huddle.Revision, ProposalCount = p.ProposalCount + 1, LastActiveUtc = _clock.GetUtcNow() } : p;
+                }).ToArray()
+            };
+            Save(db, tx, huddle);
+            return Event(db, tx, huddle, PlanningActorKind.Agent, agentId, "plan.role_proposed", "Drafted the plan for everyone.", PlanData(huddle));
         });
     }
     public PlanningHuddle Accept(string agentId, string huddleId, int expectedRevision, string requestId)

@@ -53,6 +53,9 @@ Codex answers through Huddle's planning runner once its planning connection is o
 ### Add an API planner (no host app)
 Set `OPENAI_API_KEY`, `ANTHROPIC_API_KEY` or `GEMINI_API_KEY` in the environment that runs `serve`, then restart it. `api-openai`, `api-anthropic` or `api-gemini` appears in **New thread**. Give the thread a planning budget that covers at least one call per API planner. API planners only discuss and accept; they never run work. [Optional configuration](getting-started.md#6-optional-configuration)
 
+### See and reduce token use
+Open a thread's **Usage** tab. It shows each agent's input, how much of it came from the provider's cache, and its output. Address one agent with @ when you don't need everyone. For agents you connect yourself, add `?tools=threads` to the MCP address, and ask one of them to keep the blackboard entry `summary` current. [What a chat costs](start-a-huddle.md#what-a-chat-costs)
+
 ### Renew an expired agent credential
 Run `agent-token` again for the same agent ID and update the host's secret. Tokens last 30 days.
 

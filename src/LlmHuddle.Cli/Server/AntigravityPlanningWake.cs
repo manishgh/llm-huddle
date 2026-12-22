@@ -83,7 +83,7 @@ internal static class AntigravityPlanningWake
                                     if(!destinations.List(projectId,pending.Huddle).Any(d=>d.AgentId==parts[1]))continue;
                                     await destinationHost.ProcessOnceAsync(projectId,pending.Huddle,parts[1],nativeWorkspace!,destinations,async ct=>
                                     {
-                                        var response=await Tool("huddle_plan_read",new {huddleId=pending.Huddle},ct);
+                                        var response=await Tool("huddle_plan_read",new {huddleId=pending.Huddle,compact=false},ct);
                                         return HuddleJson.Deserialize<PlanningHuddleConversation>(response.GetProperty("conversation").GetRawText());
                                     },(_,destination,instruction,ct)=>AntigravityDestinationHost.SendAsync(executable,destination,instruction,ct),stop.Token,
                                     choice=>choice.Mode=="new"?allowNewChats:choice.NativeId==conversationId);
@@ -92,13 +92,13 @@ internal static class AntigravityPlanningWake
                             if (wakeOnApproval && !destinations.List(projectId,huddleId!).Any(d=>d.AgentId==parts[1]))
                                 await ProcessApprovalOnceAsync(parts[1], projectId, huddleId!, approvalLedger, async ct =>
                                 {
-                                    var response = await Tool("huddle_plan_read", new { huddleId }, ct);
+                                    var response = await Tool("huddle_plan_read", new { huddleId,compact=false}, ct);
                                     return HuddleJson.Deserialize<PlanningHuddleConversation>(response.GetProperty("conversation").GetRawText());
                                 }, async (message, ct) =>
                                 {
                                     async Task<PlanningHuddle> ReadApproved(CancellationToken token)
                                     {
-                                        var read=await Tool("huddle_plan_read",new {huddleId},token);
+                                        var read=await Tool("huddle_plan_read",new {huddleId,compact=false},token);
                                         return HuddleJson.Deserialize<PlanningHuddleConversation>(read.GetProperty("conversation").GetRawText()).Huddle;
                                     }
                                     var current=await ReadApproved(ct);var revision=current.Revision;
@@ -134,7 +134,7 @@ internal static class AntigravityPlanningWake
                                 if (!Guid.TryParseExact(id, "N", out _)) continue;
                                 async Task<PlanningHuddleConversation> Read(CancellationToken ct)
                                 {
-                                    var read = await Tool("huddle_plan_read", new { huddleId = id }, ct);
+                                    var read = await Tool("huddle_plan_read", new { huddleId = id,compact=false}, ct);
                                     return HuddleJson.Deserialize<PlanningHuddleConversation>(read.GetProperty("conversation").GetRawText());
                                 }
                                 async Task<bool> SendPlanning(string message,CancellationToken ct)

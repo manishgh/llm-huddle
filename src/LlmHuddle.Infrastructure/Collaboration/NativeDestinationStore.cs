@@ -14,7 +14,8 @@ public sealed record NativeDestination(string AgentId, string Host, string Mode,
   [System.Text.Json.Serialization.JsonIgnore] public string SessionFolder=>RunFolder??WorkspacePath; }
 public sealed record NativeDelivery(string ProjectId,string HuddleId,string AgentId,string Host,int Revision,
     string Status,string Detail,string? NativeId,DateTimeOffset? ClaimedAtUtc,DateTimeOffset? CompletedAtUtc,
-    bool ReplyRecorded,string? Reply,bool ReplyTruncated,string ReceiptId,long? TargetSequence=null);
+    bool ReplyRecorded,string? Reply,bool ReplyTruncated,string ReceiptId,long? TargetSequence=null)
+{ [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] public TurnUsage? Usage {get;init;} }
 /// <summary>Workspace-local selections and fenced, at-most-once attempt receipts. No native transcript is copied.</summary>
 public sealed partial class NativeDestinationStore
 {
@@ -140,7 +141,7 @@ public sealed partial class NativeDestinationStore
         cmd.CommandText="UPDATE native_destinations SET value=$v WHERE project=$p AND huddle=$h AND agent=$a AND generation=$g";
         cmd.Parameters.AddWithValue("$v",JsonSerializer.Serialize(value with {Status="dispatching",Detail="Approved revision dispatch claimed; awaiting native host result.",DispatchedRevision=revision,DispatchedSequence=threadSequence,RunFolder=runFolder??value.RunFolder}));cmd.ExecuteNonQuery();tx.Commit();return generation;
     }
-    public void Complete(string project,string huddle,string agent,int revision,string generation,string status,string detail,string? nativeId=null,string? reply=null,bool replyTruncated=false)
+    public void Complete(string project,string huddle,string agent,int revision,string generation,string status,string detail,string? nativeId=null,string? reply=null,bool replyTruncated=false,TurnUsage? usage=null)
     {
         using var db=Open();using var tx=db.BeginTransaction(deferred:false);using var cmd=db.CreateCommand();cmd.Transaction=tx;
         cmd.CommandText="SELECT value FROM native_destinations WHERE project=$p AND huddle=$h AND agent=$a AND generation=$g";
@@ -156,7 +157,7 @@ public sealed partial class NativeDestinationStore
         if(reply is {Length:>8000}){reply=reply[..8000];replyTruncated=true;}
         if(previous is not null)
         {
-            var completed=previous with {Status=status,Detail=detail,NativeId=nativeId??value.NativeId,CompletedAtUtc=DateTimeOffset.UtcNow,Reply=reply,ReplyTruncated=reply is not null&&replyTruncated};
+            var completed=previous with {Status=status,Detail=detail,NativeId=nativeId??value.NativeId,CompletedAtUtc=DateTimeOffset.UtcNow,Reply=reply,ReplyTruncated=reply is not null&&replyTruncated,Usage=usage};
             cmd.CommandText="UPDATE native_delivery_receipts SET value=$receipt WHERE project=$p AND huddle=$h AND agent=$a AND revision=$rev AND generation=$g";
             cmd.Parameters.AddWithValue("$receipt",JsonSerializer.Serialize(completed));cmd.ExecuteNonQuery();
         }
@@ -239,7 +240,7 @@ public sealed partial class NativeDestinationStore
     }
 
     public void CompleteFollowUp(string project, string huddle, string agent, int revision, long targetSequence, string generation,
-        string status, string detail, string? nativeId = null, string? reply = null, bool replyTruncated = false)
+        string status, string detail, string? nativeId = null, string? reply = null, bool replyTruncated = false, TurnUsage? usage = null)
     {
         using var db = Open();
         using var tx = db.BeginTransaction(deferred: false);
@@ -271,6 +272,7 @@ public sealed partial class NativeDestinationStore
             CompletedAtUtc = DateTimeOffset.UtcNow,
             Reply = reply,
             ReplyTruncated = reply is not null && replyTruncated,
+            Usage = usage,
             TargetSequence = previous.TargetSequence ?? targetSequence
         };
         var destStatus = status == "uncertain" ? "uncertain" : "completed";

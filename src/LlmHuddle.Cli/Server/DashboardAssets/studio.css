@@ -24,6 +24,11 @@
 #studio .project svg{color:var(--lav);width:18px;height:18px}
 #studio small,#studio time{display:block;color:var(--dim);font-size:11px;font-weight:400;line-height:1.45}
 #studio .project small{color:#c0bbdc;margin-top:1px}
+#studio a.project{display:flex;align-items:center;flex:1}
+#studio .selection>.row{gap:4px;margin:3px 0}
+#studio .gear{padding:8px;border-radius:7px;color:var(--dim)}
+#studio .gear:hover{background:#292932;color:var(--fg)}
+#studio .selection .thread{padding-left:18px}
 #studio .agent,#studio .plug{width:100%;border-radius:7px;gap:10px;padding:8px 6px;font-weight:500}
 #studio .agent:hover,#studio .plug:hover,#studio .agent[aria-pressed=true],#studio .plug[aria-pressed=true],#studio .plug[aria-current]{background:#292932}
 #studio .plug{font-size:12px;color:#dfdee8;padding:9px 7px}

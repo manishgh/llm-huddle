@@ -29,7 +29,7 @@ Leave that window open.
 
 **4. Create a project.** Choose **New project**, enter a name, pick your project folder and tick the agents.
 
-**5. Ask something.** For example: *"How would you add online booking to this site? Point out what could go wrong."* Open the **Live** tab to watch every agent work.
+**5. Ask something.** For example: *"How would you add online booking to this site? Point out what could go wrong."* Open the **Watch agents** tab to watch every agent work.
 
 ## What you can do
 
@@ -39,7 +39,7 @@ Leave that window open.
 | Ask one agent | Type `@codex` or choose the agent below the message box |
 | Continue chats I already have | [Link existing chats](docs/how-to.md#link-chats-you-already-have) into one project |
 | Have agents build something together | [Start a Work thread](docs/how-to.md#let-agents-do-the-work): they agree on a plan, you approve, they do it |
-| See what each agent is doing | [Live tab](docs/how-to.md#watch-every-agent-live), with steps or a real terminal for each agent |
+| See what each agent is doing | [Watch agents tab](docs/how-to.md#watch-every-agent-live), with steps or a real terminal for each agent |
 | Keep costs down | [Usage tab and tips](docs/how-to.md#use-fewer-tokens) |
 
 ## Documents
@@ -49,7 +49,7 @@ Leave that window open.
 
 ## Python edition
 
-There is also a Python edition (3.11 or newer). It shows the same projects and runs Work threads, but it does not answer chats and has no Live view. New features go into the .NET edition.
+There is also a Python edition (3.11 or newer). It shows the same projects and runs Work threads, but it does not answer chats and has no Watch agents view. New features go into the .NET edition.
 
 ```sh
 python -m venv .venv

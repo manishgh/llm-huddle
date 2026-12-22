@@ -40,7 +40,7 @@ Four rules explain most of the design:
 | Change | Open |
 | --- | --- |
 | The thread page, tabs, message box | `DashboardAssets/studio.js`, `studio.css` |
-| The Live tab | `DashboardAssets/live.js`, `Server/LiveEndpoints.cs`, `Server/AgentActivity.cs` |
+| The Watch agents tab | `DashboardAssets/live.js`, `Server/LiveEndpoints.cs`, `Server/AgentActivity.cs` |
 | Home, sidebar, Trash | `DashboardAssets/dashboard.js`, `dashboard.css` |
 | New project, linking chats | `DashboardAssets/native-projects.js`, `Server/ProjectTeam.cs`, `Server/SessionLinks.cs` |
 | New Work thread, plan, approval page | `DashboardAssets/planning-huddles.js` |
@@ -71,7 +71,7 @@ sequenceDiagram
   You->>Huddle: "What could go wrong?"
   Huddle->>Huddle: Save the message, claim one turn per agent
   Huddle->>Agent: Start read-only, with the unread messages
-  Agent-->>Huddle: Steps (shown in Live)
+  Agent-->>Huddle: Steps (shown in Watch agents)
   Agent-->>Huddle: Final answer (saved in the thread)
   Huddle->>Huddle: @claude mentioned? Start a turn for Claude
 ```

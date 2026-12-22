@@ -6,13 +6,15 @@ const node=(tag,text,cls)=>{const n=document.createElement(tag);if(text!==undefi
 const append=(parent,...children)=>{children.filter(Boolean).forEach(c=>parent.append(c));return parent};
 const date=value=>value?new Date(value).toLocaleString():'';
 const fragment=(...parts)=>'#'+parts.map(encodeURIComponent).join('/');
+// Opening a project shows its conversations. Its settings have their own page.
+const projectHome=id=>studioEnabled?fragment('studio',id):fragment('project',id);
 $('skip').onclick=event=>{event.preventDefault();$('main').focus()};
 const notice=message=>{$('notice').textContent=message||''};
 function empty(parent,text){parent.append(node('div',text,'empty'))}
 async function api(path,options={}){const response=await fetch('/api/operator'+path,{...options,cache:'no-store',credentials:'same-origin',headers:{...desktopHeaders,'Content-Type':'application/json',...(options.headers||{})}});if(!response.ok){let message='Request failed ('+response.status+').';try{const body=await response.json();message=body.error||message}catch{}if(response.status===401){showSignedOut();throw new Error('Your sign-in session has ended. Sign in again with your Dashboard password.')}if(response.status===409&&path.endsWith('/decision'))message+=' Refresh the conversation and review its current terms before deciding.';throw new Error(message)}return response.json()}
 function showSignedOut(){workspaceStopRefresh();planningRefreshCleanup();managedPaneCleanup();signedIn=false;routeVersion++;$('dashboard-password').value='';$('remember-browser').checked=false;$('workspace').hidden=true;$('unlock').hidden=false;$('unlock-form').hidden=false;$('password-setup').hidden=true;$('setup-status').textContent='Sign in to continue.';$('lock').hidden=true;$('projects').replaceChildren();view.replaceChildren();$('operator-identity').textContent='';$('operator-identity').hidden=true;$('dashboard-password').focus()}
 let studioEnabled=false, studioOwner="";
-async function enterWorkspace(){signedIn=true;const status=await api('/status');studioEnabled=Boolean(status.studio)&&typeof studioPage==='function';studioOwner=status.operatorUserId;$('studio-link').hidden=!studioEnabled;$('operator-identity').hidden=localDesktop;$('operator-identity').textContent=localDesktop?'':'Password session: '+status.operatorUserId;$('unlock').hidden=true;$('workspace').hidden=false;$('lock').hidden=localDesktop;notice('');await loadProjects(0);await renderRoute();workspaceStartRefresh()}
+async function enterWorkspace(){signedIn=true;const status=await api('/status');studioEnabled=Boolean(status.studio)&&typeof studioPage==='function';studioOwner=status.operatorUserId;$('operator-identity').hidden=localDesktop;$('operator-identity').textContent=localDesktop?'':'Password session: '+status.operatorUserId;$('unlock').hidden=true;$('workspace').hidden=false;$('lock').hidden=localDesktop;notice('');await loadProjects(0);await renderRoute();workspaceStartRefresh()}
 async function checkSetup(){try{const session=await fetch('/api/dashboard/status',{headers:desktopHeaders,cache:'no-store',credentials:'same-origin'});if(!session.ok)throw new Error('Could not open the dashboard. Refresh to try again.');const state=await session.json();localDesktop=state.localDesktop===true;if(state.authenticated){await enterWorkspace();return}$('unlock').hidden=false;const response=await fetch('/api/dashboard/setup',{cache:'no-store',credentials:'same-origin'});if(!response.ok)throw new Error('Dashboard setup could not be checked. Refresh or check that the local server is running.');const setup=await response.json();$('setup-status').textContent=setup.configured?'Your Dashboard password is ready. Sign in below.':'Choose or generate a password to get started.';$('unlock-form').hidden=!setup.configured;$('password-setup').hidden=setup.configured;if(setup.configured)$('dashboard-password').focus()}catch(error){notice(error.message)}}
 $('check-setup').onclick=()=>checkSetup();
 $('open-setup').onclick=async()=>{const button=$('open-setup');button.disabled=true;try{const response=await fetch('/api/dashboard/setup/open',{method:'POST',cache:'no-store',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:'{}'});if(response.status===409){await checkSetup();return}if(!response.ok)throw new Error(response.status===503?'A desktop browser could not be opened on the server. Use the headless setup commands below.':response.status===429?'Setup was opened recently. Check the browser window on this computer, then try again shortly.':'Private setup could not be opened. Open this page on the server computer or use the headless commands.');$('pairing-status').textContent='A private setup window has opened on this computer. Finish there, then return here and choose “I finished setup · check again”. Your current conversation link stays in this tab.'}catch(error){$('pairing-status').textContent=error.message}finally{button.disabled=false}};
@@ -53,7 +55,7 @@ async function overviewPage(version) {
   const moreProjectsHint=node('p','Find more projects in the sidebar.','help');projectSection.append(moreProjectsHint);
   const updateProjects=snapshot=>{if(version!==routeVersion||!projectList.isConnected)return false;workspaceReconcileRows(projectList,snapshot.items,project=>project.projectId,
     ()=>{const link=node('a',undefined,'project-tile');append(link,node('small',undefined,'field-label'),node('strong'),node('p',undefined,'muted'));return link},
-    (link,project)=>{link.href=fragment('project',project.projectId);link.children[0].textContent=project.kind+(project.branch?' · '+project.branch:'');link.children[1].textContent=project.name;link.children[2].textContent=project.description||'Open project to view or start multi-model threads →'},
+    (link,project)=>{link.href=projectHome(project.projectId);link.children[0].textContent=project.kind+(project.branch?' · '+project.branch:'');link.children[1].textContent=project.name;link.children[2].textContent=project.description||'Open project to view or start multi-model threads →'},
     'No projects yet. Choose "+ New project" above, or projects appear here when a connected agent creates one.');moreProjectsHint.hidden=snapshot.nextOffset==null;return true};
   const attention=node('section',undefined,'inbox-preview'), pending=node('div');
   append(attention,node('h3','Invitations awaiting your decision'),pending);
@@ -135,10 +137,12 @@ async function projectPage(projectId,version) {
   const actions=node('div',undefined,'page-actions');
   const start=node('a','New thread','button-link primary-link');
   start.href=fragment('project',projectId,'start-huddle');
-  append(actions,start,top.children[1],trashButton(projectId,null,project.name));top.append(actions);
+  const open=node('a','Open conversations','button-link primary-link');open.href=projectHome(projectId);open.hidden=!studioEnabled;
+  if(studioEnabled)start.className='button-link';
+  append(actions,open,start,top.children[1],trashButton(projectId,null,project.name));top.append(actions);
   const pending=node('section'),history=node('details'),settings=node('div'),huddles=node('div'),team=node('div');
   pending.hidden=history.hidden=true;
-  append(view,node('p','Project','page-kind'),top,pending,team,huddles,settings,history);
+  append(view,node('p',studioEnabled?'Project settings':'Project','page-kind'),top,pending,team,huddles,settings,history);
   const hostLinks=node('div');top.append(hostLinks);
   function refreshProjectLinks(){
     const links=node('div');hostLinks.replaceChildren(links);
@@ -252,7 +256,7 @@ async function trashPage(version){
   }
 }
 async function renderRoute(clearNotice=true){if(!signedIn)return;workspaceClearProjectListUpdater();planningRefreshCleanup();managedPaneCleanup();const version=++routeVersion;if(clearNotice)notice('');view.replaceChildren();try{const parts=location.hash.slice(1).split('/').map(decodeURIComponent);
-$('studio-link').href=parts[0]==='project'&&parts[1]&&parts[2]==='huddle'&&parts[3]?fragment('project',parts[1],'huddle',parts[3]):'#studio';
+$('studio-link').hidden=!(studioEnabled&&parts[0]==='project'&&parts[2]==='huddle'&&parts[3]);if(!$('studio-link').hidden)$('studio-link').href=fragment('project',parts[1],'huddle',parts[3]);
 $('nav-start-huddle').href=parts[0]==='project'&&parts[1]?fragment('project',parts[1],'start-huddle'):'#start-huddle';
 const selected=parts[0]==='project'&&parts[1]?fragment('project',parts[1]):parts[0]==='new-project'?'#new-project':parts[0]==='start-huddle'?'#start-huddle':parts[0]==='connect-chats'?'#connect-chats':parts[0]==='sessions'?'#sessions':parts[0]==='inbox'?'#inbox':parts[0]==='trash'?'#trash':'#home';
 for(const link of $('workspace').querySelectorAll('aside a.nav-link')){

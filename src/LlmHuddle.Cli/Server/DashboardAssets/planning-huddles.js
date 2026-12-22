@@ -226,7 +226,7 @@ async function startPlanningHuddlePage(initialProjectId,version) {
     api('/planning-participants'),api('/native-hosts').catch(()=>({items:[]}))
   ]);
   if(version!==routeVersion)return;
-  if(initialProjectId){const back=node('a','← '+projects.items[0].name,'breadcrumb');back.href=fragment('project',initialProjectId);view.append(back)}
+  if(initialProjectId){const back=node('a','← '+projects.items[0].name,'breadcrumb');back.href=projectHome(initialProjectId);view.append(back)}
   view.append(heading('New thread','Chat: you ask, the agents answer straight away and change no files. Work: the agents agree on a plan, you approve it, then they edit files.',null));
   const projectField=node('div'),projectLabel=node('label','Project'),picker=node('select'),placeholder=node('option','Choose a project');
   picker.id='huddle-project';picker.required=true;projectLabel.setAttribute('for',picker.id);

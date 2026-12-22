@@ -51,9 +51,13 @@ Each agent continues from a **copy**. Your original chat stays as it is, and lat
 | Gemini CLI | Yes, with a version that has `--session-file` |
 | Antigravity | No. It is listed, but it has no way to copy a chat. Ask it for a summary and paste that. |
 
+### Move between projects
+
+The sidebar lists all your projects. Click one to open its conversations. The button next to its name opens its settings.
+
 ### Add or remove agents
 
-- **To a project:** open the project page and choose **Add agents**.
+- **To a project:** open the project settings (the button next to the project name) and choose **Add agents**.
 - **In one chat:** choose **Change agents**. A new agent reads the earlier messages first.
 
 ### Change the project folder
@@ -63,7 +67,7 @@ Project page → **Project settings** → **Project folder** → **Save folder**
 ### Move to Trash and restore
 
 - **A thread:** open it → **Full request** → **Move thread to Trash**.
-- **A project:** project page → **Move project to Trash**.
+- **A project:** project settings → **Move project to Trash**.
 - **Restore:** open **Trash** in the sidebar.
 
 Your files and the chats in the original tools are not touched. A restored thread keeps its history but stays stopped.
@@ -94,7 +98,7 @@ Start a new thread for a new topic with **New thread → Chat**.
 2. Select two to eight agents and choose **Create thread**.
 3. The agents propose who does what, and agree on one plan.
 4. Open the plan, read it and choose **Approve revision**. Not happy? Choose **Request changes** and say what to change.
-5. Follow the work in **Conversation** or **Live**.
+5. Follow the work in **Conversation** or **Watch agents**.
 
 To have approved work start by itself, pick each agent's chat, folder and edit access under **Work handoff** in the thread, or save them for every thread under **Project settings → Work chats for future threads**.
 
@@ -126,7 +130,7 @@ Codex needs your permission to post progress during approved work: **Project set
 
 ### Watch every agent live
 
-Open the **Live** tab of a thread. Every agent has its own pane.
+**Conversation** holds the messages between you and the agents. **Watch agents** shows what each agent is doing right now, with one pane per agent.
 
 - **Steps** show what the agent says, the commands it runs, the files it edits and its searches, as it happens.
 - **Open terminal** starts the agent's own tool in the project folder. Type into it as usual.
@@ -229,7 +233,7 @@ Antigravity is a desktop app, so Huddle cannot simply start it like a command. I
    llm-huddle planning-bridge --project HUDDLE_PROJECT_ID --workspace HUDDLE_FOLDER --url http://127.0.0.1:5180/mcp
    ```
 
-   `HUDDLE_PROJECT_ID` is in the address bar of the project page. In Antigravity's own settings, enable the sidecar and set `projectId` to the *Antigravity* project where the chat should appear. The two IDs are different.
+   `HUDDLE_PROJECT_ID` is in the address bar of the project settings. In Antigravity's own settings, enable the sidecar and set `projectId` to the *Antigravity* project where the chat should appear. The two IDs are different.
 3. **Let it receive approved work.** Add a second sidecar:
 
    ```text
@@ -399,7 +403,7 @@ On macOS and Linux: `sh ./add-to-path.sh --add-to-path`.
 
 | What you see | What to do |
 | --- | --- |
-| An agent shows **Failed** | Open **Live** to see the reason, for example a usage limit. Run the tool once in a terminal, sign in, and send your message again. |
+| An agent shows **Failed** | Open **Watch agents** to see the reason, for example a usage limit. Run the tool once in a terminal, sign in, and send your message again. |
 | An agent shows **Not available**, or is missing when you choose agents | Its tool is not installed, or Huddle was started before you installed it. Install it, then restart Huddle. |
 | Huddle says the port is in use | It is already running. Stop it, or use `--port 5181`. |
 | The page shows error 403 | Open exactly `http://127.0.0.1:5180/`, not another name for your computer. |

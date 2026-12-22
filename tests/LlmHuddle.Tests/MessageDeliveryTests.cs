@@ -34,7 +34,7 @@ public sealed class MessageDeliveryTests : IDisposable
         public async Task Settle() { for (var i = 0; i < 24; i++) await Service.RunOnce(CancellationToken.None); }
     }
 
-    private async Task<Room> ApprovedRoom()
+    private async Task<Room> ApprovedRoom(bool withClaude = true)
     {
         var plans = new PlanningHuddleStore(Path.Combine(_root, "plans.db"));
         var destinations = new NativeDestinationStore(Path.Combine(_root, "destinations.db"));
@@ -49,7 +49,7 @@ public sealed class MessageDeliveryTests : IDisposable
         h = plans.ProposeRole("opus", h.HuddleId, h.Revision, "Review", "Review the API", Id());
         h = plans.Accept("astra", h.HuddleId, h.Revision, Id());
         await service.SelectAsync("project", h.HuddleId, "astra", "codex", "new", null, _root, Id(), CancellationToken.None);
-        await service.SelectAsync("project", h.HuddleId, "opus", "claude", "new", null, _root, Id(), CancellationToken.None);
+        if (withClaude) await service.SelectAsync("project", h.HuddleId, "opus", "claude", "new", null, _root, Id(), CancellationToken.None);
         h = plans.Approve("project", h.HuddleId, h.Revision, Id());
         return new(plans, h, destinations, service, codex, claude);
     }
@@ -79,13 +79,32 @@ public sealed class MessageDeliveryTests : IDisposable
     public async Task FinalAnswerThatNamesAPeerWakesThatPeerOnly()
     {
         var room = await ApprovedRoom();
-        room.Codex.Turn = turn => turn == 1 ? "API is ready. @opus please review it. Contact me@opus or @astra." : "Thanks.";
+        room.Codex.Turn = turn =>
+        {
+            if (turn != 1) return "Thanks.";
+            // Both agents start together. Opus must have started, or its first turn already includes this answer.
+            Assert.True(SpinWait.SpinUntil(() => { lock (room.Claude.Instructions) return room.Claude.Instructions.Count > 0; }, TimeSpan.FromSeconds(30)));
+            return "API is ready. @opus please review it. Contact me@opus or @astra.";
+        };
         await room.Settle();
         Assert.Equal(2, room.Claude.Instructions.Count);
         Assert.Single(room.Codex.Instructions);
         var reply = room.Plans.Get("project", room.Huddle.HuddleId)!.Events.First(e => e.Kind == "work.native_reply" && e.ActorId == "astra");
         using var data = JsonDocument.Parse(reply.DataJson!);
         Assert.Equal(["opus"], data.RootElement.GetProperty("mentions").EnumerateArray().Select(m => m.GetString()!));
+    }
+
+    [Fact]
+    public async Task AnAgentThatStartsAfterAPeerAnsweredGetsThatAnswerInItsFirstTurn()
+    {
+        var room = await ApprovedRoom(withClaude: false);
+        room.Codex.Turn = _ => "API is ready. @opus please review it.";
+        await room.Settle();
+        await room.Service.SelectAsync("project", room.Huddle.HuddleId, "opus", "claude", "new", null, _root, Id(), CancellationToken.None);
+        await room.Settle();
+        Assert.Single(room.Claude.Instructions);
+        var reply = room.Plans.Get("project", room.Huddle.HuddleId)!.Events.First(e => e.Kind == "work.native_reply" && e.ActorId == "astra");
+        Assert.True(room.Destinations.List("project", room.Huddle.HuddleId).Single(d => d.AgentId == "opus").DispatchedSequence >= reply.Sequence);
     }
 
     [Fact]

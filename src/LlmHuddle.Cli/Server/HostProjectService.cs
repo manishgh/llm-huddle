@@ -115,7 +115,7 @@ internal sealed class FolderHostProjectAdapter(string host,string label,string c
     }
     public Task<NativeHostProjectResult> CreateNativeAsync(HostProjectBinding binding,string displayName,CancellationToken ct)=>throw new InvalidOperationException("This host supports a folder-backed CLI project context, not automatic desktop project creation.");
 }
-internal sealed class AntigravityHostProjectAdapter(IManagedSessionManager sessions, bool? installedOverride=null):IHostProjectAdapter
+internal sealed class AntigravityHostProjectAdapter(IManagedSessionManager sessions, bool? installedOverride=null, AgentRegistry? agents=null):IHostProjectAdapter
 {
     public HostProjectCapability Capability
     {
@@ -137,7 +137,8 @@ internal sealed class AntigravityHostProjectAdapter(IManagedSessionManager sessi
         var purpose = existing ? NativeManagedLaunch.AntigravityChatResume : NativeManagedLaunch.AntigravityProjectNew;
         var projectId = existing ? null : AntigravityDesktopIndex.ExistingProject(binding.WorkspacePath, displayName);
         if (projectId != null) purpose = NativeManagedLaunch.AntigravityChatNew;
-        var session=await sessions.StartNativeAsync(Environment.UserName,purpose,binding.WorkspacePath,projectId ?? binding.SelectedThreadId,name,"host-project-"+binding.BindingId,ct:ct);
+        var session=await sessions.StartNativeAsync(Environment.UserName,purpose,binding.WorkspacePath,projectId ?? binding.SelectedThreadId,name,"host-project-"+binding.BindingId,ct:ct,
+            agentId:agents is null?null:await TerminalAgent.ResolveAsync(agents,"antigravity",null,ct));
         return new("opened",existing ? "Open the terminal to continue the selected chat." : "Antigravity CLI opened. Waiting for the default chat in Antigravity Desktop.",NativeProjectId:projectId,ManagedSessionId:session.SessionId);
     }
 }

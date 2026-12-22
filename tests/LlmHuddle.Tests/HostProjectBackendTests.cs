@@ -55,13 +55,13 @@ public sealed class HostProjectBackendTests:IDisposable
     private sealed class Sessions:IManagedSessionManager
     {
         public int Starts;public NativeManagedLaunch? Purpose;public string? Workspace;public string? NativeId;
-        public Task<ManagedSessionInfo> StartNativeAsync(string owner,NativeManagedLaunch purpose,string workspace,string? nativeId,string name,string requestId,int columns=100,int rows=30,CancellationToken ct=default)
+        public Task<ManagedSessionInfo> StartNativeAsync(string owner,NativeManagedLaunch purpose,string workspace,string? nativeId,string name,string requestId,int columns=100,int rows=30,CancellationToken ct=default,string? agentId=null)
         {Starts++;Purpose=purpose;Workspace=workspace;NativeId=nativeId;return Task.FromResult(new ManagedSessionInfo("fixture-agy-session",owner,"antigravity","Antigravity",name,workspace,ManagedSessionState.Running,columns,rows,123,null,DateTimeOffset.UtcNow,null,0,0));}
         public ValueTask DisposeAsync()=>ValueTask.CompletedTask;
         public Task<IReadOnlyList<ManagedProviderInfo>> ListProvidersAsync(string owner,CancellationToken ct=default)=>throw new NotSupportedException();
         public Task<IReadOnlyList<ManagedSessionInfo>> ListAsync(string owner,CancellationToken ct=default)=>throw new NotSupportedException();
         public Task<ManagedSessionInfo?> GetAsync(string owner,string id,CancellationToken ct=default)=>throw new NotSupportedException();
-        public Task<ManagedSessionInfo> StartAsync(string owner,string provider,string name,string request,int columns=100,int rows=30,CancellationToken ct=default)=>throw new NotSupportedException();
+        public Task<ManagedSessionInfo> StartAsync(string owner,string provider,string name,string request,int columns=100,int rows=30,CancellationToken ct=default,string? agentId=null)=>throw new NotSupportedException();
         public Task<ManagedSessionOutput> ReadOutputAsync(string owner,string id,long afterCursor=0,int maxCharacters=32768,CancellationToken ct=default)=>throw new NotSupportedException();
         public Task<ManagedSessionInfo> WriteInputAsync(string owner,string id,string input,string request,CancellationToken ct=default)=>throw new InvalidOperationException("Project startup must not submit any prompt or input.");
         public Task<ManagedSessionInfo> ResizeAsync(string owner,string id,int columns,int rows,CancellationToken ct=default)=>throw new NotSupportedException();

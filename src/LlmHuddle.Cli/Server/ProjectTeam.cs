@@ -1,0 +1,151 @@
+using System.Security.Cryptography;
+using System.Text;
+using LlmHuddle.Core.Collaboration;
+using LlmHuddle.Core.Configuration;
+using LlmHuddle.Core.Protocol;
+using LlmHuddle.Infrastructure.Collaboration;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace LlmHuddle.Cli.Server;
+
+internal sealed record TeamAgent(string Host, string? AgentId = null);
+internal sealed record TeamSetup(TeamAgent[] Agents, string RequestId, bool UseWorktrees = false, bool AllowWorkspaceEdits = false);
+internal sealed record TeamMember(string AgentId, string DisplayName, string Host, string Status, string Detail);
+internal sealed record ProjectTeamState(string? WorkspacePath, string WorkspaceMode, string? DefaultThreadId, IReadOnlyList<TeamMember> Agents, string? Warning = null);
+
+/// <summary>Puts the chosen LLMs into one project in a single step: agent identity, planning route, work folder and the "General" thread.
+/// Every part is safe to repeat, so a failed agent can be set up again without touching the others.</summary>
+internal sealed class ProjectTeam(NativeDestinationService native, NativeDestinationStore destinations, PlanningHuddleStore plans,
+    ProjectPlanningConnectionStore connections, AgentRegistry registry, WorkspaceConfig config)
+{
+    private static readonly Dictionary<string, (string AgentId, string Name, ModelFamily Family)> Known = new(StringComparer.Ordinal)
+    {
+        ["codex"] = ("codex", "Codex", ModelFamily.CodexGpt),
+        ["claude"] = ("claude", "Claude", ModelFamily.Claude),
+        ["gemini"] = ("gemini", "Gemini", ModelFamily.Gemini),
+        ["antigravity"] = ("gemini", "Gemini", ModelFamily.Gemini)
+    };
+    private string Root => Path.GetFullPath(config.ResolvedWorkspaceRoot ?? Environment.CurrentDirectory);
+
+    internal async Task<ProjectTeamState> SetUpAsync(string project, TeamSetup setup, CancellationToken ct)
+    {
+        if (!Guid.TryParse(setup.RequestId, out _)) throw new ArgumentException("Use a UUID request ID.");
+        if (setup.Agents is not { Length: >= 1 and <= PlanningHuddleStore.MaxParticipants }) throw new ArgumentException("Choose between one and eight agents.");
+        var folder = destinations.GetProjectWorkingFolder(project) ?? destinations.SetProjectWorkingFolder(project, Root)!;
+        string? warning = null;
+        if (setup.UseWorktrees && GitWorktrees.RepositoryRoot(folder) is null)
+            warning = "This folder is not a Git repository, so all agents share it. Run git init and make a first commit to use worktrees.";
+        destinations.SetProjectWorkspaceMode(project, setup.UseWorktrees && warning is null ? "worktree" : "auto");
+
+        var failures = new Dictionary<string, TeamMember>(StringComparer.Ordinal);
+        var members = new List<string>();
+        foreach (var choice in setup.Agents)
+        {
+            var id = choice.AgentId ?? (Known.TryGetValue(choice.Host, out var known) ? known.AgentId : choice.Host);
+            try
+            {
+                var agent = await RegisterAsync(choice, ct);
+                id = agent.AgentId;
+                if (members.Contains(id)) continue;
+                var cli = native.Hosts().FirstOrDefault(h => h.Host == (choice.Host == "antigravity" ? "gemini" : choice.Host));
+                if (cli is not { Available: true })
+                {
+                    failures[id] = new(id, agent.DisplayName, choice.Host, "waiting-for-host", "Its command-line tool is not installed on this computer.");
+                    if (choice.Host != "antigravity") continue;
+                }
+                if (!connections.List(project).Any(c => c.AgentId == id))
+                    connections.Set(project, id, PlanningHost(choice.Host), Root, true, onlyIfMissing: true);
+                if (cli is { Available: true } && destinations.CurrentProjectDefaults(project, [id]).Count == 0)
+                    await native.SetProjectWorkDestinationAsync(project, id, cli.Host, "new", null, folder, StepId(setup.RequestId, id), setup.AllowWorkspaceEdits, ct);
+                members.Add(id);
+            }
+            catch (Exception e) when (e is ArgumentException or InvalidOperationException)
+            {
+                failures[id] = new(id, id, choice.Host, "failed", e.Message);
+            }
+        }
+        if (members.Count > 0)
+        {
+            var general = plans.EnsureDefaultThread(project, members);
+            var everyone = general.Participants.Select(p => p.AgentId).Union(members, StringComparer.Ordinal).Take(PlanningHuddleStore.MaxParticipants).ToArray();
+            if (everyone.Length > general.Participants.Count)
+                plans.SetChatParticipants(project, general.HuddleId, everyone, StepId(setup.RequestId, "general"));
+        }
+        var state = await ReadAsync(project, ct);
+        return state with { Warning = warning, Agents = state.Agents.Where(a => !failures.ContainsKey(a.AgentId)).Concat(failures.Values).ToArray() };
+    }
+
+    internal async Task<ProjectTeamState> ReadAsync(string project, CancellationToken ct)
+    {
+        var general = plans.FindDefaultThread(project);
+        var names = (await registry.ListAgentsAsync(ct)).ToDictionary(a => a.AgentId, a => a.DisplayName, StringComparer.Ordinal);
+        var status = general is null ? [] : await native.ListAsync(project, general.HuddleId, ct);
+        return new(destinations.GetProjectWorkingFolder(project), destinations.GetProjectWorkspaceMode(project), general?.HuddleId,
+            status.Select(d => new TeamMember(d.AgentId, names.GetValueOrDefault(d.AgentId) ?? d.AgentId, d.Host, d.Status, d.Detail)).ToArray());
+    }
+
+    /// <summary>Lets the owner add an installed CLI as an agent. The CLI does not have to register itself first.</summary>
+    internal async Task<IReadOnlyList<string>> RegisterInstalledAsync(IReadOnlyList<string> agentIds, CancellationToken ct)
+    {
+        var registered = (await registry.ListAgentsAsync(ct)).Select(a => a.AgentId).ToHashSet(StringComparer.Ordinal);
+        foreach (var id in agentIds.Distinct(StringComparer.Ordinal).Where(id => !registered.Contains(id)))
+            await RegisterAsync(new(id, id), ct);
+        return agentIds;
+    }
+
+    private async Task<AgentRegistration> RegisterAsync(TeamAgent choice, CancellationToken ct)
+    {
+        if (!Known.TryGetValue(choice.Host, out var known))
+            throw new ArgumentException("Huddle cannot start this tool. Connect it through MCP and let it register itself.");
+        var id = choice.AgentId ?? known.AgentId;
+        var agents = await registry.ListAgentsAsync(ct);
+        var existing = agents.FirstOrDefault(a => a.AgentId == id);
+        if (existing is null && choice.AgentId is null)
+            existing = agents.Where(a => a.Family == known.Family && NativeDestinationService.SameFolder(a.WorkspaceRoot, Root)).ToArray() is [var only] ? only : null;
+        if (existing is not null)
+            return existing.Family == known.Family && NativeDestinationService.SameFolder(existing.WorkspaceRoot, Root) ? existing
+                : throw new InvalidOperationException("Another agent already uses this name.");
+        if (id != known.AgentId) throw new ArgumentException("This agent is not registered.");
+        var now = DateTimeOffset.UtcNow;
+        return await registry.UpsertAgentAsync(new(id, known.Name, known.Family, "default", BillingMode.SubscriptionCli, Root, now, now), ct);
+    }
+
+    // Google ships its CLI as "gemini" or, with Antigravity, as "agy".
+    private static string PlanningHost(string host) =>
+        host == "gemini" && InstalledCliNativeAdapter.ResolveInstalled("gemini") is null && InstalledCliNativeAdapter.ResolveInstalled("agy") is not null ? "agy" : host;
+
+    private static string StepId(string requestId, string step) =>
+        new Guid(SHA256.HashData(Encoding.UTF8.GetBytes("team:" + requestId + ":" + step))[..16]).ToString("D");
+}
+
+internal static class ProjectTeamEndpoints
+{
+    internal sealed record NewChat(string Title, string[] AgentIds, string RequestId);
+    internal sealed record ChatMembers(string[] AgentIds, string RequestId);
+
+    internal static void Map(WebApplication app)
+    {
+        var group = app.MapGroup("/api/operator/projects/{projectId}");
+        group.AddEndpointFilter(async (ctx, next) =>
+        {
+            var id = (string)ctx.HttpContext.Request.RouteValues["projectId"]!;
+            var projects = ctx.HttpContext.RequestServices.GetRequiredService<ICollaborationService>();
+            var project = (await projects.ListProjectsAsync(ct: ctx.HttpContext.RequestAborted)).FirstOrDefault(p => p.ProjectId == id);
+            if (project is null) return Results.NotFound(new { error = "Project not found." });
+            if (project.RequestedByUserId != Environment.UserName)
+                return Results.Json(new { error = "Only the requesting local owner can manage this project's agents." }, statusCode: 403);
+            try { return await next(ctx); }
+            catch (ArgumentException e) { return Results.BadRequest(new { error = e.Message }); }
+            catch (KeyNotFoundException) { return Results.NotFound(new { error = "Thread not found." }); }
+            catch (InvalidOperationException e) { return Results.Conflict(new { error = e.Message }); }
+        });
+        group.MapGet("/team", async (string projectId, ProjectTeam team, CancellationToken ct) => Results.Ok(await team.ReadAsync(projectId, ct)));
+        group.MapPost("/team", async (string projectId, TeamSetup body, ProjectTeam team, CancellationToken ct) => Results.Ok(await team.SetUpAsync(projectId, body, ct)));
+        group.MapPost("/chats", async (string projectId, NewChat body, ProjectTeam team, PlanningHuddleStore plans, CancellationToken ct) =>
+            Results.Ok(plans.CreateChat(projectId, body.Title, await team.RegisterInstalledAsync(body.AgentIds, ct), body.RequestId)));
+        group.MapPut("/chats/{threadId}/participants", async (string projectId, string threadId, ChatMembers body, ProjectTeam team, PlanningHuddleStore plans, CancellationToken ct) =>
+            Results.Ok(plans.SetChatParticipants(projectId, threadId, await team.RegisterInstalledAsync(body.AgentIds, ct), body.RequestId)));
+    }
+}

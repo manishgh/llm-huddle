@@ -6,6 +6,9 @@ namespace LlmHuddle.Cli.Server;
 // reasoning, stderr, historical native files, partial deltas or host handoff acknowledgments.
 internal sealed class NativeCliReplyCapture(string host,string? expectedId,bool allowExpectedIdFallback=true)
 {
+    internal const int ReplyLimit=8000;
+    private const string Shortened="\n\n[… shortened by Huddle …]\n\n";
+    private readonly System.Text.StringBuilder _streamed=new();
     private string? _observedId, _reply;
     private bool _failed, _mismatch, _completed, _truncated;
     internal void Observe(string line)
@@ -38,7 +41,15 @@ internal sealed class NativeCliReplyCapture(string host,string? expectedId,bool 
             }
             else if(host is "gemini" or "agy")
             {
-                if(type=="message"&&String(root,"role")=="assistant")SetReply(String(root,"content")??String(root,"text"));
+                if(type=="message"&&String(root,"role")=="assistant")
+                {
+                    // Streamed answers arrive in pieces; a tool call between pieces starts a new message.
+                    var piece=String(root,"content")??String(root,"text");
+                    if(root.TryGetProperty("delta",out var delta)&&delta.ValueKind==JsonValueKind.True)
+                    {if(_streamed.Length<262144)_streamed.Append(piece);SetReply(_streamed.ToString());}
+                    else {_streamed.Clear();SetReply(piece);}
+                }
+                else if(type is "tool_use" or "tool_result")_streamed.Clear();
                 else if(type=="result")
                 {
                     var ok=(String(root,"status")=="success"||String(root,"subtype")=="success")&&!_failed;
@@ -69,10 +80,16 @@ internal sealed class NativeCliReplyCapture(string host,string? expectedId,bool 
     private void SetReply(string? value)
     {
         if(string.IsNullOrWhiteSpace(value))return;
-        _truncated=value.Length>8000;
-        var length=Math.Min(value.Length,8000);
-        if(length<value.Length&&char.IsHighSurrogate(value[length-1]))length--;
-        _reply=value[..length];
+        _truncated=value.Length>ReplyLimit;
+        _reply=_truncated?Shorten(value):value;
+    }
+    // Keep both ends: requests to other agents usually come last.
+    private static string Shorten(string value)
+    {
+        var head=ReplyLimit*3/4;var tail=value.Length-(ReplyLimit-head-Shortened.Length);
+        if(char.IsHighSurrogate(value[head-1]))head--;
+        if(char.IsLowSurrogate(value[tail]))tail++;
+        return value[..head]+Shortened+value[tail..];
     }
     private static string? String(JsonElement element,string key)=>element.TryGetProperty(key,out var value)&&value.ValueKind==JsonValueKind.String?value.GetString():null;
 }

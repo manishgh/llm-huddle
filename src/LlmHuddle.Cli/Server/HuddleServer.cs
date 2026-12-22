@@ -134,7 +134,7 @@ public static class HuddleServer
             }
         });
 
-        builder.Services.AddLlmHuddleCore(config);
+        builder.Services.AddLlmHuddleCore(config, activeSecurity?.OperatorKey);
         if (activeSecurity is not null) { builder.Services.AddHostedService<PlanningModelRunner>(); builder.Services.AddHostedService<NativeDestinationRunner>(); builder.Services.AddHostedService<NativePlanningRunner>(); builder.Services.AddHostedService<ProjectApprovalPolicyRunner>(); }
         builder.Services.AddHttpContextAccessor();
         builder.Services.AddScoped(sp => new CollaborationActor(sp.GetRequiredService<IHttpContextAccessor>(), config, requireHttpAgent: true));

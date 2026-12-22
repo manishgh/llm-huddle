@@ -62,7 +62,8 @@ if (args.FirstOrDefault() == "--wake-fixture")
 
 if (args.FirstOrDefault() == "--native-destination-fixture")
 {
-    File.WriteAllText(args[1], System.Text.Json.JsonSerializer.Serialize(new { arguments=args.Skip(2).ToArray(),cwd=Directory.GetCurrentDirectory(),
+    Console.InputEncoding = Encoding.UTF8;
+    File.WriteAllText(args[1], System.Text.Json.JsonSerializer.Serialize(new { prompt=args[^1]=="-"?Console.In.ReadToEnd():null,arguments=args.Skip(2).ToArray(),cwd=Directory.GetCurrentDirectory(),
         tokenPresent=Environment.GetEnvironmentVariable("LLM_HUDDLE_AGENT_TOKEN") is not null }));
     Console.WriteLine("{\"type\":\"thread.started\",\"thread_id\":\"561b3716-d644-4d06-b4cc-a152f3a2968b\"}");
     Console.WriteLine("{\"type\":\"item.completed\",\"item\":{\"type\":\"agent_message\",\"text\":\"Fixture verified assistant reply.\"}}");    Console.WriteLine("{\"type\":\"turn.completed\"}");
@@ -102,6 +103,8 @@ while (Console.ReadLine() is { } line)
     if (line.StartsWith("remember ", StringComparison.Ordinal)) memory = line[9..];
     if (line == "env") Console.WriteLine("ISOLATED=" + new[] { "LLM_HUDDLE_AGENT_TOKEN", "LLM_HUDDLE_API_KEY", "ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY", "BASH_ENV", "ENV", "NODE_OPTIONS", "MANAGED_TEST_SECRET" }
         .All(key => string.IsNullOrEmpty(Environment.GetEnvironmentVariable(key))));
+    if (line == "whoami") Console.WriteLine("SPEAKS_AS=" + string.Join(",", new[] { "AGENT", "FIXTURE", "TERMINAL_ONE" }
+        .Select(name => Environment.GetEnvironmentVariable("LLM_HUDDLE_" + name + "_TOKEN")?.Split('.')[1] ?? "nobody")));
     if (line == "flood") Console.WriteLine(new string('λ', 20000));
     if (line == "child")
     {

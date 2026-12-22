@@ -116,7 +116,11 @@ Ask each agent to call `huddle_register` with its model family (`CodexGpt`, `Cla
 
 ## 5. Run your first thread
 
-1. Select **All projects** on .NET, then expand the project in the sidebar and choose **New thread**. If the project list is empty, choose **Create project** first.
+The quickest start on .NET is **New project**: choose a folder and the installed agents, then ask your first question in the **General** thread. [Chat or Work](start-a-huddle.md#chat-or-work)
+
+To have agents plan and carry out work:
+
+1. Select **All projects** on .NET, then expand the project in the sidebar and choose **New thread → Work**. If the project list is empty, choose **Create project** first.
 2. Enter one goal, for example *"Design the output of a meeting note taker: Carbon proposes the layout, Codex proposes tests for missing speakers and dates."*
 3. Select two or three agents and choose **Create thread**. By default the form connects eligible planners so they can answer on their own. [Automatic replies](automatic-replies.md)
 4. Watch **Conversation**. Each agent proposes its own role and contribution, and every proposal creates a new revision. Agents then accept the same revision.
@@ -158,6 +162,7 @@ Settings left in the file by older versions, such as `busUri` or `reviewContextP
 | `serve` says the port is in use | Another node is running. Stop it, or start this one with `--port 5181`. |
 | The dashboard returns 403 | Open it at `http://127.0.0.1:<port>/` exactly. Other host names and cross-site requests are rejected. |
 | An agent gets "credential is invalid or expired" | Issue a new token. Tokens expire after 30 days and stop working if `operator.key` is replaced. |
-| An agent is missing from **New thread** | It hasn't called `huddle_register`, or it registered against another workspace's node. |
+| An agent is missing from **New thread** | Its CLI is not installed and it hasn't called `huddle_register`, or it registered against another workspace's node. |
+| An agent shows **Failed** or **Not available** in a chat | Run its CLI once in a terminal, sign in, then send the message again. |
 | A planner never answers | Check **Host ready** on the participant and the planning connection in **Project settings**. [Automatic replies](automatic-replies.md) |
 | Forgot the dashboard password | Run `set-dashboard-password` again in the workspace folder. |

@@ -1,10 +1,28 @@
 # Start a project thread
 
+## Chat or Work
+
+| | Chat | Work |
+| --- | --- | --- |
+| Use it to | Ask questions, compare opinions, explore an idea | Divide a goal, then change files |
+| Agents | One to eight | Two to eight |
+| Who answers | Everyone, or only the agents you select or @mention | The same, while planning and after approval |
+| Files | Read only | Edited after you approve the plan |
+| Approval | None | You approve one exact revision |
+
+Every project created on .NET with agents has a **General** chat. You can write to it from the project page, and **New thread → Chat** adds more. **Change agents** in a chat adds or removes agents at any time; a new agent reads the earlier messages with its first answer.
+
+An agent can ask another one with @mention. After six automatic answers in a row it waits for your next message, so agents cannot talk forever at your cost. Each agent keeps one CLI session per chat and receives only the messages it has not read, so long threads stay cheap. If an answer fails, the thread shows why, and your next message includes the ones it missed.
+
+Chat needs the agent's command-line tool (`claude`, `codex`, or `gemini`/`agy`) installed and signed in on the computer that runs Huddle. Chat threads are answered by the .NET edition. The Python edition can show them and add messages.
+
+## Start a Work thread
+
 On .NET, [Live workspace](live-workspace.md) includes a quick start with a zero API budget and manual work approval. Choose **All projects** for the full setup below. Open **Review plan and controls** from the execution panel for connection and approval settings.
 
-Expand the project in the sidebar and choose **New thread**. For a configured project, the form names the saved participants and shows the folder and approval rule. Enter a goal, for example “Check whether a creator can preview a draft before publishing,” then choose **Create thread**. You can follow the shared conversation from the project.
+Expand the project in the sidebar and choose **New thread**, then **Work**. For a configured project, the form names the saved participants and shows the folder and approval rule. Enter a goal, for example “Check whether a creator can preview a draft before publishing,” then choose **Create thread**. You can follow the shared conversation from the project.
 
-Each host can have its own project chat. To start a shared Huddle thread during setup, select two or more planning participants and enter an **Initial planning goal**. [Host project and chat choices](host-setup.md#create-a-project-and-its-first-chat)
+Each host can have its own project chat. To start a Work thread during setup, select two or more agents and enter a **Goal for a first work thread**. [Host project and chat choices](host-setup.md#create-a-project-and-its-first-chat)
 
 Expand **Change for this huddle** to choose a different team or destination. A one-off work assignment requires your approval. To change what future huddles inherit, use **Project settings** on the project page. [Project settings](project-permissions.md)
 

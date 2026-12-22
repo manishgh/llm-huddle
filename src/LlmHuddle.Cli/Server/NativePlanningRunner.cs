@@ -119,7 +119,7 @@ internal sealed class NativePlanningRunner : BackgroundService
                 _connections.Heartbeat(c.ConnectionId, c.Generation, "failed", "Planning input exceeds the bounded native planner limit; shorten the goal or roles.");
                 continue;
             }
-            var peer = conversation.Events.Where(e => e.ActorKind != PlanningActorKind.Agent || e.ActorId != c.AgentId).Select(e => e.Sequence).DefaultIfEmpty(0).Max();
+            var peer = PlanningHuddleStore.AddressedTo(conversation, c.AgentId).Where(e => e.ActorKind != PlanningActorKind.Agent || e.ActorId != c.AgentId).Select(e => e.Sequence).DefaultIfEmpty(0).Max();
             var claim = _connections.TryClaimTurn(c.ConnectionId, c.Generation, h.HuddleId, h.Revision, peer);
             if (claim is null) continue;
             var status = "failed"; var detail = "Native planner did not return a usable structured action.";

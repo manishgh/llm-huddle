@@ -116,8 +116,7 @@ internal sealed class AntigravityDestinationHost : INativeHostAdapter
         if(destination.DispatchedRevision==revision)
         {
             if(destination.Status!="completed"||destination.NativeId is null)return false;
-            if(PlanningHuddleStore.LatestTargetedFollowUp(current,agent) is not {} followUp||
-               followUp.TargetSequence<=destinations.LastFollowUpSequence(project,huddle,agent,revision))return false;
+            if(PlanningHuddleStore.LatestTargetedFollowUp(current,agent,destinations.DeliveredThrough(project,huddle,destination,revision)) is not {} followUp)return false;
             if(destinations.ClaimFollowUp(project,huddle,agent,revision,followUp.TargetSequence,destination) is not {} followClaim)return false;
             try
             {
@@ -148,7 +147,7 @@ internal sealed class AntigravityDestinationHost : INativeHostAdapter
             catch(Exception ex) when(ex is IOException or InvalidOperationException or OperationCanceledException or System.ComponentModel.Win32Exception)
             {destinations.CompleteFollowUp(project,huddle,agent,revision,followUp.TargetSequence,followClaim,"uncertain","Native follow-up dispatch could not be confirmed; inspect the host.");if(ex is OperationCanceledException)throw;return false;}
         }
-        if(destinations.Claim(project,huddle,agent,revision,destination) is not {} claim)return false;
+        if(destinations.Claim(project,huddle,agent,revision,destination,current.Huddle.LastEventSequence) is not {} claim)return false;
         try
         {
             var latest=await read(ct);

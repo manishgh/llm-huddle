@@ -9,7 +9,7 @@ from uuid import uuid4
 
 import httpx
 
-from .planning import build_repo_map, ensure_planning_calls, lookup
+from .planning import addressed_to, build_repo_map, ensure_planning_calls, lookup
 from .storage import compact, fingerprint
 
 RATE_KEYS = (
@@ -196,7 +196,7 @@ class ModelPlanning:
         turn = (
             str(h["revision"])
             + "-"
-            + str(max((e["sequence"] for e in comments if e["actorId"] != a), default=0))
+            + str(max((e["sequence"] for e in addressed_to(comments, a) if e["actorId"] != a), default=0))
         )
         messages = [
             dict(actorId=e["actorId"], kind=e["kind"], message=(e.get("message") or "")[:1200])

@@ -963,3 +963,13 @@ summary:hover { color: var(--ink); }
 }
 .host-mode-picker select { margin: 0; min-height: 30px; padding: 3px 8px; font-size: 12.5px; }
 .host-card-state { margin: 0; font-size: 12px; }
+
+.project-team { max-width: 60rem; margin-block: 1rem 1.5rem; }
+.project-team .settings-row { display: flex; gap: .75rem; padding-block: .3rem; }
+.project-team .settings-row strong { min-width: 7rem; }
+.project-prompt { margin-block: .75rem; }
+.project-prompt .planning-participant-actions { display: flex; gap: .75rem; align-items: center; }
+.project-prompt select { width: auto; min-width: 12rem; margin: 0; }
+.thread-kinds { display: flex; gap: .5rem; margin-block: 1rem; }
+.thread-kinds button { min-width: 6rem; }
+.thread-kinds button[aria-pressed=true] { background: var(--accent, #0f6b52); color: #fff; }

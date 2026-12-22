@@ -181,6 +181,45 @@ async function renderProjectPlanningHuddles(projectId,version,mount) {
   workspaceSetProjectListUpdater(refresh);try{await refresh()}catch(error){if(current()&&!list.children.length)empty(list,error.message)}
 }
 
+/** Adds the Chat/Work choice above the work form, and the chat form below it. */
+function planningChatForm(workForm,participants,projectId,version) {
+  const kinds=node('div',undefined,'thread-kinds'),chat=node('form',undefined,'planning-start-form');
+  const title=node('input'),message=node('textarea'),status=node('p',undefined,'help'),submit=node('button','Create chat thread','primary');
+  const field=(text,input)=>{const label=node('label',text);label.append(input);return label};
+  kinds.setAttribute('role','group');kinds.setAttribute('aria-label','Kind of thread');
+  const buttons=[['Chat',chat],['Work',workForm]].map(([text,target])=>{
+    const button=node('button',text);button.type='button';
+    button.onclick=()=>{for(const [other,form] of buttons){other.setAttribute('aria-pressed',String(form===target));form.hidden=form!==target}};
+    kinds.append(button);return [button,target];
+  });
+  title.required=true;title.maxLength=120;title.placeholder='Example: Database options';title.setAttribute('aria-label','Chat title');
+  message.maxLength=8000;message.rows=3;message.setAttribute('aria-label','First message');
+  const picker=node('fieldset');picker.append(node('legend','Agents'));
+  const checks=participants.filter(item=>!item.metered&&TEAM_HOSTS.includes(teamAgent(item).host)).map(item=>{
+    const label=node('label',undefined,'remember'),input=node('input');input.type='checkbox';input.value=item.agentId;
+    append(label,input,node('span',threadName(item.agentId,item.displayName)));picker.append(label);return input;
+  });
+  submit.type='submit';status.setAttribute('role','status');
+  append(chat,field('Title',title),picker,field('First message (optional)',message),submit,status);
+  let created=null,createId=crypto.randomUUID();const messageId=crypto.randomUUID();
+  const change=()=>{createId=crypto.randomUUID()};
+  title.oninput=change;for(const check of checks)check.onchange=change;
+  chat.onsubmit=async event=>{
+    event.preventDefault();if(submit.disabled)return;
+    const agentIds=checks.filter(input=>input.checked).map(input=>input.value),id=projectId();
+    if(!id||!title.value.trim()||!agentIds.length||agentIds.length>8){status.textContent=id?'Enter a title and choose one to eight agents.':'Choose a project first.';return}
+    submit.disabled=true;
+    const base='/projects/'+encodeURIComponent(id);
+    try{
+      created=created||await api(base+'/chats',{method:'POST',body:JSON.stringify({title:title.value.trim(),agentIds,requestId:createId})});
+      title.disabled=picker.disabled=true;
+      if(message.value.trim())await api(base+'/huddles/'+encodeURIComponent(created.huddleId)+'/messages',{method:'POST',body:JSON.stringify({message:message.value.trim(),mentions:[],requestId:messageId})});
+      if(version===routeVersion)location.hash=fragment('project',id,'huddle',created.huddleId);
+    }catch(error){status.textContent=error.message;submit.disabled=false}
+  };
+  view.insertBefore(kinds,workForm);view.append(chat);buttons[0][0].onclick();
+}
+
 async function startPlanningHuddlePage(initialProjectId,version) {
   const [projects,participants,nativeHosts]=await Promise.all([
     initialProjectId ? api('/projects/'+encodeURIComponent(initialProjectId)).then(project=>({items:[project]})) : api('/projects?offset=0&limit=30'),
@@ -188,7 +227,7 @@ async function startPlanningHuddlePage(initialProjectId,version) {
   ]);
   if(version!==routeVersion)return;
   if(initialProjectId){const back=node('a','← '+projects.items[0].name,'breadcrumb');back.href=fragment('project',initialProjectId);view.append(back)}
-  view.append(heading('New thread','Give your participants a goal to plan together.',null));
+  view.append(heading('New thread','Chat: you ask, the agents answer straight away and change no files. Work: the agents agree on a plan, you approve it, then they edit files.',null));
   const projectField=node('div'),projectLabel=node('label','Project'),picker=node('select'),placeholder=node('option','Choose a project');
   picker.id='huddle-project';picker.required=true;projectLabel.setAttribute('for',picker.id);
   placeholder.value='';picker.append(placeholder);append(projectField,projectLabel,picker);
@@ -318,7 +357,8 @@ async function startPlanningHuddlePage(initialProjectId,version) {
   updateParticipantSelection();
   goal.oninput=()=>requestId=crypto.randomUUID();budget.oninput=()=>{requestId=crypto.randomUUID();paidConsent.checked=false};
   const submit=node('button','Create thread','primary');submit.type='submit';submit.disabled=true;
-  setup.addEventListener('input',()=>{overrideChanged=true;requestId=crypto.randomUUID();updateSummary()});setup.addEventListener('change',()=>{overrideChanged=true;requestId=crypto.randomUUID();updateSummary()});append(setup,fieldset,coordinationBox,folderMount,connectionsMount,paidBox,destinationBox);append(form,projectField,goalField,summary,changes,connectOnCreateLabel,submit);view.append(form);
+  setup.addEventListener('input',()=>{overrideChanged=true;requestId=crypto.randomUUID();updateSummary()});setup.addEventListener('change',()=>{overrideChanged=true;requestId=crypto.randomUUID();updateSummary()});append(setup,fieldset,coordinationBox,folderMount,connectionsMount,paidBox,destinationBox);append(form,goalField,summary,changes,connectOnCreateLabel,submit);append(view,projectField,form);
+  planningChatForm(form,participants.items,()=>projectId,version);
   if(participants.items.length<2)empty(view,'At least two participants must be configured or registered before a huddle can start.');
   const existing=node('a','Use an existing chat instead…','planning-secondary');existing.hidden=true;view.append(existing);
   async function selectProject(id){
@@ -431,7 +471,7 @@ async function startPlanningHuddlePage(initialProjectId,version) {
       picker.disabled=Boolean(initialProjectId)}
   };
 }
-function planningStateLabel(state){return ({Planning:'Negotiating the plan',Approved:'Plan approved',Stopped:'Thread stopped',Expired:'Planning window expired',Revoked:'Permission revoked',ChangesRequested:'Changes requested'})[state]||state||'Planning'}
+function planningStateLabel(state){return ({Open:'Chat',Planning:'Negotiating the plan',Approved:'Plan approved',Stopped:'Thread stopped',Expired:'Planning window expired',Revoked:'Permission revoked',ChangesRequested:'Changes requested'})[state]||state||'Planning'}
 
 function planningHandoffNotice(nameFor) {
   const element = node('div', undefined, 'planning-handoff-notice');

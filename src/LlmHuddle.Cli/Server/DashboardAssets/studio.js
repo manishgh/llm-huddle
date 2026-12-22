@@ -55,11 +55,13 @@ async function studioPage(version, projectId, huddleId) {
   let links=[], index, catalog=[], snapshot, deliveries=[], base, h, project, timer, tick=0, busy=false, again=false;
   let tab='Conversation', filter='', replyId=null, lastPane='', lastPlan='', lastInbox='', lastRail='';
   let startPanel, startProject;
-  let messageId=crypto.randomUUID(), sending=false, follow=true;
+  let messageId=crypto.randomUUID(), sending=false, follow=true, chatStatus=[], editing=false;
   const name=id=>catalog.find(a=>a.agentId===id)?.displayName||agentName(id);
   const projectName=id=>index.projects.find(p=>p.projectId===id)?.name||'Workspace';
   const data=e=>planningEventData(e)||{};
   const closed=()=>h&&['Stopped','Expired','Revoked'].includes(h.state);
+  const isChat=()=>h?.kind==='chat';
+  const chatAgent=id=>chatStatus.find(d=>d.agentId===id);
   const events=()=>snapshot?.events||[];
   const validTargets=e=>data(e).mentions||[];
   function avatar(id,mini=false){
@@ -117,25 +119,32 @@ async function studioPage(version, projectId, huddleId) {
   function rail(){
     const roster=h?.participants||catalog;
     el('.count').textContent=roster.length;
-    const settings=h?roomLink(h)+'/settings':project?fragment('project',project.projectId):'#new-project';
+    const settings=h&&!isChat()?roomLink(h)+'/settings':project?fragment('project',project.projectId):'#new-project';
     el('.settings').href=el('.config').href=settings;
     el('.where').textContent=project?.name||'Local workspace';
     el('.where').href=project?fragment('project',project.projectId):'#home';
-    el('.rev').textContent=h?'Revision '+h.revision:'Overview';
+    el('.rev').textContent=isChat()?'Chat':h?'Revision '+h.revision:'Overview';
     el('.new').href=project?fragment('project',project.projectId,'start-huddle'):'#new-project';
     el('h1').textContent=h?h.title||threadExcerpt(h.goal,95)||'Project thread':project?'Start a conversation':'Bring your agents together';
     el('h1').title=h?.goal||'';
     const choose=button(null,()=>project?search.focus():location.hash='#new-project','project');
     append(choose,icon('folder'),append(label(project?.name||'Create project','grow'),
-      small(project?index.threads.filter(t=>t.projectId===project.projectId).length+' threads · Switch project':'Choose a working folder')),label('⌄'));
-    el('.selection').replaceChildren(choose);
+      small(project?'Switch project':'Choose a working folder')),label('⌄'));
+    // The current project's open threads, General first.
+    const own=project?index.threads.filter(t=>t.projectId===project.projectId&&(t.huddleId===huddleId||!['Stopped','Expired'].includes(t.state))):[];
+    own.sort((a,b)=>Number(Boolean(b.isDefault))-Number(Boolean(a.isDefault)));
+    el('.selection').replaceChildren(choose,...own.slice(0,12).map(t=>{
+      const a=link('',roomLink(t),'plug');if(t.huddleId===huddleId)a.setAttribute('aria-current','page');
+      return append(a,icon(t.kind==='chat'?'chat':'flow'),label(t.name,'grow'),small(t.kind==='chat'?'':planningStateLabel(t.state)));
+    }));
     el('.roster').replaceChildren(...roster.map(p=>{
       const id=p.agentId, info=catalog.find(a=>a.agentId===id), route=snapshot?.planningRoutes?.find(r=>r.agentId===id);
-      const ready=route?.ready||(!h&&info?.listening);
-      const status=ready?(route?.mode==='managed-cli'?'Managed CLI':'Listening'):info?.metered?'Metered API':info?.registered?'Registered':info?.canLaunch?'CLI installed':'Setup needed';
+      const state=isChat()?chatAgent(id)||{status:'waiting-for-host',detail:''}:null;
+      const ready=state?!teamProblem(state):route?.ready||(!h&&info?.listening);
+      const status=state?teamStatusLabel(state.status):ready?(route?.mode==='managed-cli'?'Managed CLI':'Listening'):info?.metered?'Metered API':info?.registered?'Registered':info?.canLaunch?'CLI installed':'Setup needed';
       const b=button(null,()=>{if(h){setReply(null);switchTab('Conversation',id);to.value=id;draftChanged()}else location.hash=settings},'agent');
       b.setAttribute('aria-pressed',String(filter===id));
-      b.title='@'+id+' · '+(route?.lastDelivery?planningDeliveryLabel(route.lastDelivery):status);
+      b.title='@'+id+' · '+(state?state.detail||status:route?.lastDelivery?planningDeliveryLabel(route.lastDelivery):status);
       return append(b,avatar(id),append(label(name(id),'grow'),small((id===h?.leaderAgentId?'Lead · ':'')+status)),label('','signal '+(ready?'':'off')));
     }));
     el('.providers').replaceChildren(...index.plugins.map(p=>{
@@ -147,6 +156,38 @@ async function studioPage(version, projectId, huddleId) {
         label(p.name==='Slack'?'Slack':'Google Drive','grow'),small(p.connected?'Connected':p.configured?'Connect':'Set up',p.connected?'good':''));
     }),append(link('', '#sessions','plug'),icon('chat'),label('Agent terminals')),
       append(link('', '#home','plug'),icon('folder'),label('All projects')));
+  }
+
+  // One question to the project's General thread. Agents that are not in the project yet join it.
+  function askCard(){
+    const text=node('textarea');text.rows=3;text.maxLength=8000;text.placeholder='Ask anything about the project…';text.setAttribute('aria-label','Question');
+    const card=box('info',node('h2','Ask your agents'),node('p','The agents you choose answer straight away in the General thread of '+(project?.name||'this workspace')+'. They read files but change nothing.'),text);
+    const checks=catalog.filter(a=>!a.metered&&TEAM_HOSTS.includes(teamAgent(a).host)).map(a=>{
+      const check=node('input');check.type='checkbox';check.value=a.agentId;check.checked=Boolean(a.registered||a.canLaunch);
+      card.append(append(node('label',null,'option'),check,avatar(a.agentId,true),label(name(a.agentId),'grow'),small(a.canLaunch||a.registered?'':'Not installed')));
+      return {check,agent:a};
+    });
+    const status=small('','amber'),send=button('Ask',ask,'primary');
+    const requestId=crypto.randomUUID();let target,general,sent,key;
+    async function ask(){
+      const chosen=checks.filter(c=>c.check.checked).map(c=>c.agent);
+      if(!text.value.trim()||!chosen.length||chosen.length>8){status.textContent='Write a question and choose one to eight agents.';return}
+      send.disabled=true;status.textContent='';
+      try{
+        target=target||project||await post('/workspace-project',{});
+        const path='/projects/'+encodeURIComponent(target.projectId),picked=JSON.stringify(chosen.map(teamAgent));
+        if(key!==picked){
+          const team=await post(path+'/team',{agents:chosen.map(teamAgent),requestId});
+          key=picked;general=team.defaultThreadId;
+          sent=chosen.map(a=>a.agentId).filter(id=>(team.agents||[]).some(m=>m.agentId===id));
+          if(!general)throw new Error((team.agents||[]).map(a=>a.detail).join(' ')||'No agent could join the project.');
+        }
+        await post(roomPath(target.projectId,general)+'/messages',{message:text.value.trim(),mentions:sent,requestId:messageId});
+        messageId=crypto.randomUUID();
+        if(current())location.hash=roomLink({projectId:target.projectId,huddleId:general});
+      }catch(error){status.textContent=error.message;send.disabled=false}
+    }
+    return append(card,status,box('row',send));
   }
 
   function welcome(){
@@ -186,11 +227,44 @@ async function studioPage(version, projectId, huddleId) {
     goal.oninput=update;checks.forEach(c=>c.onchange=update);update();
     append(card,node('p','Selected agents can plan once connected. This uses no metered API budget. Work requires your approval.'),status,
       box('row',start,link('Project setup →','#new-project')));
-    return startPanel=box('welcome',card,box('flowitem',icon('flow'),box('grow',node('strong','Already have agent chats?'),
+    return startPanel=box('welcome',askCard(),card,box('flowitem',icon('flow'),box('grow',node('strong','Already have agent chats?'),
       small('Connect a registered chat to a project for direct messages.')),link('Connect chats','#connect-chats')));
   }
 
+  // Who is in this chat. The owner can change it at any time.
+  function chatPanel(){
+    if(editing)return;
+    el('.plantitle').textContent='Agents in this chat';
+    const list=node('ol'),here=h.participants.map(p=>p.agentId);
+    for(const id of here){
+      const state=chatAgent(id)||{status:'waiting-for-host',detail:''};
+      list.append(append(node('li',null,'step '+(teamProblem(state)||state.status==='dispatching'?'waiting':'done')),label(teamProblem(state)?'!':state.status==='dispatching'?'••':'✓','bullet'),
+        box('',label(name(id)),small(teamStatusLabel(state.status)+(state.detail&&!['Ready.','Answered.'].includes(state.detail)?' · '+state.detail:'')))));
+    }
+    const change=button('Change agents',edit,'log'),panel=box('',list);
+    if(!closed())panel.append(box('row',change,link('Start work →',fragment('project',h.projectId,'start-huddle'),'log')));
+    if(!h.isDefault)panel.append(trashButton(h.projectId,h.huddleId,h.title));
+    function edit(){
+      editing=true;const status=small('','amber'),requestId=crypto.randomUUID();
+      const checks=catalog.filter(a=>here.includes(a.agentId)||!a.metered&&TEAM_HOSTS.includes(teamAgent(a).host)).map(a=>{
+        const check=node('input');check.type='checkbox';check.value=a.agentId;check.checked=here.includes(a.agentId);return {check,agent:a};
+      });
+      const finish=()=>{editing=false;lastPlan='';refresh(true)};
+      const save=button('Save',async()=>{
+        const agentIds=checks.filter(c=>c.check.checked).map(c=>c.agent.agentId);
+        if(!agentIds.length||agentIds.length>8){status.textContent='Choose one to eight agents.';return}
+        save.disabled=true;
+        try{await api('/projects/'+encodeURIComponent(h.projectId)+'/chats/'+encodeURIComponent(h.huddleId)+'/participants',{method:'PUT',body:JSON.stringify({agentIds,requestId})});finish()}
+        catch(error){status.textContent=error.message;save.disabled=false}
+      },'primary');
+      panel.replaceChildren(...checks.map(({check,agent})=>append(node('label',null,'option'),check,avatar(agent.agentId,true),label(name(agent.agentId),'grow'))),status,box('row',save,button('Cancel',finish)));
+    }
+    el('.steps').replaceChildren(panel);
+  }
+
   function plan(){
+    if(isChat()){chatPanel();return}
+    el('.plantitle').textContent='Execution plan';
     const items=[];
     const step=(title,owner,status,detail)=>items.push({title,owner,status,detail});
     if(!h){
@@ -273,6 +347,13 @@ async function studioPage(version, projectId, huddleId) {
   }
 
   function receipt(e,id){
+    if(isChat()){
+      // One answer covers every message the agent had not read yet.
+      const turn=deliveries.filter(d=>d.agentId===id&&d.targetSequence>=e.sequence).sort((a,b)=>a.targetSequence-b.targetSequence)[0];
+      if(turn)return turn.status==='completed'?'answered':teamStatusLabel(turn.status).toLowerCase();
+      const state=chatAgent(id);
+      return closed()?'unconfirmed':!state?'left the chat':teamProblem(state)&&state.status!=='failed'?'not available':'waiting';
+    }
     const ack=events().findLast(r=>r.kind==='handoff.receipt'&&r.actorId===id&&data(r).replyToEventId===e.eventId);
     if(ack&&data(ack).receipt==='answered')return 'answered';
     const delivery=deliveries.find(d=>d.agentId===id&&d.targetSequence===e.sequence&&d.revision===e.revision);
@@ -299,7 +380,9 @@ async function studioPage(version, projectId, huddleId) {
     if(filter)rows.push(box('row filterline',label('Messages with '+name(filter)),button('Show all',()=>switchTab('Conversation'))));
     const owner=()=>label(studioOwner.slice(0,1).toUpperCase(),'unit portrait');
     const config=roomLink(h)+'/settings';
-    const missing=h.participants.filter(p=>!snapshot.planningRoutes?.some(r=>r.agentId===p.agentId&&r.ready)&&!h.modelProfiles?.[p.agentId]);
+    const unavailable=isChat()&&!closed()?chatStatus.filter(d=>d.status==='waiting-for-host'):[];
+    if(unavailable.length)rows.push(box('info',...unavailable.map(d=>node('p',name(d.agentId)+' cannot answer. '+d.detail))));
+    const missing=isChat()?[]:h.participants.filter(p=>!snapshot.planningRoutes?.some(r=>r.agentId===p.agentId&&r.ready)&&!h.modelProfiles?.[p.agentId]);
     if(missing.length&&!closed()&&!h.workAuthorized)rows.push(box('info',
       box('row',label('','signal amber'),node('strong','Waiting for agent connections')),
       node('p',missing.map(p=>name(p.agentId)).join(', ')+(missing.length===1?' has':' have')+' no active planning route. Messages stay in this shared thread.'),
@@ -314,7 +397,8 @@ async function studioPage(version, projectId, huddleId) {
         'work.checkpoint_requested':'Needs your decision','work.checkpoint_resolved':'Decision · '+d.decision,
         'work.review':'Review · '+d.verdict,'work.native_reply':'Native reply','handoff.receipt':'Answer',
         'blackboard.published':'Knowledge · '+d.key+' · v'+d.version,'huddle.created':'Goal','work.progress':d.stepStatus||'Progress'};
-      const text=e.kind==='huddle.created'?d.goal||h.goal:e.message||d.roles?.find(p=>p.agentId===e.actorId)?.contribution||'';
+      if(isChat())Object.assign(headings,{'huddle.created':'Chat started','chat.participants_changed':'Agents changed','work.native_reply':''});
+      const text=e.kind==='chat.participants_changed'?(d.agents||[]).map(name).join(', '):isChat()&&e.kind==='huddle.created'?'':e.kind==='huddle.created'?d.goal||h.goal:e.message||d.roles?.find(p=>p.agentId===e.actorId)?.contribution||'';
       const time=node('time',new Date(e.createdAtUtc).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'}));time.title=date(e.createdAtUtc);
       const head=box('row posthead',label(who));
       if(targets.length)append(head,icon('arrow'),label(targets.map(name).join(', '),'target'));
@@ -323,7 +407,7 @@ async function studioPage(version, projectId, huddleId) {
       head.append(time);
       const content=box('',head);
       const caption=headings[e.kind]||(!text?humanWords(e.kind):'');
-      if(caption)content.append(small(caption+' · v'+e.revision,e.kind==='work.checkpoint_requested'?'amber':''));
+      if(caption)content.append(small(caption+(isChat()?'':' · v'+e.revision),e.kind==='work.checkpoint_requested'?'amber':''));
       const original=d.replyToEventId&&events().find(x=>x.eventId===d.replyToEventId);
       if(original)content.append(small('↳ '+threadExcerpt(original.message,100)));
       const chunks=text.split(/\x60{3}/);
@@ -523,23 +607,26 @@ async function studioPage(version, projectId, huddleId) {
   };
   pane.onscroll=()=>{follow=pane.scrollHeight-pane.scrollTop-pane.clientHeight<50};
   function render(){
-    const roster=JSON.stringify([h?.huddleId,h?.title,h?.revision,h?.leaderAgentId,catalog,links,snapshot?.planningRoutes,index.plugins,index.projects,index.threads.length,filter]);
+    const roster=JSON.stringify([h?.participants.map(p=>p.agentId),chatStatus,h?.huddleId,h?.title,h?.revision,h?.leaderAgentId,catalog,links,snapshot?.planningRoutes,index.plugins,index.projects,index.threads.map(t=>[t.huddleId,t.name,t.state]),filter]);
     if(lastRail!==roster){
       rail();lastRail=roster;
-      if(h&&!to.options.length){
-        to.add(new Option('All agents','all'));
+      const people=h?h.participants.map(p=>p.agentId).join():'';
+      if(h&&to.dataset.people!==people){
+        const chosen=to.value;to.dataset.people=people;to.replaceChildren(new Option('All agents','all'));
         for(const p of h.participants)to.add(new Option(name(p.agentId),p.agentId));
+        to.value=h.participants.some(p=>p.agentId===chosen)?chosen:'all';
+        input.placeholder=isChat()?'Ask everyone, or @mention an agent…':'Message the team or @mention an agent…';
         draftChanged();
       }
     }
-    const planKey=JSON.stringify([h?.lastEventSequence,h?.state,project?.projectId,catalog]);
+    const planKey=JSON.stringify([chatStatus,h?.lastEventSequence,h?.state,project?.projectId,catalog]);
     if(lastPlan!==planKey){plan();lastPlan=planKey}
     const inboxKey=JSON.stringify(index.threads.filter(t=>t.needsApproval||t.questions.length).map(t=>[t.huddleId,t.revision,t.needsApproval,t.questions]).sort(([a],[b])=>a.localeCompare(b)));
     if(lastInbox!==inboxKey){inbox();lastInbox=inboxKey}
-    Array.from(el('.tabs').children).forEach((b,i)=>b.setAttribute('aria-pressed',String(tab===tabs[i][0])));
+    Array.from(el('.tabs').children).forEach((b,i)=>{b.setAttribute('aria-pressed',String(tab===tabs[i][0]));b.hidden=isChat()&&['Handoffs','Knowledge','Costs'].includes(tabs[i][0])});
     composer.hidden=!h||closed()||tab!=='Conversation';
     const signature=JSON.stringify([tab,filter,h?.huddleId,tab==='Plugins'?index.plugins:tab==='Git'?null:!h?project?.projectId:
-      tab==='Costs'?snapshot.budget:tab==='Knowledge'?snapshot.blackboard:[h.lastEventSequence,h.state,snapshot.planningRoutes,deliveries]]);
+      tab==='Costs'?snapshot.budget:tab==='Knowledge'?snapshot.blackboard:[h.lastEventSequence,h.state,snapshot.planningRoutes,deliveries,chatStatus]]);
     if(lastPane===signature)return;
     const scroll=lastPane?pane.scrollTop:0;
     let rows;
@@ -578,9 +665,10 @@ async function studioPage(version, projectId, huddleId) {
       if(huddleId&&!target){location.replace('#studio');return}
       const path=target&&roomPath(projectId,huddleId);
       const full=force||tick%4===0||target?.updatedAtUtc!==h?.updatedAtUtc||target?.state!==h?.state;
-      const [people,value,historyData]=await Promise.all([
+      const chat=target?.kind==='chat';
+      const [people,value,historyData,statusData]=await Promise.all([
         !catalog.length||tick%10===0?api('/planning-participants'):null,
-        path&&full?api(path):null,path&&full?api(path+'/deliveries'):null
+        path&&full?api(path):null,path&&(full||chat)?api(path+'/deliveries'):null,chat?api(path+'/destinations'):null
       ]);
       if(!current())return;
       for(const p of accounts.items){
@@ -591,7 +679,7 @@ async function studioPage(version, projectId, huddleId) {
         }
       }
       links=accounts.items;
-      index=next;catalog=people?.items||catalog;snapshot=value||snapshot;deliveries=historyData?.items||deliveries;
+      index=next;catalog=people?.items||catalog;snapshot=value||snapshot;deliveries=historyData?.items||deliveries;chatStatus=statusData?.items||[];
       h=snapshot?.huddle;base=path;project=index.projects.find(p=>p.projectId===projectId)||index.projects[0];
       render();tick++;
       el('.live').classList.remove('amber');

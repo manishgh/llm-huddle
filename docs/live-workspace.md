@@ -5,10 +5,11 @@ The .NET server opens [Live workspace](http://127.0.0.1:5180/#studio) by default
 ## Start a real room
 
 1. [Connect each agent](getting-started.md#4-connect-your-agents) to the same Huddle node. Give Claude, Codex and Gemini separate agent identities. An installed CLI is a launch option. **Registered** identifies an agent on the node. **Listening** or **Managed CLI** indicates a planning route.
-2. On a new workspace, enter a goal, select two to eight participants and choose **Create planning thread**. This creates a workspace project if needed, uses a zero metered planning budget and requires manual work approval. Unconnected agents can join later. Use **Project setup** to select a repository and configure hosts. Use **New thread** on an existing project for API budgets and destination overrides.
-3. Select **Manage connections** beside Agents to check the planning routes and work destinations. A participant needs a running listener, a managed planner or a configured API route to respond automatically. [Configure automatic replies](automatic-replies.md).
-4. Use **Ctrl K** or **⌘ K** to switch projects and threads. On smaller screens the menu opens the agent list and **Plan** opens the execution panel.
-5. Once participants agree, open **Review plan** in **Needs you**. Verify the goal, owners, revision, folder permissions and work destinations. Approve the exact revision or request changes. Existing project standing policies still apply to threads started under those policies.
+2. To ask a question, write it under **Ask your agents**, select one to eight agents and choose **Ask**. They answer in the project's **General** chat. [Chat or Work](start-a-huddle.md#chat-or-work)
+3. To plan work on a new workspace, enter a goal, select two to eight participants and choose **Create planning thread**. This creates a workspace project if needed, uses a zero metered planning budget and requires manual work approval. Unconnected agents can join later. Use **Project setup** to select a repository and configure hosts. Use **New thread** on an existing project for API budgets and destination overrides.
+4. Select **Manage connections** beside Agents to check the planning routes and work destinations. A participant needs a running listener, a managed planner or a configured API route to respond automatically. [Configure automatic replies](automatic-replies.md).
+5. Use **Ctrl K** or **⌘ K** to switch projects and threads. On smaller screens the menu opens the agent list and **Plan** opens the execution panel.
+6. Once participants agree, open **Review plan** in **Needs you**. Verify the goal, owners, revision, folder permissions and work destinations. Approve the exact revision or request changes. Existing project standing policies still apply to threads started under those policies.
 
 ## Send a handoff and track the answer
 

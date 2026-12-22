@@ -19,6 +19,11 @@ public sealed class PtyManagedSessionManager : IManagedSessionManager
     private readonly Dictionary<string, Entry> _entries = new(StringComparer.Ordinal);
     private readonly SemaphoreSlim _gate = new(1, 1);
     private readonly int _maxLive, _outputCapacity, _historyCapacity;
+    private readonly Func<string, string, IReadOnlyDictionary<string, string>>? _credentials;
+    // Terminal input can arrive per key press. Its request IDs only guard retries to a live process, so they stay in memory.
+    private const int RememberedInputs = 4096, RememberedCommands = 2000;
+    private readonly Dictionary<string, (string Fingerprint, string SessionId)> _inputs = new(StringComparer.Ordinal);
+    private readonly Queue<string> _inputOrder = new();
     private bool _initialized, _disposed;
     private sealed class Entry(ManagedSessionInfo info)
     {
@@ -32,8 +37,10 @@ public sealed class PtyManagedSessionManager : IManagedSessionManager
     }
 
     public PtyManagedSessionManager(string workspaceRoot, string ownerUserId, IEnumerable<ManagedCliProvider> providers,
-        int maxLiveSessions = 8, int outputCapacity = 262144, int historyCapacity = 100)
+        int maxLiveSessions = 8, int outputCapacity = 262144, int historyCapacity = 100,
+        Func<string, string, IReadOnlyDictionary<string, string>>? credentials = null)
     {
+        _credentials = credentials;
         _workspace = Path.GetFullPath(workspaceRoot); _owner = Required(ownerUserId, 256);
         _providers = providers.ToDictionary(p => Required(p.ProviderId, 64), p => p with { Arguments = p.Arguments.ToArray() }, StringComparer.Ordinal);
         foreach (var provider in _providers.Values) { Required(provider.Command, 4096); Required(provider.DisplayName, 128); }
@@ -78,6 +85,12 @@ public sealed class PtyManagedSessionManager : IManagedSessionManager
                 _entries[info.SessionId] = new(info);
             }
         foreach (var entry in _entries.Values) Save(entry, "server.observed");
+        // Keep every launch record, so an old launch retry can never start a second process. Older versions also stored each input here.
+        command.CommandText = $"""
+            DELETE FROM managed_session_commands WHERE rowid NOT IN (SELECT min(rowid) FROM managed_session_commands GROUP BY session_id)
+                AND rowid NOT IN (SELECT rowid FROM managed_session_commands ORDER BY rowid DESC LIMIT {RememberedCommands});
+            """;
+        command.ExecuteNonQuery();
         Prune(); _initialized = true;
     }
     private void Save(Entry entry, string kind)
@@ -127,12 +140,23 @@ public sealed class PtyManagedSessionManager : IManagedSessionManager
         if (target is null) return null;
         using var remember = connection.CreateCommand();
         remember.CommandText = """
-            INSERT INTO managed_session_commands(request_key,fingerprint,session_id)
-            SELECT $key,$fingerprint,$id WHERE (SELECT count(*) FROM managed_session_commands)<200000;
+            INSERT INTO managed_session_commands(request_key,fingerprint,session_id) VALUES($key,$fingerprint,$id);
             """;
         remember.Parameters.AddWithValue("$key", key); remember.Parameters.AddWithValue("$fingerprint", fingerprint); remember.Parameters.AddWithValue("$id", target);
-        if (remember.ExecuteNonQuery() != 1) throw new InvalidOperationException("Managed command audit capacity reached; offline maintenance is required.");
+        remember.ExecuteNonQuery();
         return null;
+    }
+    private Entry? InputRetry(string requestId, string sessionId, string input)
+    {
+        Required(requestId, 256); var fingerprint = Hash(sessionId + "\n" + input);
+        if (_inputs.TryGetValue(requestId, out var seen))
+            return seen.Fingerprint == fingerprint ? Find(seen.SessionId) : throw new InvalidOperationException("Request ID already used with different session command.");
+        return null;
+    }
+    private void RememberInput(string requestId, string sessionId, string input)
+    {
+        _inputs[requestId] = (Hash(sessionId + "\n" + input), sessionId); _inputOrder.Enqueue(requestId);
+        if (_inputOrder.Count > RememberedInputs) _inputs.Remove(_inputOrder.Dequeue());
     }
 
     public async Task<IReadOnlyList<ManagedProviderInfo>> ListProvidersAsync(string ownerUserId, CancellationToken ct = default)
@@ -154,9 +178,9 @@ public sealed class PtyManagedSessionManager : IManagedSessionManager
         finally { _gate.Release(); }
     }
     public Task<ManagedSessionInfo> StartAsync(string ownerUserId, string providerId, string name, string requestId,
-        int columns = 100, int rows = 30, CancellationToken ct = default)=>StartCoreAsync(ownerUserId,providerId,name,requestId,columns,rows,ct);
+        int columns = 100, int rows = 30, CancellationToken ct = default, string? agentId = null)=>StartCoreAsync(ownerUserId,providerId,name,requestId,columns,rows,ct,agentId:agentId);
 
-    public Task<ManagedSessionInfo> StartNativeAsync(string ownerUserId,NativeManagedLaunch purpose,string workspace,string? nativeId,string name,string requestId,int columns=100,int rows=30,CancellationToken ct=default)
+    public Task<ManagedSessionInfo> StartNativeAsync(string ownerUserId,NativeManagedLaunch purpose,string workspace,string? nativeId,string name,string requestId,int columns=100,int rows=30,CancellationToken ct=default,string? agentId=null)
     {
         Owner(ownerUserId);
         if(!Path.IsPathFullyQualified(workspace)||!Directory.Exists(workspace))throw new ArgumentException("Use an existing absolute project folder.");
@@ -173,7 +197,7 @@ public sealed class PtyManagedSessionManager : IManagedSessionManager
             provider=configured with {Arguments=configured.Arguments.Concat(arguments).ToArray()};
         }
         var resumeId=purpose is NativeManagedLaunch.CodexChatResume or NativeManagedLaunch.ClaudeChatResume or NativeManagedLaunch.AntigravityChatResume?nativeId:null;
-        return StartCoreAsync(ownerUserId,host,name,requestId,columns,rows,ct,provider,workspace,new {purpose,workspace,nativeId},resumeId);
+        return StartCoreAsync(ownerUserId,host,name,requestId,columns,rows,ct,provider,workspace,new {purpose,workspace,nativeId},resumeId,agentId);
     }
     internal static IReadOnlyList<string> NativeArguments(NativeManagedLaunch purpose,string? nativeId,string? requestId=null)
     {
@@ -193,7 +217,7 @@ public sealed class PtyManagedSessionManager : IManagedSessionManager
             NativeManagedLaunch.AntigravityChatResume=>["--conversation="+nativeId],_=>throw new ArgumentException("Unsupported native launch.")};
     }
     private async Task<ManagedSessionInfo> StartCoreAsync(string ownerUserId,string providerId,string name,string requestId,
-        int columns,int rows,CancellationToken ct,ManagedCliProvider? nativeProvider=null,string? nativeWorkspace=null,object? nativeTerms=null,string? resumeId=null)
+        int columns,int rows,CancellationToken ct,ManagedCliProvider? nativeProvider=null,string? nativeWorkspace=null,object? nativeTerms=null,string? resumeId=null,string? agentId=null)
     {
         Owner(ownerUserId); Required(name, 100); Dimensions(columns, rows);
         await _gate.WaitAsync(ct);
@@ -201,7 +225,10 @@ public sealed class PtyManagedSessionManager : IManagedSessionManager
         {
             Owner(ownerUserId); Initialize();
             object terms = nativeTerms is null ? new { providerId, name, columns, rows } : new {providerId,name,columns,rows,nativeTerms};
-            if (CommandRetry("start", requestId, terms) is { } retry) return Snapshot(retry);
+            if (agentId is not null) Required(agentId, 64);
+            if (CommandRetry("start", requestId, terms) is { } retry)
+                return agentId is null || retry.Info.AgentId is null || retry.Info.AgentId == agentId ? Snapshot(retry)
+                    : throw new InvalidOperationException("Request ID already used for a terminal of another agent.");
             if(resumeId is not null&&_entries.Values.FirstOrDefault(e=>e.Info.ProviderId==providerId&&e.Info.NativeChatId==resumeId&&
                 e.Info.Workspace.Equals(nativeWorkspace,OperatingSystem.IsWindows()?StringComparison.OrdinalIgnoreCase:StringComparison.Ordinal)&&Live(e.Info.State)) is {} existing)
             {CommandRetry("start",requestId,terms,existing.Info.SessionId);return Snapshot(existing);}
@@ -211,14 +238,14 @@ public sealed class PtyManagedSessionManager : IManagedSessionManager
             var app = ResolveExecutable(provider!.Command) ?? throw new InvalidOperationException("Configured CLI executable is not installed.");
             var launchWorkspace=nativeWorkspace??_workspace;
             var entry = new Entry(new(Guid.NewGuid().ToString("N"), _owner, providerId, provider.DisplayName, name, launchWorkspace,
-                ManagedSessionState.Starting, columns, rows, null, null, DateTimeOffset.UtcNow, null, 0, 0){NativeChatId=resumeId});
+                ManagedSessionState.Starting, columns, rows, null, null, DateTimeOffset.UtcNow, null, 0, 0){NativeChatId=resumeId,AgentId=agentId});
             _entries.Add(entry.Info.SessionId, entry);
             try
             {
                 Save(entry, "session.launch_requested");
                 CommandRetry("start", requestId, terms, entry.Info.SessionId);
                 var options = new PtyOptions { App = app, CommandLine = provider.Arguments.ToArray(), Cwd = launchWorkspace,
-                    Name = "xterm-256color", Cols = columns, Rows = rows, Environment = ChildEnvironment(),
+                    Name = "xterm-256color", Cols = columns, Rows = rows, Environment = ChildEnvironment(agentId is null ? null : _credentials?.Invoke(providerId, agentId)),
                     UseAsyncIo = !OperatingSystem.IsLinux() || Environment.OSVersion.Version >= new Version(5, 3) };
                 if (OperatingSystem.IsWindows() && (Path.GetExtension(app).Equals(".cmd", StringComparison.OrdinalIgnoreCase) ||
                     Path.GetExtension(app).Equals(".bat", StringComparison.OrdinalIgnoreCase)))
@@ -330,12 +357,11 @@ public sealed class PtyManagedSessionManager : IManagedSessionManager
         Entry entry; await _gate.WaitAsync(ct);
         try
         {
-            Initialize(); var terms = new { sessionId, InputHash = Hash(input) };
-            if (CommandRetry("input", requestId, terms) is { } retry) return Snapshot(retry);
+            Initialize(); if (InputRetry(requestId, sessionId, input) is { } retry) return Snapshot(retry);
             entry = Find(sessionId); if (entry.Info.State != ManagedSessionState.Running || entry.Pty is null) throw new InvalidOperationException("Session is not running.");
             ct.ThrowIfCancellationRequested();
             // Reserve before I/O: an uncertain request is never automatically replayed into a live agent.
-            CommandRetry("input", requestId, terms, sessionId);
+            RememberInput(requestId, sessionId, input);
         }
         finally { _gate.Release(); }
         // A terminal that stops reading must never hold the manager lock against stop or shutdown.
@@ -431,14 +457,17 @@ public sealed class PtyManagedSessionManager : IManagedSessionManager
             }
         return null;
     }
-    private static Dictionary<string, string> ChildEnvironment()
+    // The node's own secrets never reach a terminal. A chosen agent gets a credential issued for that agent only.
+    private static Dictionary<string, string> ChildEnvironment(IReadOnlyDictionary<string, string>? credentials)
     {
         var allowed = new HashSet<string>(["PATH", "SystemRoot", "WINDIR", "COMSPEC", "PATHEXT", "TEMP", "TMP", "TMPDIR", "HOME", "USERPROFILE",
-            "APPDATA", "LOCALAPPDATA", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "LANG", "LC_ALL", "LC_CTYPE", "USER", "LOGNAME"], StringComparer.OrdinalIgnoreCase);
+            "APPDATA", "LOCALAPPDATA", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "LANG", "LC_ALL", "LC_CTYPE", "USER", "LOGNAME",
+            "CODEX_HOME", "CLAUDE_CONFIG_DIR", "GEMINI_CONFIG_DIR"], StringComparer.OrdinalIgnoreCase);
         var environment = new Dictionary<string, string>(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
         foreach (DictionaryEntry variable in Environment.GetEnvironmentVariables())
             environment[(string)variable.Key] = allowed.Contains((string)variable.Key) ? variable.Value?.ToString() ?? "" : "";
         environment["TERM"] = "xterm-256color"; environment["COLORTERM"] = "truecolor";
+        foreach (var (key, value) in credentials ?? new Dictionary<string, string>()) environment[key] = value;
         return environment;
     }
     private static string CmdArgument(string argument)

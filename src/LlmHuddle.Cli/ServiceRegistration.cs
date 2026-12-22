@@ -15,14 +15,17 @@ namespace LlmHuddle.Cli;
 public static class ServiceRegistration
 {
     /// <summary>Registers the node's stores, host adapters and planning services. All state lives under <c>.llm-huddle/</c>.</summary>
-    public static IServiceCollection AddLlmHuddleCore(this IServiceCollection services, WorkspaceConfig config)
+    public static IServiceCollection AddLlmHuddleCore(this IServiceCollection services, WorkspaceConfig config, string? operatorKey = null)
     {
         var root = config.ResolvedWorkspaceRoot ?? Directory.GetCurrentDirectory();
         string State(string file) => WorkspaceConfigLoader.StatePath(config, file);
 
         services.AddSingleton(config);
         services.AddSingleton(_ => new AgentRegistry(State(AgentRegistry.DefaultFileName)));
-        services.AddSingleton<IManagedSessionManager>(_ => new PtyManagedSessionManager(root, Environment.UserName, config.ManagedCliProviders));
+        var credentials = new AgentLaunchCredentials(operatorKey);
+        services.AddSingleton(credentials);
+        services.AddSingleton<IManagedSessionManager>(_ => new PtyManagedSessionManager(root, Environment.UserName, config.ManagedCliProviders,
+            credentials: (host, agent) => credentials.For(host, agent, AgentLaunchCredentials.Terminal)));
 
         var planningDatabase = State("planning.db");
         services.AddSingleton(_ => new PlanningHuddleStore(planningDatabase));
@@ -60,16 +63,17 @@ public static class ServiceRegistration
         services.AddSingleton<INativePlanningCaller>(_ => new GeminiCliPlanningCaller("agy"));
         services.AddSingleton<INativeHostAdapter>(provider => new InstalledCliNativeAdapter("codex", InstalledCliNativeAdapter.ResolveInstalled("codex"),
             Path.Combine(Environment.GetEnvironmentVariable("CODEX_HOME") ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".codex"), "sessions"),
-            allowsProgress: provider.GetRequiredService<NativeDestinationStore>().AllowsCodexProgress));
+            allowsProgress: provider.GetRequiredService<NativeDestinationStore>().AllowsCodexProgress, credentials: credentials));
         services.AddSingleton<INativeHostAdapter>(_ => new InstalledCliNativeAdapter("claude", InstalledCliNativeAdapter.ResolveInstalled("claude"),
-            Path.Combine(Environment.GetEnvironmentVariable("CLAUDE_CONFIG_DIR") ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".claude"), "projects")));
+            Path.Combine(Environment.GetEnvironmentVariable("CLAUDE_CONFIG_DIR") ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".claude"), "projects"), credentials: credentials));
         services.AddSingleton<INativeHostAdapter>(_ => new InstalledCliNativeAdapter("gemini",
             InstalledCliNativeAdapter.ResolveInstalled("gemini") ?? InstalledCliNativeAdapter.ResolveInstalled("agy"),
-            Path.Combine(Environment.GetEnvironmentVariable("GEMINI_CONFIG_DIR") ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".gemini"), "sessions")));
+            Path.Combine(Environment.GetEnvironmentVariable("GEMINI_CONFIG_DIR") ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".gemini"), "sessions"), credentials: credentials));
         services.AddSingleton<INativeHostAdapter>(_ => new AntigravityDestinationHost(root));
         services.AddSingleton<IAntigravityDesktopLauncher, AntigravityDesktopLauncher>();
         services.AddSingleton<NativeDestinationService>();
         services.AddSingleton<ProjectApprovalPolicyService>();
+        services.AddSingleton<ProjectTeam>();
         services.AddSingleton<McpTools.PlanningListenerPresence>();
         services.AddSingleton<PlanningParticipantCatalog>();
 

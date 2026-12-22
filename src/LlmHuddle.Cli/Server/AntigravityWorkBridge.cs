@@ -35,8 +35,7 @@ internal sealed class AntigravityWorkBridge(string agent, ProjectPlanningConnect
             if(saved.DispatchedRevision==plan.Revision)
             {
                 if(saved.Status!="completed" || saved.NativeId is null ||
-                   PlanningHuddleStore.LatestTargetedFollowUp(conversation,agent) is not {} followUp ||
-                   followUp.TargetSequence<=destinations.LastFollowUpSequence(project,huddle,agent,plan.Revision))
+                   PlanningHuddleStore.LatestTargetedFollowUp(conversation,agent,destinations.DeliveredThrough(project,huddle,saved,plan.Revision)) is null)
                     continue;
             }
             bool Matches(NativeDestination choice)

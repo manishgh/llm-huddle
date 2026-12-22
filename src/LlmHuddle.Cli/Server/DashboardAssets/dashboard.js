@@ -135,9 +135,9 @@ async function projectPage(projectId,version) {
   const start=node('a','New thread','button-link primary-link');
   start.href=fragment('project',projectId,'start-huddle');
   append(actions,start,top.children[1],trashButton(projectId,null,project.name));top.append(actions);
-  const pending=node('section'),history=node('details'),settings=node('div'),huddles=node('div');
+  const pending=node('section'),history=node('details'),settings=node('div'),huddles=node('div'),team=node('div');
   pending.hidden=history.hidden=true;
-  append(view,node('p','Project','page-kind'),top,pending,huddles,settings,history);
+  append(view,node('p','Project','page-kind'),top,pending,team,huddles,settings,history);
   const hostLinks=node('div');top.append(hostLinks);
   function refreshProjectLinks(){
     const links=node('div');hostLinks.replaceChildren(links);
@@ -145,6 +145,7 @@ async function projectPage(projectId,version) {
   }
   refreshProjectLinks();
   renderProjectAccess(project,version,settings,refreshProjectLinks).catch(error=>notice(error.message));
+  renderProjectTeam(project,version,team).catch(error=>notice(error.message));
   renderProjectPlanningHuddles(projectId,version,huddles).catch(error=>notice(error.message));
 
   async function loadInvitations(section,needsDecision,offset=0) {

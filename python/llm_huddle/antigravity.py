@@ -16,7 +16,7 @@ import httpx
 
 from .native import folder
 from .native_planning import Connections, save
-from .planning import Plans
+from .planning import Plans, addressed_to
 from .storage import Conflict, Storage, now
 
 
@@ -189,8 +189,9 @@ def wake_key(conv, agent):
     peer = max(
         (
             e["sequence"]
-            for e in conv["events"]
-            if e["actorKind"] == "Agent"
+            for e in addressed_to(conv["events"], agent)
+            if e["kind"] == "owner.message"
+            or e["actorKind"] == "Agent"
             and e["actorId"] != agent
             and (
                 e["kind"] in ("planning.discussion", "plan.role_proposed")

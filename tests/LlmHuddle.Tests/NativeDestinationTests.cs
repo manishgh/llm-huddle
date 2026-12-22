@@ -185,7 +185,7 @@ public sealed class NativeDestinationTests:IDisposable
         var d=new NativeDestination("codex","codex","existing",id,_root,"pending","");var args=adapter.Arguments(d,"Fixed instruction");
 
         Assert.Contains("resume",args);Assert.Contains("read-only",args);Assert.Contains("workspace-write",adapter.Arguments(d with {AllowWorkspaceEdits=true},"Fixed"));
-        var claude=new InstalledCliNativeAdapter("claude","fixture",_root);Assert.Contains("plan",claude.Arguments(d,"Fixed"));Assert.Contains("default",claude.Arguments(d with {AllowWorkspaceEdits=true},"Fixed"));Assert.DoesNotContain(args,a=>a.Contains("dangerously",StringComparison.Ordinal));
+        var claude=new InstalledCliNativeAdapter("claude","fixture",_root);Assert.Contains("plan",claude.Arguments(d,"Fixed"));Assert.Contains("acceptEdits",claude.Arguments(d with {AllowWorkspaceEdits=true},"Fixed"));Assert.DoesNotContain(args,a=>a.Contains("dangerously",StringComparison.Ordinal));
 
         Assert.False(new InstalledCliNativeAdapter("claude",null,_root).Info.Available);
 
@@ -211,7 +211,7 @@ public sealed class NativeDestinationTests:IDisposable
 
         var args=capture.RootElement.GetProperty("arguments").EnumerateArray().Select(x=>x.GetString()).ToArray();
 
-        Assert.Equal(new[]{"exec","--sandbox","read-only","--json","Fixed approved reference"},args);
+        Assert.Equal(new[]{"exec","--sandbox","read-only","--skip-git-repo-check","--json","Fixed approved reference"},args);
 
         Assert.Equal(_root,capture.RootElement.GetProperty("cwd").GetString());
 

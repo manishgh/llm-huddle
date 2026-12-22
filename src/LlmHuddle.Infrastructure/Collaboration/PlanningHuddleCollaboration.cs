@@ -144,7 +144,8 @@ public static class RepoMapBuilder
 
 public sealed partial class PlanningHuddleStore
 {
-    private static readonly Regex MentionPattern = new(@"@([a-zA-Z0-9_-]+)", RegexOptions.Compiled | RegexOptions.CultureInvariant);
+    // Not an email address (name@codex) or a package scope (@claude/sdk).
+    private static readonly Regex MentionPattern = new(@"(?<![a-zA-Z0-9_.-])@([a-zA-Z0-9_-]+)(?![a-zA-Z0-9_/-])", RegexOptions.Compiled | RegexOptions.CultureInvariant);
     private static readonly Regex BlackboardKeyPattern = new(@"^[a-zA-Z0-9._/-]{1,128}$", RegexOptions.Compiled | RegexOptions.CultureInvariant);
 
     public static string ElectDefaultLeader(IReadOnlyList<string> agents, IReadOnlyDictionary<string, string>? modelProfiles = null)
@@ -299,6 +300,8 @@ public sealed partial class PlanningHuddleStore
             var huddle = Owner(db, tx, projectId, huddleId);
             RequireOpen(huddle);
             var parsedMentions = ExtractMentions(huddle, message, normalizedMentions);
+            // In a chat everyone answers unless the owner names someone.
+            if (huddle.IsChat && parsedMentions.Length == 0) parsedMentions = ExtractMentions(huddle, "", ["all"]);
             huddle = huddle with { UpdatedAtUtc = _clock.GetUtcNow() };
             Save(db, tx, huddle);
             return Event(db, tx, huddle, PlanningActorKind.Owner, Environment.UserName, "owner.message", message,
@@ -606,29 +609,52 @@ public sealed partial class PlanningHuddleStore
         catch (JsonException) { return false; }
     }
 
-    /// <summary>Finds the latest post-approval event addressing <paramref name="agentId"/> that has not yet been answered by <paramref name="agentId"/>.</summary>
-    public static (long TargetSequence, long DeltaFromSequence)? LatestTargetedFollowUp(PlanningHuddleConversation conversation, string agentId)
+    /// <summary>Automatic turns one agent may take on peer messages before the owner speaks again. Stops two agents answering each other forever.</summary>
+    public const int AutomaticTurnLimit = 6;
+
+    /// <summary>Finds the latest post-approval event addressing <paramref name="agentId"/> that its session has not been given.
+    /// <paramref name="deliveredThrough"/> is the last sequence handed to that session. The agent's own posts are not proof that it
+    /// read a message: a turn can post or finish after a peer wrote to it. Only records without that sequence use the agent's last post.</summary>
+    public static (long TargetSequence, long DeltaFromSequence)? LatestTargetedFollowUp(PlanningHuddleConversation conversation, string agentId,
+        long? deliveredThrough = null) =>
+        FindTargetedFollowUp(conversation, agentId, deliveredThrough) is { Held: false } found ? (found.Target, found.Delta) : null;
+
+    /// <summary>True when a peer's message waits because <see cref="AutomaticTurnLimit"/> was reached. The next owner message releases it.</summary>
+    public static bool FollowUpHeld(PlanningHuddleConversation conversation, string agentId, long? deliveredThrough = null) =>
+        FindTargetedFollowUp(conversation, agentId, deliveredThrough) is { Held: true };
+
+    private static (long Target, long Delta, bool Held)? FindTargetedFollowUp(PlanningHuddleConversation conversation, string agentId, long? deliveredThrough)
     {
         var huddle = conversation.Huddle;
         if (!huddle.WorkAuthorized || !huddle.AllAccepted) return null;
         var approval = conversation.Events.LastOrDefault(e => e.Kind == "work.approved" && e.Revision == huddle.Revision);
         if (approval is null) return null;
-        var lastOwnSequence = conversation.Events
-            .Where(e => e.Sequence > approval.Sequence && e.ActorKind == PlanningActorKind.Agent && e.ActorId == agentId && e.Kind != "handoff.receipt")
-            .Select(e => e.Sequence)
-            .DefaultIfEmpty(approval.Sequence)
-            .Max();
+        bool Own(PlanningHuddleEvent e) => e.ActorKind == PlanningActorKind.Agent && e.ActorId == agentId;
+        var baseline = Math.Max(approval.Sequence, deliveredThrough ?? conversation.Events
+            .Where(e => Own(e) && e.Kind != "handoff.receipt").Select(e => e.Sequence).DefaultIfEmpty(0).Max());
+        var answered = conversation.Events.Where(e => Own(e) && e.Kind == "handoff.receipt")
+            .Select(e => AnsweredEventId(e.DataJson)).Where(id => id is not null).ToHashSet(StringComparer.Ordinal);
 
-        var latestMention = conversation.Events
-            .Where(e => e.Revision == huddle.Revision &&
-                        e.Sequence > lastOwnSequence &&
-                        !(e.ActorKind == PlanningActorKind.Agent && e.ActorId == agentId) &&
-                        e.Kind is "owner.message" or "work.review" or "work.checkpoint_resolved" or "work.progress" &&
-                        EventMentionsAgent(e.DataJson, agentId))
-            .Select(e => e.Sequence)
-            .DefaultIfEmpty(0)
-            .Max();
+        var target = conversation.Events.LastOrDefault(e => e.Revision == huddle.Revision && e.Sequence > baseline && !Own(e) &&
+            e.Kind is "owner.message" or "work.review" or "work.checkpoint_resolved" or "work.progress" or "work.native_reply" &&
+            EventMentionsAgent(e.DataJson, agentId) && !answered.Contains(e.EventId));
+        if (target is null) return null;
 
-        return latestMention > 0 ? (latestMention, lastOwnSequence) : null;
+        var ownerSpoke = conversation.Events.Last(e => e.ActorKind == PlanningActorKind.Owner || e.Sequence == approval.Sequence).Sequence;
+        var held = target.Sequence > ownerSpoke &&
+            conversation.Events.Count(e => Own(e) && e.Kind == "work.native_reply" && e.Sequence > ownerSpoke) > AutomaticTurnLimit;
+        return (target.Sequence, baseline, held);
+    }
+
+    private static string? AnsweredEventId(string? dataJson)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(dataJson ?? "null");
+            var root = doc.RootElement;
+            return root.ValueKind == JsonValueKind.Object && root.TryGetProperty("receipt", out var stage) && stage.GetString() == "answered" &&
+                root.TryGetProperty("replyToEventId", out var id) ? id.GetString() : null;
+        }
+        catch (JsonException) { return null; }
     }
 }

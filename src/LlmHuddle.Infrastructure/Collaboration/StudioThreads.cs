@@ -3,7 +3,8 @@ using System.Text.Json;
 namespace LlmHuddle.Infrastructure.Collaboration;
 
 public sealed record StudioThread(string ProjectId, string HuddleId, string Name, int Revision,
-    DateTimeOffset UpdatedAtUtc, PlanningHuddleState State, bool NeedsApproval, IReadOnlyList<PlanningHuddleEvent> Questions);
+    DateTimeOffset UpdatedAtUtc, PlanningHuddleState State, bool NeedsApproval, IReadOnlyList<PlanningHuddleEvent> Questions,
+    string? Kind = null, bool IsDefault = false);
 
 public sealed partial class PlanningHuddleStore
 {
@@ -39,7 +40,7 @@ public sealed partial class PlanningHuddleStore
                 var title = string.IsNullOrWhiteSpace(h.Title) ? h.Goal.Split('\n')[0] : h.Title;
                 threads.Add(new(h.ProjectId, h.HuddleId, title.Length > 120 ? title[..120] + "…" : title,
                     h.Revision, h.UpdatedAtUtc, h.State, h.AllAccepted && h.State is
-                        PlanningHuddleState.Planning or PlanningHuddleState.ChangesRequested, questions.Values.ToArray()));
+                        PlanningHuddleState.Planning or PlanningHuddleState.ChangesRequested, questions.Values.ToArray(), h.Kind, h.IsDefault));
             }
             return threads.OrderByDescending(t => t.UpdatedAtUtc).ToArray();
         });
@@ -82,7 +83,7 @@ public sealed partial class PlanningHuddleStore
             var events = Conversation(db, tx, h).Events;
             var target = events.SingleOrDefault(e => e.EventId == eventId && e.Revision == expectedRevision);
             if (target is null || target.Kind is not ("work.review" or "work.progress" or "planning.discussion" or
-                    "owner.message" or "work.checkpoint_resolved") ||
+                    "owner.message" or "work.checkpoint_resolved" or "work.native_reply") ||
                 (target.ActorKind == PlanningActorKind.Agent && target.ActorId == agentId) ||
                 !EventMentionsAgent(target.DataJson, agentId))
                 throw new ArgumentException("Choose a message addressed to you in this revision.");

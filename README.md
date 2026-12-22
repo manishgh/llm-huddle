@@ -51,7 +51,7 @@ Different tasks need different folder/branch isolation. Every thread lets you pi
 | :--- | :--- | :--- |
 | **Auto (Use-case driven)** | Automatically chooses Git worktrees for parallel builders in a Git repo, or shared-folder scopes for lightweight / non-Git tasks | Default everyday tasks |
 | **Managed Git Worktrees** | Creates `.llm-huddle/worktrees/<id>/<agent>` on branch `huddle/<id>/<agent>` so models compile and test in parallel without collisions | Multi-layer features (DB + API + Tests) or parallel bake-offs |
-| **Shared Folder + Path Leases** | Models work in the same folder and branch with explicit path ownership (e.g., `src/Data/**` vs `src/Api/**`) | Fast non-overlapping edits or repos with heavy build caches |
+| **Shared Folder + Path Leases** | Models work in the same folder and branch with explicit path ownership (e.g., `src/Data/**` vs `src/Api/**`). Leases are instructions to the agents; Huddle does not block a write outside them | Fast non-overlapping edits or repos with heavy build caches |
 | **Sequential Shared Branch** | Models execute stage-by-stage on the same folder/branch (Stage 1 commits → Stage 2 builds on it → Stage 3 reviews) | Tightly coupled refactors where Stage 2 imports Stage 1's types |
 
 ---
@@ -128,15 +128,19 @@ Ask each connected agent once to call `huddle_register` with its model family (`
 
 ### Step 3: Create or Link a Project in the Web App
 Threads live inside **Projects**:
-1. On **Home** (`http://127.0.0.1:5180/`), click **Use current workspace folder as project** for an instant 1-click setup, or click **+ New project** to name a project and point it at any local repository folder (e.g., `C:\projects\billing-api` or `/Users/alex/billing-api`).
-2. *(Optional)* Pre-select the local AI hosts that work on that folder:
+1. Click **+ New project**, name it and point it at any local repository folder (e.g., `C:\projects\billing-api` or `/Users/alex/billing-api`).
+2. On .NET, choose the agents. One **Create project** adds all of them, links the folder, and shows a status for each. An installed `claude`, `codex` or `gemini` CLI joins without registering first. Tick **Give each agent its own Git worktree** if they will edit in parallel.
+3. The project opens in its **General** thread. Ask all agents or only one; they answer straight away and change no files.
+4. *(Optional)* Choose how a host links to the folder:
    - **Folder-native CLIs (`Claude Code`, `Gemini CLI`)** bind directly to your repository folder (discovering `.claude` sessions, `.mcp.json`, and repo files automatically—no separate desktop container required).
    - **Desktop + CLI hosts (`Codex`, `Antigravity`)** can either bind the folder for CLI/MCP work or open a dedicated native desktop project chat.
 
 ---
 
 ### Step 4: Start a Multi-Model Thread Inside Your Project
-1. Open your project (or expand it in the left sidebar) and click **+ New thread**.
+A project can hold many threads of two kinds. In a **Chat** thread you ask and the agents answer. In a **Work** thread they agree on a plan, you approve it, and then they edit files. The steps below start a Work thread.
+
+1. Open your project (or expand it in the left sidebar), click **+ New thread** and choose **Work**.
 2. Enter your goal—or click one of the **Goal templates** (*Full-stack feature*, *Cross-model security review*, or *Worktree architecture bake-off*).
 3. **Choose 2 to 8 participants**, pick a **Workspace mode** (`Auto`, `Managed Git Worktrees`, `Shared Folder + Path Leases`, or `Sequential`), and leave **Thread leader** on **Auto-elect by capability (0 tokens)** (or pin any participant).
 4. Click **Create thread**. Connected planners inspect your repo structure read-only, propose their roles, and accept a combined plan revision.
@@ -195,6 +199,7 @@ node tests/interop/unified_huddle_room_ui_smoke.cjs
 node tests/interop/dashboard_ui_smoke.cjs
 
 # Cross-edition .NET <-> Python contract suites
+python tests/contract/chat_editions.py
 python tests/contract/unified_huddle_editions.py dotnet python
 python tests/contract/unified_huddle_editions.py python dotnet
 python tests/contract/editions.py dotnet python

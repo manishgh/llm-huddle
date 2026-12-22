@@ -122,6 +122,15 @@ internal sealed class ChatHookTicketStore(string directory, TimeProvider? clock 
         finally { if (File.Exists(temporary)) File.Delete(temporary); }
     }
 
+    /// <summary>On Windows another consumer that lost the race can still hold a handle from its own move attempt for a moment.
+    /// Waiting for it keeps the ticket single-use without losing it.</summary>
+    private static FileStream OpenExclusive(string path)
+    {
+        for (var attempt = 0; ; attempt++)
+            try { return new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.None); }
+            catch (IOException e) when (e is not (FileNotFoundException or DirectoryNotFoundException) && attempt < 100) { Thread.Sleep(5); }
+    }
+
     internal string? Consume(string? ticket, string toolName, IEnumerable<KeyValuePair<string, JsonElement>>? arguments)
     {
         if (!ValidTicket(ticket) || ChatHookTicket.NormalizeToolName(toolName) is not { } canonical) return null;
@@ -136,7 +145,7 @@ internal sealed class ChatHookTicketStore(string directory, TimeProvider? clock 
             if (info.LinkTarget is not null || info.Length is <= 0 or > 16_384) return null;
             if (!OperatingSystem.IsWindows() && (File.GetUnixFileMode(claimed) &
                 (UnixFileMode.GroupRead | UnixFileMode.GroupWrite | UnixFileMode.GroupExecute | UnixFileMode.OtherRead | UnixFileMode.OtherWrite | UnixFileMode.OtherExecute)) != 0) return null;
-            using var file = new FileStream(claimed, FileMode.Open, FileAccess.Read, FileShare.None);
+            using var file = OpenExclusive(claimed);
             var record = JsonSerializer.Deserialize<TicketRecord>(file);
             var now = _clock.GetUtcNow();
             if (record is null || record.Format != 1 || record.ToolName != canonical || record.CreatedAtUtc > now ||

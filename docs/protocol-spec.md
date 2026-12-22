@@ -69,6 +69,7 @@ All routes are under `/api/operator` and need the dashboard cookie. Changes take
 | --- | --- |
 | Projects | `GET /projects`, `POST /projects`, `POST /workspace-project`, `GET/PUT /projects/{id}/working-folder`, `GET /local-directories` |
 | Threads | `GET/POST /projects/{id}/huddles`, `GET /projects/{id}/huddles/{huddleId}`, `PUT …/{huddleId}/title`, `POST …/{huddleId}/decision`, `GET …/{huddleId}/work/{revision}` |
+| Project team (.NET) | `GET/POST /projects/{id}/team`, `POST /projects/{id}/chats`, `PUT /projects/{id}/chats/{huddleId}/participants` |
 | Work handoff | `GET /native-hosts`, `GET …/{huddleId}/destinations`, `POST …/{huddleId}/destinations/{agentId}`, `GET …/{huddleId}/deliveries`, `GET …/{huddleId}/native-chats/{agentId}` |
 | Project defaults | `GET/PUT/DELETE /projects/{id}/work-destinations…`, `PUT …/work-destinations/progress/codex` |
 | Automatic approval | `GET/PUT /projects/{id}/auto-approval-policy` [Policy rules](standing-approval-policy.md) |
@@ -79,6 +80,12 @@ All routes are under `/api/operator` and need the dashboard cookie. Changes take
 | CLI sessions | `/sessions…` (launch, output, input, resize, stop) |
 | Trash | `GET /trash`, `POST /trash/move/{projectId}/{threadId?}`, `POST /trash/restore/{projectId}/{threadId?}` |
 | Project invitations | `GET /approval-inbox`, `GET /conversations/{id}`, `GET /conversations/{id}/events`, `POST /conversations/{id}/decision` |
+
+### Project team and chats (.NET)
+
+`POST /projects/{id}/team` takes `{ "agents": [{ "host": "codex" | "claude" | "gemini" | "antigravity", "agentId"?: "…" }], "useWorktrees"?: bool, "allowWorkspaceEdits"?: bool, "requestId": "…" }`. It registers missing agents, connects them for planning, saves their work folder and creates the `General` thread. It is safe to repeat. The answer lists every agent with a `status` and `detail`, plus `defaultThreadId` and an optional `warning`.
+
+`POST /projects/{id}/chats` takes `{ "title", "agentIds", "requestId" }`. Send messages to a chat with `POST …/huddles/{huddleId}/messages`. Without `mentions`, every participant answers.
 
 ### Decisions on a thread
 
@@ -94,10 +101,11 @@ A thread moved to another project always needs a fresh manual approval.
 
 | State | Meaning |
 | --- | --- |
+| `Open` | A chat thread (`kind: "chat"`). It has no roles, plan, approval or time limit, and never authorizes work. |
 | `Planning` | Open for discussion, role proposals and acceptance |
 | `ChangesRequested` | The owner asked for changes; still open for planning |
 | `Approved` | The owner, or a matching standing policy, approved the current revision. Work may be handed off. |
 | `Stopped` | Closed by the owner |
 | `Expired` | Planning stayed open longer than its time limit (24 hours by default) |
 
-Each participant has at most 20 discussion and proposal entries per thread. A node holds at most 128 active threads.
+Each participant has at most 20 discussion and proposal entries per Work thread. A node holds at most 128 active threads.

@@ -26,10 +26,11 @@ from .collaboration_tools import collaboration_tools
 from .delivery import Deliveries, known_chats
 from .access import defaults, get_policy, materialize, policy_json
 from .antigravity import host_info, presence
-from .native import NativeProjects, environment, executable, folder, public
+from .native import NativeProjects, executable, folder, public
 from .planning import Plans, ensure_planning_calls, work_thread
 from .security import COOKIE
 from .sessions import Sessions, view
+from . import worktrees
 from .storage import Conflict, OWNER, Storage, bounded
 
 
@@ -86,9 +87,9 @@ def create_app(workspace, credentials, port, bind="127.0.0.1", scheme="http", *,
     models = ModelPlanning(store, plans)
     connections = Connections(store, plans)
     wakes = WakeReceipts(store)
-    sessions = Sessions(store)
+    sessions = Sessions(store, credentials)
     native = NativeProjects(store, sessions)
-    deliveries = Deliveries(store, plans)
+    deliveries = Deliveries(store, plans, credentials)
     listeners = Counter()
     mcp = build_mcp(store, plans, wakes, listeners, hosts, scheme)
     chats = Chats(store)
@@ -326,6 +327,7 @@ def create_app(workspace, credentials, port, bind="127.0.0.1", scheme="http", *,
                                 b["requestId"],
                                 b.get("columns", 100),
                                 b.get("rows", 30),
+                                agent=b.get("agentId"),
                             )
                         ),
                         status_code=201,
@@ -738,7 +740,6 @@ def create_app(workspace, credentials, port, bind="127.0.0.1", scheme="http", *,
         if path[4:] == ["worktrees"] and post:
             import os
             import re
-            import subprocess
 
             b = await json_body(req)
             bounded(b["requestId"], 256)
@@ -746,7 +747,7 @@ def create_app(workspace, credentials, port, bind="127.0.0.1", scheme="http", *,
             if not wf or not folder(wf).is_dir():
                 raise ValueError("Configure an existing project working folder before provisioning worktrees.")
             root_dir = folder(wf)
-            has_git = any((d / ".git").exists() for d in (root_dir, *root_dir.parents))
+            has_git = worktrees.repository_root(root_dir) is not None
             native_agents = []
             for p in conv["huddle"]["participants"]:
                 agent_id = p["agentId"]
@@ -757,77 +758,22 @@ def create_app(workspace, credentials, port, bind="127.0.0.1", scheme="http", *,
                 native_agents.append(agent_id)
 
             def provision():
-                git_exe = executable("git")
-                short_hid = hid[:8]
-                wt_base = root_dir / ".llm-huddle" / "worktrees" / short_hid
                 items = []
                 for agent_id in native_agents:
-                    branch = f"huddle/{short_hid}/{agent_id}"
-                    wt_path = wt_base / agent_id
-                    if not has_git:
-                        items.append(
-                            dict(
-                                agentId=agent_id,
-                                branch=branch,
-                                path=str(wt_path),
-                                provisioned=False,
-                                detail="Working folder is not a Git repository.",
-                            )
+                    ready, detail = (
+                        worktrees.provision(root_dir, hid, agent_id)
+                        if has_git
+                        else (False, "Working folder is not a Git repository.")
+                    )
+                    items.append(
+                        dict(
+                            agentId=agent_id,
+                            branch=worktrees.branch_for(hid, agent_id),
+                            path=str(worktrees.path_for(root_dir, hid, agent_id)),
+                            provisioned=ready,
+                            detail=detail,
                         )
-                    elif not git_exe:
-                        items.append(
-                            dict(
-                                agentId=agent_id,
-                                branch=branch,
-                                path=str(wt_path),
-                                provisioned=False,
-                                detail="Git executable is unavailable.",
-                            )
-                        )
-                    elif (wt_path / ".git").exists():
-                        items.append(
-                            dict(
-                                agentId=agent_id,
-                                branch=branch,
-                                path=str(wt_path),
-                                provisioned=True,
-                                detail="Git worktree already provisioned.",
-                            )
-                        )
-                    else:
-                        wt_base.mkdir(parents=True, exist_ok=True)
-                        proc = subprocess.run(
-                            [git_exe, "-c", "safe.directory=*", "worktree", "add", "-B", branch, str(wt_path)],
-                            cwd=str(root_dir),
-                            env=environment(),
-                            capture_output=True,
-                            text=True,
-                            timeout=30,
-                            creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
-                        )
-                        if proc.returncode == 0:
-                            items.append(
-                                dict(
-                                    agentId=agent_id,
-                                    branch=branch,
-                                    path=str(wt_path),
-                                    provisioned=True,
-                                    detail="Git worktree provisioned.",
-                                )
-                            )
-                        else:
-                            detail = (
-                                proc.stderr or proc.stdout or "Git worktree could not be created."
-                            ).strip()[:240]
-                            items.append(
-                                dict(
-                                    agentId=agent_id,
-                                    branch=branch,
-                                    path=str(wt_path),
-                                    provisioned=False,
-                                    detail=detail,
-                                )
-                            )
+                    )
                 return dict(
                     workspaceMode="worktree" if has_git else conv["huddle"].get("workspaceMode", "auto"),
                     items=items,
@@ -853,6 +799,7 @@ def create_app(workspace, credentials, port, bind="127.0.0.1", scheme="http", *,
                 p["managedProviderId"],
                 f"Huddle {hid[:8]} · {agent}",
                 f"plan-{hid[:8]}-{agent}-{UUID(b['requestId']).hex}",
+                agent=agent,
             )
             return dict(
                 sessionId=session["sessionId"],

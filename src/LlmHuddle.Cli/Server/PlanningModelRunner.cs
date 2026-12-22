@@ -140,7 +140,7 @@ internal sealed class PlanningModelRunner(PlanningHuddleStore store, PlanningCal
     private async Task<bool> TryRun(PlanningHuddleConversation conversation, string agent, PlanningParticipantCatalog.Route route, CancellationToken ct)
     {
         var h = conversation.Huddle;
-        var lastPeerComment = conversation.Events
+        var lastPeerComment = PlanningHuddleStore.AddressedTo(conversation, agent)
             .LastOrDefault(e => (e.Kind == "planning.discussion" && e.ActorId != agent) || e.Kind == "owner.message")?.Sequence ?? 0;
         var turn = h.Revision + "-" + lastPeerComment;
         var workingFolder = destinations?.GetProjectWorkingFolder(h.ProjectId);

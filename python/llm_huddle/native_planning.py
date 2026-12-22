@@ -9,8 +9,11 @@ import tempfile
 from uuid import uuid4
 
 from .native import executable, environment, public
-from .planning import build_repo_map
+from .planning import addressed_to, build_repo_map
 from .storage import Conflict, compact, now
+
+# Registrations without a concrete model leave the choice to the CLI.
+NO_MODEL = ("fixture", "default", "unknown")
 
 CLI_HOST_FAMILY = {
     "codex": "CodexGpt",
@@ -161,12 +164,17 @@ class Connections:
             {},
         )
         model_id = registration.get("modelId")
-        model_flags = ["--model", model_id] if model_id and model_id.lower() != "fixture" else []
+        model_flags = ["--model", model_id] if model_id and model_id.lower() not in NO_MODEL else []
 
         conversation = self.plans.conversation(hid, project=c["projectId"])
         events = conversation["events"]
         peer = max(
-            (e["sequence"] for e in events if e["actorKind"] != "Agent" or e["actorId"] != agent), default=0
+            (
+                e["sequence"]
+                for e in addressed_to(events, agent)
+                if e["actorKind"] != "Agent" or e["actorId"] != agent
+            ),
+            default=0,
         )
         repo_map = build_repo_map(self.store, c["projectId"])
         blackboard = [

@@ -53,6 +53,9 @@ jobs:
       - run: python tests/contract/advanced_editions.py python dotnet
       - run: python tests/contract/adapter_editions.py python dotnet
       - run: python tests/contract/adapter_editions.py dotnet python
+      - run: python tests/contract/unified_huddle_editions.py dotnet python
+      - run: python tests/contract/unified_huddle_editions.py python dotnet
+      - run: python tests/contract/chat_editions.py
       - run: dotnet msbuild src/LlmHuddle.Cli/LlmHuddle.Cli.csproj -t:Publish -p:Configuration=Release "-p:PublishDir=${{ github.workspace }}/dist/dotnet" -m:1
       - uses: actions/upload-artifact@v4
         with:

@@ -433,10 +433,12 @@ class Connections:
 
     async def run(self):
         while True:
+            remote = self.store.remote_agents()
             for c in self.list():
                 host = c["host"]
                 if (
                     not c["enabled"]
+                    or c["agentId"] in remote
                     or host not in ("codex", "claude", "gemini", "agy")
                     or not executable(host)
                 ):

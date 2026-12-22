@@ -15,7 +15,7 @@ namespace LlmHuddle.Cli;
 public static class ServiceRegistration
 {
     /// <summary>Registers the node's stores, host adapters and planning services. All state lives under <c>.llm-huddle/</c>.</summary>
-    public static IServiceCollection AddLlmHuddleCore(this IServiceCollection services, WorkspaceConfig config, string? operatorKey = null)
+    public static IServiceCollection AddLlmHuddleCore(this IServiceCollection services, WorkspaceConfig config, string? operatorKey = null, int? agentPort = null)
     {
         var root = config.ResolvedWorkspaceRoot ?? Directory.GetCurrentDirectory();
         string State(string file) => WorkspaceConfigLoader.StatePath(config, file);
@@ -38,6 +38,7 @@ public static class ServiceRegistration
         services.AddSingleton<ICollaborationOperator>(sp => sp.GetRequiredService<SqliteCollaborationService>());
         services.AddSingleton(_ => new ChatConnectionStore(State("chat-connections.db")));
         services.AddSingleton(_ => new NativeDestinationStore(State("native-destinations.db"), configuredProgress: config.CodexProgressGrants));
+        services.AddSingleton(sp => new RemoteComputers(sp.GetRequiredService<NativeDestinationStore>(), agentPort));
         services.AddSingleton(_ => new HostProjectStore(State("native-destinations.db")));
         services.AddSingleton(_ => new ProjectPlanningConnectionStore(State("project-planning.db")));
 

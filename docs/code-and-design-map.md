@@ -11,6 +11,7 @@ flowchart LR
   you([You in the browser]) -->|owner API| server
   cli[Claude, Codex, Gemini in their own windows] -->|MCP + agent token| server
   server[llm-huddle serve] -->|starts one turn, reads the answer| tools[claude / codex / gemini commands]
+  server -->|your ssh or kubectl| remote[The same commands on another computer]
   server -->|named pipe| term[Terminal process]
   term --> tui[Agent terminals]
   server --> db[(.llm-huddle databases)]
@@ -40,14 +41,18 @@ Four rules explain most of the design:
 | Change | Open |
 | --- | --- |
 | The thread page, tabs, message box | `DashboardAssets/studio.js`, `studio.css` |
-| The Live tab | `DashboardAssets/live.js`, `Server/LiveEndpoints.cs`, `Server/AgentActivity.cs` |
-| Home, sidebar, Trash | `DashboardAssets/dashboard.js`, `dashboard.css` |
+| The Watch agents tab | `DashboardAssets/live.js`, `Server/LiveEndpoints.cs`, `Server/AgentActivity.cs` |
+| The sidebar on every page | `DashboardAssets/frame.js` |
+| Home, agent cards, Other computers, Agent terminals | `DashboardAssets/pages.js` |
+| Which page opens, Trash | `DashboardAssets/dashboard.js` |
+| Colours and layout of all pages | `DashboardAssets/studio.css`, `dashboard.css` |
 | New project, linking chats | `DashboardAssets/native-projects.js`, `Server/ProjectTeam.cs`, `Server/SessionLinks.cs` |
 | New Work thread, plan, approval page | `DashboardAssets/planning-huddles.js` |
 | Project settings page | `DashboardAssets/project-access.js`, `project-folder-settings.js` |
 | How chat answers are started | `Server/ChatTurns.cs`; its rules are in `Collaboration/ChatThreads.cs` |
 | The command line used for a tool | `Server/NativeDestinationService.cs`, `Server/CodexPlanningCaller.cs` |
 | How a tool's answer and tokens are read | `Server/NativeCliReplyCapture.cs`, `Server/CodexSessionUsage.cs` |
+| Agents on other computers | `Server/RemoteComputers.cs`, `Server/ComputerEndpoints.cs`, `Collaboration/RemoteComputers.cs` |
 | Finding chats that exist on the computer | `Server/ExistingSessions.cs` |
 | The rules of plans and approval | `Collaboration/PlanningHuddleStore.cs`, `PlanningHuddleCollaboration.cs` |
 | Automatic approval | `Collaboration/ProjectApprovalPolicy.cs`, `Server/ProjectApprovalPolicyService.cs` |
@@ -71,7 +76,7 @@ sequenceDiagram
   You->>Huddle: "What could go wrong?"
   Huddle->>Huddle: Save the message, claim one turn per agent
   Huddle->>Agent: Start read-only, with the unread messages
-  Agent-->>Huddle: Steps (shown in Live)
+  Agent-->>Huddle: Steps (shown in Watch agents)
   Agent-->>Huddle: Final answer (saved in the thread)
   Huddle->>Huddle: @claude mentioned? Start a turn for Claude
 ```
@@ -83,6 +88,26 @@ sequenceDiagram
 - Chat turns start without extra plugins and tools, to save tokens.
 
 **Linked chats** work the same way. The first turn makes a copy of your chat (`codex exec fork`, `claude --resume … --fork-session` or `gemini --session-file`), and later turns continue that copy. Huddle only reads the tools' own files.
+
+## How an agent on another computer runs
+
+```mermaid
+sequenceDiagram
+  participant Huddle
+  participant Link as ssh / kubectl exec
+  participant Agent as codex on devbox
+  Huddle->>Link: Start with your own settings and keys
+  Huddle->>Link: First input line: folder, tool, token
+  Link->>Agent: Start in the project folder
+  Huddle->>Agent: The rest of the input: the prompt
+  Agent-->>Huddle: Steps and final answer
+  Agent-->>Huddle: Huddle tools, through the SSH connection (Work only)
+```
+
+- Nothing is installed there except the agent's tool. A small shell script goes through the connection, so the token is never on a command line.
+- Huddle's tools travel back with SSH port forwarding (`-R`) to a second local address that serves only `/mcp`. The owner page and its API are not reachable that way.
+- Kubernetes, Gemini and SSH servers that refuse forwarding have no way back. Those agents get the plan as text, and their final answer is saved in the thread.
+- The place of an agent never changes, and nothing falls back to this computer. The Python edition does not start these agents.
 
 ## How a Work thread moves
 
@@ -124,7 +149,7 @@ In the workspace folder, under `.llm-huddle/`:
 | `collaboration.db` | Projects and invitations |
 | `planning.db` | Threads, messages, plans, approvals, Trash |
 | `project-planning.db` | Which agents may answer by themselves |
-| `native-destinations.db` | Project folders, work chats, deliveries, token use |
+| `native-destinations.db` | Project folders, work chats, deliveries, token use, other computers |
 | `chat-connections.db` | Connected chats and their messages |
 | `managed-sessions.db` | List of terminals. Their output is only kept in memory. |
 
@@ -175,6 +200,7 @@ The web page uses these addresses, all under `/api/operator`. They are for the p
 | Projects | `/projects`, `/projects/{id}/working-folder`, `/projects/{id}/team` |
 | Threads | `/projects/{id}/huddles`, then `/{huddleId}` with `/messages`, `/decision`, `/title`, `/usage`, `/blackboard`, `/work/{revision}` |
 | Chats | `/projects/{id}/chats`, `/existing-sessions`, `/projects/{id}/sessions` |
+| Other computers | `/computers`, `/computers/{name}/check` |
 | Live | `/live`: one open response, one JSON object per line |
 | Terminals | `/sessions`, then `/{sessionId}` with `/output`, `/input`, `/resize`, `/stop` |
 | Work chats | `/native-hosts`, `/projects/{id}/work-destinations`, `/projects/{id}/huddles/{huddleId}/destinations` |

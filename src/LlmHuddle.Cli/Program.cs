@@ -103,7 +103,8 @@ static async Task<int> ServeAsync(string[] args, string workspace)
     var password = new LocalDashboardPassword(workspace);
     var localDesktop = !args.Contains("--require-dashboard-password") && HubSecurityOptions.IsLoopbackHost(new Uri(listenUrl).Host);
     await using var app = HuddleServer.BuildWebApplication(config, listenUrl,
-        new HubSecurityOptions(credentials.OperatorKey) { DashboardPassword = password, AllowLocalDesktop = localDesktop });
+        new HubSecurityOptions(credentials.OperatorKey) { DashboardPassword = password, AllowLocalDesktop = localDesktop },
+        AgentPort(config));
 
     Console.WriteLine($"LLM Huddle node for {workspace}");
     Console.WriteLine($"  Dashboard     : {listenUrl}/");
@@ -119,6 +120,24 @@ static async Task<int> ServeAsync(string[] args, string workspace)
     if (config.KeepTerminalsRunning && await OpenTerminals(terminals) is > 0 and var open)
         Console.WriteLine($"{open} agent terminal{(open == 1 ? " keeps" : "s keep")} running. Start Huddle again to return to {(open == 1 ? "it" : "them")}, or run: llm-huddle stop-terminals");
     return 0;
+
+    // Open terminals on other computers keep using this port after a restart, so it stays the same while it is free.
+    static int AgentPort(LlmHuddle.Core.Configuration.WorkspaceConfig config)
+    {
+        var file = WorkspaceConfigLoader.StatePath(config, "agent-port");
+        var known = File.Exists(file) && int.TryParse(File.ReadAllText(file), out var saved) && saved is > 1023 and < 65536 ? saved : 0;
+        foreach (var candidate in new[] { known, 0 })
+            try
+            {
+                using var probe = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, candidate);
+                probe.Start();
+                var free = ((System.Net.IPEndPoint)probe.LocalEndpoint).Port;
+                if (free != known) File.WriteAllText(file, free.ToString());
+                return free;
+            }
+            catch (System.Net.Sockets.SocketException) when (candidate != 0) { }
+        throw new IOException("No local port is free.");
+    }
 
     static async Task<int> OpenTerminals(IManagedSessionManager terminals)
     {

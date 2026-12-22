@@ -9,25 +9,43 @@ using Microsoft.Extensions.Hosting;
 namespace LlmHuddle.Cli.Server;
 internal sealed record NativeHostInfo(string Host,string Label,bool Available,bool CanCreate,bool CanResume,string Detail,bool CanRequestWorkspaceEdits=false);
 internal sealed record NativeChatChoice(string NativeId,string Label,string? Title=null,string? Summary=null,DateTimeOffset? LastActiveUtc=null,string Provenance="verified-native-session",string? Preview=null,string? DescriptionKind=null);
-internal sealed record NativeDispatchScope(string ProjectId,string HuddleId,string AgentId,int Revision,string? ModelId=null,bool Chat=false);
-internal sealed record NativeDispatchResult(bool Success,string? NativeId,string Detail,string? Reply=null,bool ReplyTruncated=false){public TurnUsage? Usage{get;init;}}
+internal sealed record NativeDispatchScope(string ProjectId,string HuddleId,string AgentId,int Revision,string? ModelId=null,bool Chat=false){public (string Path,string Branch)? RemoteWorktree{get;init;}}
+internal sealed record NativeDispatchResult(bool Success,string? NativeId,string Detail,string? Reply=null,bool ReplyTruncated=false)
+{
+    public TurnUsage? Usage{get;init;}
+    /// <summary>Why the tool could not start on another computer, in words for the owner.</summary>
+    public string? Problem{get;init;}
+    public bool SessionLost{get;init;}
+}
 internal interface INativeHostAdapter
 {
     NativeHostInfo Info {get;}
     ModelFamily Family {get;}
+    /// <summary>The agent runs on another computer, so its folder and sessions cannot be checked here.</summary>
+    bool IsRemote=>false;
+    /// <summary>Whether the agent can call Huddle's tools during approved work.</summary>
+    bool HasTools=>true;
     bool VerifyExisting(string nativeId,string workspace);
     Task<NativeDispatchResult> DispatchAsync(NativeDispatchScope scope,NativeDestination destination,string instruction,CancellationToken ct);
 }
 internal sealed partial class NativeDestinationService(NativeDestinationStore destinations,PlanningHuddleStore plans,AgentRegistry bus,
-    WorkspaceConfig config,IEnumerable<INativeHostAdapter> adapters, IAntigravityDesktopLauncher? desktopLauncher=null, ProjectPlanningConnectionStore? planningConnections=null)
+    WorkspaceConfig config,IEnumerable<INativeHostAdapter> adapters, IAntigravityDesktopLauncher? desktopLauncher=null, ProjectPlanningConnectionStore? planningConnections=null, RemoteComputers? remote=null)
 {
+    /// <summary>The tool of this agent, on the computer where the agent runs. An agent on another computer never falls back to this one.</summary>
+    private INativeHostAdapter? Adapter(string project,string agent,string host)
+    {
+        var adapter=adapters.SingleOrDefault(a=>a.Info.Host==host);
+        return remote?.Place(project,agent) is {} place?(adapter as InstalledCliNativeAdapter)?.At(place,remote):adapter;
+    }
+    private static bool FolderReady(INativeHostAdapter adapter,string folder)=>adapter.IsRemote||Directory.Exists(folder);
+    private NativeDestination Placed(string project,NativeDestination d)=>remote?.Place(project,d.AgentId) is {} place?d with {Place=place.Label}:d;
     internal IReadOnlyList<NativeHostInfo> Hosts()=>adapters.Select(a=>a.Info).ToArray();
     internal IReadOnlyList<NativeDestination> List(string project,string huddle)
     {
         var conversation=plans.Get(project,huddle)??throw new KeyNotFoundException();var plan=conversation.Huddle;
         var explicitChoices=destinations.List(project,huddle);
         return explicitChoices.Concat(destinations.ProjectDefaults(project,plan.Participants.Select(p=>p.AgentId).ToArray(),plan.CreatedAtUtc)
-            .Where(d=>!explicitChoices.Any(e=>e.AgentId==d.AgentId))).OrderBy(d=>d.AgentId,StringComparer.Ordinal).Select(d=>ReadStatus(conversation,d)).ToArray();
+            .Where(d=>!explicitChoices.Any(e=>e.AgentId==d.AgentId))).OrderBy(d=>d.AgentId,StringComparer.Ordinal).Select(d=>Placed(project,ReadStatus(conversation,d))).ToArray();
     }
     private NativeDestination ReadStatus(PlanningHuddleConversation conversation,NativeDestination d)
     {
@@ -38,14 +56,14 @@ internal sealed partial class NativeDestinationService(NativeDestinationStore de
         if(!plan.WorkAuthorized||d.Status is "dispatching" or "uncertain"||d.DispatchedRevision==plan.Revision||d.Mode=="new"&&d.DispatchedRevision is not null&&d.NativeId is null)return d;
         try
         {
-            var adapter=adapters.SingleOrDefault(a=>a.Info.Host==d.Host);
+            var adapter=Adapter(plan.ProjectId,d.AgentId,d.Host);
             if(adapter is AntigravityDestinationHost recoveryHost)
             {
                 try{recoveryHost.ValidateBinding(plan.ProjectId,plan.HuddleId,d.AgentId,d.Mode,d.NativeId,d.WorkspacePath);}
                 catch(InvalidOperationException){var desktop=DesktopStatus(plan,d);if(desktop.Status!=d.Status)return desktop;}
             }
-            if(adapter is null||!adapter.Info.Available)return d with {Status="waiting-for-host",Detail="This revision is approved; its selected native host is unavailable. No dispatch or reply is confirmed."};
-            if(!Path.IsPathFullyQualified(d.WorkspacePath)||!Directory.Exists(d.WorkspacePath))return d with {Status="waiting-for-folder",Detail="This revision is approved; its selected project folder is unavailable. No dispatch or reply is confirmed."};
+            if(adapter is null||!adapter.Info.Available)return d with {Status="waiting-for-host",Detail=adapter is {IsRemote:true}?adapter.Info.Detail:"This revision is approved; its selected native host is unavailable. No dispatch or reply is confirmed."};
+            if(!Path.IsPathFullyQualified(d.WorkspacePath)||!FolderReady(adapter,d.WorkspacePath))return d with {Status="waiting-for-folder",Detail="This revision is approved; its selected project folder is unavailable. No dispatch or reply is confirmed."};
             if(adapter is AntigravityDestinationHost ag)ag.ValidateBinding(plan.ProjectId,plan.HuddleId,d.AgentId,d.Mode,d.Mode=="new"?null:d.NativeId,d.WorkspacePath);
             else if(d.NativeId is not null&&!adapter.VerifyExisting(d.NativeId,d.SessionFolder))return d with {Status="waiting-for-binding",Detail="This revision is approved; its native conversation identity or project folder binding cannot currently be verified."};
             lock(_worktreeFailures)if(_worktreeFailures.TryGetValue(WorktreeKey(plan,d),out var failed))
@@ -69,8 +87,9 @@ internal sealed partial class NativeDestinationService(NativeDestinationStore de
     {
         var plan=plans.Get(project,huddle)?.Huddle??throw new KeyNotFoundException();
         if(!plan.Participants.Any(p=>p.AgentId==agent)||agent.StartsWith("api-",StringComparison.Ordinal))throw new ArgumentException("Choose a native participant in this huddle.");
-        var adapter=adapters.SingleOrDefault(a=>a.Info.Host==host)??throw new ArgumentException("Choose a supported native host.");
+        var adapter=Adapter(project,agent,host)??throw new ArgumentException("Choose a supported native host.");
         if(mode is not ("new" or "existing"))throw new ArgumentException("Choose new or existing.");
+        if(mode=="existing"&&adapter.IsRemote)throw new ArgumentException("An agent on another computer starts with a new chat.");
         var root=Path.GetFullPath(config.ResolvedWorkspaceRoot??Environment.CurrentDirectory);
         if(!Path.IsPathFullyQualified(workspace)||!Directory.Exists(workspace))throw new ArgumentException("Use an explicit existing absolute project folder.");
         workspace=Path.TrimEndingDirectorySeparator(Path.GetFullPath(workspace));
@@ -93,7 +112,7 @@ internal sealed partial class NativeDestinationService(NativeDestinationStore de
         var plan=plans.Get(project,huddle)?.Huddle??throw new KeyNotFoundException();
         if(!plan.Participants.Any(p=>p.AgentId==agent))throw new KeyNotFoundException();
         if(!Path.IsPathFullyQualified(workspace)||!Directory.Exists(workspace))throw new ArgumentException("Choose an existing absolute project folder.");
-        var adapter=adapters.SingleOrDefault(a=>a.Info.Host==host)??throw new ArgumentException("Choose a supported native host.");
+        var adapter=Adapter(project,agent,host)??throw new ArgumentException("Choose a supported native host.");
         await VerifyParticipant(agent,adapter,config.ResolvedWorkspaceRoot??Environment.CurrentDirectory,ct);
         return adapter switch
         {
@@ -166,19 +185,19 @@ internal sealed partial class NativeDestinationService(NativeDestinationStore de
     internal async Task Drain(){Task[] tasks;lock(_dispatchGate)tasks=_running.Values.ToArray();await Task.WhenAll(tasks);}
     private async Task DispatchOne(string project,string huddle,PlanningHuddle plan,NativeDestination destination,CancellationToken ct)
     {
-        var adapter=adapters.SingleOrDefault(a=>a.Info.Host==destination.Host);
+        var adapter=Adapter(project,destination.AgentId,destination.Host);
         if(adapter is null||adapter is AntigravityDestinationHost||!adapter.Info.Available||!plan.Participants.Any(p=>p.AgentId==destination.AgentId&&p.AcceptedRevision==plan.Revision))return;
         string? modelId;
         try
         {
             var registration=await VerifyParticipant(destination.AgentId,adapter,config.ResolvedWorkspaceRoot??Environment.CurrentDirectory,ct);
             modelId=registration.ModelId;
-            if(!Directory.Exists(destination.SessionFolder)||!Path.IsPathFullyQualified(destination.WorkspacePath))return;
+            if(!FolderReady(adapter,destination.SessionFolder)||!Path.IsPathFullyQualified(destination.WorkspacePath))return;
             if(destination.NativeId is not null&&!adapter.VerifyExisting(destination.NativeId,destination.SessionFolder))return;
         }
         catch(InvalidOperationException){return;}
-        if(!await PrepareWorktree(plan,destination,ct))return;
-        var worktree=WorktreeOf(plan,destination);
+        if(!adapter.IsRemote&&!await PrepareWorktree(plan,destination,ct))return;
+        var worktree=adapter.IsRemote?null:WorktreeOf(plan,destination);
         // A new chat starts inside its worktree. An existing chat can resume only from its own folder, so it is told the path instead.
         if(destination.NativeId is null&&worktree is not null)destination=destination with {RunFolder=GitWorktrees.RunFolder(destination.WorkspacePath,worktree)};
         var current=plans.Get(project,huddle);
@@ -190,15 +209,15 @@ internal sealed partial class NativeDestinationService(NativeDestinationStore de
         {destinations.Complete(project,huddle,destination.AgentId,plan.Revision,generation,"cancelled","Approval changed before dispatch; no native turn was started.");return;}
         try
         {
-            var instruction=HandoffInstructions.Kickoff(plan,destination,approved,worktree);
+            var instruction=adapter.HasTools?HandoffInstructions.Kickoff(plan,destination,approved,worktree,adapter.IsRemote):HandoffInstructions.WithoutTools(plans.Get(project,huddle)!,destination,0);
             var task=destinations.WithApprovalRouting(plan,(routing,currentDefaults)=>
             {
                 if(!routing.Any(d=>NativeDestinationStore.SameWorkDestination(d,destination)))throw new InvalidOperationException("The native destination changed before dispatch.");
                 return plans.WithAuthorizedWorkStart(project,huddle,plan.Revision,destination,
-                    ()=>adapter.DispatchAsync(new(project,huddle,destination.AgentId,plan.Revision,modelId),destination,instruction,ct),currentDefaults);
+                    ()=>adapter.DispatchAsync(Scope(plan,destination,modelId,adapter),destination,instruction,ct),currentDefaults);
             });
             var result=await task;
-            if(result.NativeId is null&&destination.Mode=="new")result=new(false,null,"Native conversation ID was not confirmed; inspect native host. No further creation will be attempted."){Usage=result.Usage};
+            if(result.NativeId is null&&destination.Mode=="new")result=new(false,null,result.Problem??"Native conversation ID was not confirmed; inspect native host. No further creation will be attempted."){Usage=result.Usage};
             if(result.NativeId is not null&&destination.NativeId is not null&&(!Guid.TryParse(result.NativeId,out var returned)||!Guid.TryParse(destination.NativeId,out var requested)||returned!=requested))
                 result=new(false,destination.NativeId,"Native host returned a different session ID; requested binding retained. Inspect native host."){Usage=result.Usage};
             destinations.Complete(project,huddle,destination.AgentId,plan.Revision,generation,result.Success?"completed":"failed",result.Detail,result.NativeId,
@@ -210,6 +229,9 @@ internal sealed partial class NativeDestinationService(NativeDestinationStore de
         {destinations.Complete(project,huddle,destination.AgentId,plan.Revision,generation,"failed","Native host could not complete the dispatch; no automatic retry.");}
     }
 
+    private static NativeDispatchScope Scope(PlanningHuddle plan,NativeDestination d,string? model,INativeHostAdapter adapter)=>
+        new(plan.ProjectId,plan.HuddleId,d.AgentId,plan.Revision,model){RemoteWorktree=adapter.IsRemote&&HandoffInstructions.OwnWorktree(plan,d)?
+            (GitWorktrees.PathFor("",plan.HuddleId,d.AgentId).Replace('\\','/'),GitWorktrees.Branch(plan.HuddleId,d.AgentId)):null};
     private static string? WorktreeOf(PlanningHuddle plan,NativeDestination d)
     {
         var path=GitWorktrees.PathFor(d.WorkspacePath,plan.HuddleId,d.AgentId);
@@ -236,7 +258,7 @@ internal sealed partial class NativeDestinationService(NativeDestinationStore de
 
     private async Task DispatchFollowUpOne(string project,string huddle,PlanningHuddle plan,NativeDestination destination,long targetSequence,long deltaFromSequence,CancellationToken ct)
     {
-        var adapter=adapters.SingleOrDefault(a=>a.Info.Host==destination.Host);
+        var adapter=Adapter(project,destination.AgentId,destination.Host);
         if(adapter is null||adapter is AntigravityDestinationHost||!adapter.Info.Available||!adapter.Info.CanResume||destination.NativeId is null||
            !plan.Participants.Any(p=>p.AgentId==destination.AgentId&&p.AcceptedRevision==plan.Revision))return;
         string? modelId;
@@ -244,7 +266,7 @@ internal sealed partial class NativeDestinationService(NativeDestinationStore de
         {
             var registration=await VerifyParticipant(destination.AgentId,adapter,config.ResolvedWorkspaceRoot??Environment.CurrentDirectory,ct);
             modelId=registration.ModelId;
-            if(!Directory.Exists(destination.SessionFolder)||!Path.IsPathFullyQualified(destination.WorkspacePath))return;
+            if(!FolderReady(adapter,destination.SessionFolder)||!Path.IsPathFullyQualified(destination.WorkspacePath))return;
             if(destination.Mode=="existing"&&!adapter.VerifyExisting(destination.NativeId,destination.SessionFolder))return;
         }
         catch(InvalidOperationException){return;}
@@ -255,13 +277,13 @@ internal sealed partial class NativeDestinationService(NativeDestinationStore de
         try
         {
             var resumable=destination with {Mode="existing"};
-            var instruction=HandoffInstructions.FollowUp(plan,destination,targetSequence,deltaFromSequence,WorktreeOf(plan,destination));
+            var instruction=adapter.HasTools?HandoffInstructions.FollowUp(plan,destination,targetSequence,deltaFromSequence,adapter.IsRemote?null:WorktreeOf(plan,destination),adapter.IsRemote):HandoffInstructions.WithoutTools(plans.Get(project,huddle)!,destination,deltaFromSequence);
             var task=destinations.WithApprovalRouting(plan,(routing,currentDefaults)=>
             {
                 if(!routing.Any(d=>d.AgentId==destination.AgentId&&d.Host==destination.Host&&d.AllowWorkspaceEdits==destination.AllowWorkspaceEdits&&SameFolder(d.WorkspacePath,destination.WorkspacePath)))
                     throw new InvalidOperationException("The native destination changed before follow-up dispatch.");
                 return plans.WithAuthorizedWorkStart(project,huddle,plan.Revision,destination,
-                    ()=>adapter.DispatchAsync(new(project,huddle,destination.AgentId,plan.Revision,modelId),resumable,instruction,ct),currentDefaults);
+                    ()=>adapter.DispatchAsync(Scope(plan,destination,modelId,adapter),resumable,instruction,ct),currentDefaults);
             });
             var result=await task;
             if(result.NativeId is not null&&(!Guid.TryParse(result.NativeId,out var returned)||!Guid.TryParse(destination.NativeId,out var requested)||returned!=requested))
@@ -293,6 +315,14 @@ internal sealed class NativeDestinationRunner(NativeDestinationService service):
 internal sealed class InstalledCliNativeAdapter(string host,string? executable,string sessionRoot,IReadOnlyList<string>? prefixArguments=null,
     Func<string,string,string,bool>? allowsProgress=null,LlmHuddle.Cli.Security.AgentLaunchCredentials? credentials=null,Func<string,string?>? sessionFile=null,AgentActivityLog? activity=null):INativeHostAdapter
 {
+    private RemotePlace? _place;
+    private RemoteComputers? _remote;
+    /// <summary>The same tool on another computer.</summary>
+    internal InstalledCliNativeAdapter At(RemotePlace place,RemoteComputers remote)=>
+        new(host,executable,sessionRoot,null,allowsProgress,credentials,sessionFile,activity){_place=place,_remote=remote};
+    public bool IsRemote=>_place is not null;
+    public bool HasTools=>_place is null||_remote!.HasTools(_place,host);
+
     internal static string? ResolveInstalled(string command)
     {
         var path=PtyManagedSessionManager.ResolveExecutable(command);
@@ -342,10 +372,10 @@ internal sealed class InstalledCliNativeAdapter(string host,string? executable,s
         _ => "Claude Code CLI"
     };
 
-    public NativeHostInfo Info=>new(host,HostLabel,executable is not null,executable is not null,executable is not null,
+    public NativeHostInfo Info=>_place is not null?new(host,HostLabel+" · "+_place.ComputerName,_place.Problem is null,_place.Problem is null,_place.Problem is null,_place.Problem??"Runs in "+_place.Label+".",true):new(host,HostLabel,executable is not null,executable is not null,executable is not null,
         executable is null?"Native executable not installed. No alternate provider will be started.":"Persistent native CLI turn; read-only kickoff and stored CLI login; broader execution needs native owner authorization. Does not open a desktop window. Existing UUID must match this workspace's native metadata. Workspace edits require explicit owner opt-in and retain native permissions.",true);
-    public bool VerifyExisting(string id,string workspace)=>Guid.TryParse(id,out var uuid)&&ReadMetadata(workspace,uuid).Any();
-    internal IReadOnlyList<NativeChatChoice> ListChats(string workspace)=>NativeChatMetadataCatalog.List(host,sessionRoot,workspace);
+    public bool VerifyExisting(string id,string workspace)=>IsRemote||Guid.TryParse(id,out var uuid)&&ReadMetadata(workspace,uuid).Any();
+    internal IReadOnlyList<NativeChatChoice> ListChats(string workspace)=>IsRemote?[]:NativeChatMetadataCatalog.List(host,sessionRoot,workspace);
     private IEnumerable<NativeChatChoice> ReadMetadata(string workspace,Guid? required)
     {
         if(!Directory.Exists(sessionRoot))yield break;
@@ -380,8 +410,10 @@ internal sealed class InstalledCliNativeAdapter(string host,string? executable,s
         "skill_mcp_dependency_install","workspace_dependencies"];
     // A --print turn cannot ask for permission, so every other call that needs approval is refused.
     private static readonly string ClaudeHuddleTools=string.Join(',',LlmHuddle.Cli.Security.AgentToolPolicy.WorkTools.Select(tool=>"mcp__llm-huddle__"+tool));
-    internal IReadOnlyList<string> Arguments(NativeDestination d,string instruction,NativeDispatchScope? scope=null)
+    /// <summary>Without an <paramref name="instruction"/> the tool reads it from its standard input.</summary>
+    internal IReadOnlyList<string> Arguments(NativeDestination d,string? instruction,NativeDispatchScope? scope=null)
     {
+        if(scope?.Chat==true)instruction=null;
         var modelId = scope?.ModelId;
         if(host=="codex")
         {
@@ -397,7 +429,7 @@ internal sealed class InstalledCliNativeAdapter(string host,string? executable,s
                 args.AddRange(["-c","mcp_servers.llm-huddle.tools.huddle_plan_discuss.approval_mode=\"approve\""]);
             if(d.NativeId is not null)args.AddRange(["resume",d.NativeId]);
             else if(d.ForkFrom is not null)args.AddRange(["fork",d.ForkFrom]);
-            args.AddRange(["--json",scope?.Chat==true?"-":instruction]);
+            args.AddRange(["--json",instruction??"-"]);
             return args;
         }
         if(host is "gemini" or "agy")
@@ -409,7 +441,7 @@ internal sealed class InstalledCliNativeAdapter(string host,string? executable,s
             else if(d.ForkFrom is not null)args.AddRange(["--session-file",sessionFile?.Invoke(d.ForkFrom)??throw new InvalidOperationException("The linked chat no longer exists.")]);
             else args.AddRange(["--session-id",Guid.NewGuid().ToString("D")]);
             args.AddRange(["--output-format","stream-json"]);
-            if(scope?.Chat!=true)args.AddRange(["--prompt",instruction]);
+            if(instruction is not null)args.AddRange(["--prompt",instruction]);
             return args;
         }
         var claudeArgs=new List<string>{"--permission-mode",d.AllowWorkspaceEdits?"acceptEdits":"plan","--allowedTools",ClaudeHuddleTools,"--print","--output-format","stream-json","--verbose"};
@@ -419,13 +451,43 @@ internal sealed class InstalledCliNativeAdapter(string host,string? executable,s
         else claudeArgs.AddRange(["--resume",d.NativeId]);
         // A chat answer needs no MCP servers, and their tool definitions would be sent with every request.
         if(scope?.Chat==true)claudeArgs.Add("--strict-mcp-config");
-        else claudeArgs.Add(instruction);
+        if(instruction is not null)claudeArgs.Add(instruction);
         return claudeArgs;
     }
     public async Task<NativeDispatchResult> DispatchAsync(NativeDispatchScope scope,NativeDestination d,string instruction,CancellationToken ct)
     {
-        if(executable is null)throw new InvalidOperationException("Native executable unavailable.");
         using var timeout=CancellationTokenSource.CreateLinkedTokenSource(ct);timeout.CancelAfter(TimeSpan.FromMinutes(15));
+        if(_place is null)
+        {
+            var (process,arguments)=Local(scope,d,instruction);
+            var used=d.NativeId??d.ForkFrom;
+            var before=host!="codex"?null:used is null?new TurnUsage(0,0,0,0):CodexSessionUsage.Total(sessionRoot,used);
+            // Chat text goes through standard input: command lines are visible to other processes and limited in length.
+            var result=await RunAsync(process,arguments,scope,d,scope.Chat?instruction:"",null,timeout.Token);
+            return host=="codex"?result with {Usage=before is null?null:result.Usage?.Since(before)}:result;
+        }
+        return await RemoteAsync(scope,d,instruction,timeout.Token);
+    }
+    private async Task<NativeDispatchResult> RemoteAsync(NativeDispatchScope scope,NativeDestination d,string instruction,CancellationToken ct)
+    {
+        if(_place!.Problem is {} problem)return new(false,d.NativeId,problem){Problem=problem};
+        var arguments=Arguments(d,null,scope);
+        int? port=!scope.Chat&&HasTools?RemoteComputers.NewPort():null;
+        var command=new RemoteCommand(host,port is {} p?[..RemoteComputers.ToolArguments(host,p),..arguments]:arguments,_place.Folder)
+        {
+            // An agent that cannot reach Huddle gets no credential either.
+            Environment=port is null?new Dictionary<string,string>():credentials?.For(host,scope.AgentId,LlmHuddle.Cli.Security.AgentLaunchCredentials.Turn,LlmHuddle.Cli.Security.AgentToolSet.Work)??new Dictionary<string,string>(),
+            Session=d.NativeId,Worktree=scope.RemoteWorktree
+        };
+        var start=_remote!.Start(_place.Computer!,command,port);
+        var progress=new RemoteComputers.Progress(_place.ComputerName,host,_place.Folder);
+        var result=await RunAsync(start.Process,arguments,scope,d,start.Script+instruction,progress,ct);
+        if(progress.Problem is {} failed)return new(false,d.NativeId,failed){Problem=failed,SessionLost=progress.SessionLost};
+        return host=="codex"?result with {Usage=_remote.TurnUsage(d.NativeId,result.NativeId,result.Usage)}:result;
+    }
+    private (ProcessStartInfo Process,IReadOnlyList<string> Arguments) Local(NativeDispatchScope scope,NativeDestination d,string instruction)
+    {
+        if(executable is null)throw new InvalidOperationException("Native executable unavailable.");
         var start=new ProcessStartInfo(executable){WorkingDirectory=d.SessionFolder,UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,RedirectStandardError=true,RedirectStandardInput=true}.WithUtf8Streams();
         foreach(var arg in prefixArguments??[])start.ArgumentList.Add(arg);
         var arguments=Arguments(d,instruction,scope);
@@ -435,25 +497,27 @@ internal sealed class InstalledCliNativeAdapter(string host,string? executable,s
         foreach(var key in start.Environment.Keys.Where(k=>!allowed.Contains(k)).ToArray())start.Environment.Remove(key);
         foreach(var (key,value) in credentials?.For(host,scope.AgentId,LlmHuddle.Cli.Security.AgentLaunchCredentials.Turn,
             scope.Chat?LlmHuddle.Cli.Security.AgentToolSet.Chat:LlmHuddle.Cli.Security.AgentToolSet.Work)??new Dictionary<string,string>())start.Environment[key]=value;
-        var continued=d.NativeId??d.ForkFrom;
-        var before=host!="codex"?null:continued is null?new TurnUsage(0,0,0,0):CodexSessionUsage.Total(sessionRoot,continued);
+        return (start,arguments);
+    }
+    private async Task<NativeDispatchResult> RunAsync(ProcessStartInfo start,IReadOnlyList<string> arguments,NativeDispatchScope scope,NativeDestination d,string input,
+        RemoteComputers.Progress? progress,CancellationToken ct)
+    {
         using var process=Process.Start(start)??throw new IOException("Native process unavailable.");
-        // Chat text goes through standard input: command lines are visible to other processes and limited in length.
         // Written while output is read, so neither side can block the other.
         async Task SendPrompt()
         {
-            try{if(scope.Chat)await process.StandardInput.WriteAsync(instruction.AsMemory(),timeout.Token);process.StandardInput.Close();}
+            try{await process.StandardInput.WriteAsync(input.AsMemory(),ct);process.StandardInput.Close();}
             catch(IOException){ /* The process ended early; its exit code decides. */ }
         }
         var steps=new AgentTurnActivity(activity,scope.ProjectId,scope.HuddleId,scope.AgentId,host);
         var sessionOption=arguments.ToList().IndexOf("--session-id");
         var capture=new NativeCliReplyCapture(host,d.NativeId??(sessionOption>=0?arguments[sessionOption+1]:null),allowExpectedIdFallback:d.NativeId is not null);
-        void Observe(string line){capture.Observe(line);steps.Observe(line);}
+        void Observe(string line){if(progress?.Observe(line)==true)return;capture.Observe(line);steps.Observe(line);}
         async Task ReadOutput()
         {
             var buffer=new char[4096];var line=new System.Text.StringBuilder();var oversized=false;
             int count;
-            while((count=await process.StandardOutput.ReadAsync(buffer,timeout.Token))!=0)
+            while((count=await process.StandardOutput.ReadAsync(buffer,ct))!=0)
                 for(var i=0;i<count;i++)
                 {
                     if(buffer[i]=='\n'){if(!oversized)Observe(line.ToString());line.Clear();oversized=false;}
@@ -462,13 +526,12 @@ internal sealed class InstalledCliNativeAdapter(string host,string? executable,s
                 }
             if(!oversized&&line.Length>0)Observe(line.ToString());
         }
-        async Task DiscardError(){var buffer=new char[4096];while(await process.StandardError.ReadAsync(buffer,timeout.Token)!=0){ }}
+        async Task DiscardError(){var buffer=new char[4096];while(await process.StandardError.ReadAsync(buffer,ct)!=0){ }}
         try
         {
-            await Task.WhenAll(SendPrompt(),ReadOutput(),DiscardError(),process.WaitForExitAsync(timeout.Token));
+            await Task.WhenAll(SendPrompt(),ReadOutput(),DiscardError(),process.WaitForExitAsync(ct));
             var result=capture.Complete(process.ExitCode);
-            steps.End(result.Success,result.Success?"Finished":"Ended without an answer");
-            if(host=="codex")result=result with {Usage=before is null?null:result.Usage?.Since(before)};
+            steps.End(result.Success,result.Success?"Finished":progress?.Problem??"Ended without an answer");
             // Without a copy, the next turn would write into the owner's original chat.
             return d.NativeId is null&&d.ForkFrom is not null&&d.ForkFrom.Equals(result.NativeId,StringComparison.OrdinalIgnoreCase)
                 ?new(false,null,"The tool did not copy the linked chat."){Usage=result.Usage}:result;

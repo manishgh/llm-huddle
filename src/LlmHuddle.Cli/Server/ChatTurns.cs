@@ -51,7 +51,7 @@ internal sealed partial class NativeDestinationService
                 if (stored.Any(d => d.AgentId != agent && d.Status == "dispatching") && conversation.Events.Single(e => e.Sequence == turn.Target) is { ActorKind: PlanningActorKind.Agent } trigger &&
                     DateTimeOffset.UtcNow - trigger.CreatedAtUtc < CombineReplies) continue;
                 var destination = current ?? ProposeChatDestination(chat.ProjectId, agent, registrations);
-                if (destination is null || ChatBlocker(destination, registrations) is not null) continue;
+                if (destination is null || ChatBlocker(chat.ProjectId, destination, registrations) is not null) continue;
                 var key = $"{chat.ProjectId}:{chat.HuddleId}:{agent}:chat";
                 lock (_dispatchGate)
                 {
@@ -75,7 +75,7 @@ internal sealed partial class NativeDestinationService
             var stored = destinations.List(prompt.ProjectId, prompt.HuddleId);
             bool Pending(string agent) => conversation.Huddle.Participants.Any(p => p.AgentId == agent) &&
                 !turns.Any(t => t.AgentId == agent && t.TargetSequence >= prompt.After && t.CompletedAtUtc is not null) &&
-                (stored.FirstOrDefault(d => d.AgentId == agent) ?? ProposeChatDestination(prompt.ProjectId, agent, registrations)) is { } d && ChatBlocker(d, registrations) is null;
+                (stored.FirstOrDefault(d => d.AgentId == agent) ?? ProposeChatDestination(prompt.ProjectId, agent, registrations)) is { } d && ChatBlocker(prompt.ProjectId, d, registrations) is null;
             if (prompt.Agents.Any(Pending)) return;
             plans.OwnerMessage(prompt.ProjectId, prompt.HuddleId, prompt.Prompt, prompt.RequestId);
         }
@@ -87,22 +87,24 @@ internal sealed partial class NativeDestinationService
     {
         var saved = destinations.CurrentProjectDefaults(project, [agent]).FirstOrDefault();
         var family = registrations.FirstOrDefault(r => r.AgentId == agent)?.Family;
-        var adapter = adapters.FirstOrDefault(a => a.Info.Host == saved?.Host && a is not AntigravityDestinationHost) ??
+        var known = adapters.FirstOrDefault(a => a.Info.Host == saved?.Host && a is not AntigravityDestinationHost) ??
             adapters.Where(a => a.Family == family && a is not AntigravityDestinationHost).OrderByDescending(a => a.Info.Available).FirstOrDefault();
+        var adapter = known is null ? null : Adapter(project, agent, known.Info.Host);
         // A linked chat keeps working in its own folder.
         if (adapter is not null && saved?.ForkFrom is not null) return saved with { Status = "ready", Detail = "Ready.", AllowWorkspaceEdits = false };
         var folder = destinations.GetProjectWorkingFolder(project) ?? saved?.WorkspacePath;
         return adapter is null ? null : new(agent, adapter.Info.Host, "new", null, folder ?? "", "ready", "Ready.");
     }
 
-    private string? ChatBlocker(NativeDestination d, IReadOnlyList<AgentRegistration> registrations)
+    private string? ChatBlocker(string project, NativeDestination d, IReadOnlyList<AgentRegistration> registrations)
     {
-        var adapter = adapters.FirstOrDefault(a => a.Info.Host == d.Host);
+        var adapter = Adapter(project, d.AgentId, d.Host);
+        if (adapter is { IsRemote: true, Info.Available: false }) return adapter.Info.Detail;
         if (adapter is null or AntigravityDestinationHost || !adapter.Info.Available) return "Its command-line tool is not installed on this computer.";
         if (!registrations.Any(r => r.AgentId == d.AgentId && r.Family == adapter.Family && SameFolder(r.WorkspaceRoot, config.ResolvedWorkspaceRoot ?? Environment.CurrentDirectory)))
             return "Add this agent to the workspace again.";
         if (d.WorkspacePath.Length == 0) return "Choose the project folder first.";
-        return Path.IsPathFullyQualified(d.WorkspacePath) && Directory.Exists(d.SessionFolder) ? null : "The project folder is not available.";
+        return Path.IsPathFullyQualified(d.WorkspacePath) && FolderReady(adapter, d.SessionFolder) ? null : "The project folder is not available.";
     }
 
     /// <summary>One status per participant, including agents that have not answered yet.</summary>
@@ -112,18 +114,19 @@ internal sealed partial class NativeDestinationService
         var registrations = await bus.ListAgentsAsync(ct);
         var stored = destinations.List(chat.ProjectId, chat.HuddleId);
         var turns = destinations.History(chat.ProjectId, chat.HuddleId);
-        return chat.Participants.Select(p =>
+        return chat.Participants.Select(p => Placed(chat.ProjectId, Status(p))).ToArray();
+        NativeDestination Status(LlmHuddle.Infrastructure.Collaboration.PlanningParticipant p)
         {
             var d = stored.FirstOrDefault(s => s.AgentId == p.AgentId) ?? ProposeChatDestination(chat.ProjectId, p.AgentId, registrations);
             if (d is null) return new NativeDestination(p.AgentId, "unknown", "new", null, "", "waiting-for-host", "Add this agent to the workspace again.");
             if (d.Status == "dispatching") return d;
-            if (ChatBlocker(d, registrations) is { } blocker) return d with { Status = "waiting-for-host", Detail = blocker };
+            if (ChatBlocker(chat.ProjectId, d, registrations) is { } blocker) return d with { Status = "waiting-for-host", Detail = blocker };
             var claimed = destinations.LastFollowUpSequence(chat.ProjectId, chat.HuddleId, p.AgentId, chat.Revision);
             if (turns.Where(t => t.AgentId == p.AgentId).MaxBy(t => t.TargetSequence) is { Status: "failed" } failed)
                 return d with { Status = "failed", Detail = failed.Detail };
             return PlanningHuddleStore.ChatTurnHeld(conversation, p.AgentId, claimed)
                 ? d with { Detail = $"Paused after {PlanningHuddleStore.AutomaticTurnLimit} automatic replies to other agents. Send a message to continue." } : d;
-        }).ToArray();
+        }
     }
 
     private async Task RunChatTurn(PlanningHuddleConversation conversation, NativeDestination proposed, ChatTurn turn, string? model, CancellationToken ct)
@@ -137,10 +140,17 @@ internal sealed partial class NativeDestinationService
         try
         {
             if (plans.Get(chat.ProjectId, chat.HuddleId)?.Huddle.State != PlanningHuddleState.Open) { Finish("cancelled", "The thread was closed."); return; }
-            var adapter = adapters.First(a => a.Info.Host == d.Host);
+            var adapter = Adapter(chat.ProjectId, d.AgentId, d.Host) ?? throw new InvalidOperationException("The agent's tool is unknown.");
             // A chat never edits files, whatever the saved destination allows for approved work.
             var run = d with { AllowWorkspaceEdits = false, Mode = d.NativeId is null ? "new" : "existing" };
-            var result = await adapter.DispatchAsync(new(chat.ProjectId, chat.HuddleId, d.AgentId, chat.Revision, model, Chat: true), run, ChatPrompt(chat, d, turn), ct);
+            var scope = new NativeDispatchScope(chat.ProjectId, chat.HuddleId, d.AgentId, chat.Revision, model, Chat: true);
+            var result = await adapter.DispatchAsync(scope, run, ChatPrompt(chat, d, turn), ct);
+            if (result.SessionLost && PlanningHuddleStore.NextChatTurn(conversation, d.AgentId, turn.Target - 1, 0) is { } again)
+            {
+                // A rebuilt pod or workspace forgot the session. A new one reads the whole thread, as when an agent joins.
+                d = d with { NativeId = null };
+                result = await adapter.DispatchAsync(scope, run with { NativeId = null, Mode = "new" }, ChatPrompt(chat, d, again with { Through = turn.Through }), ct);
+            }
             if (result.NativeId is not null && d.NativeId is not null && !string.Equals(result.NativeId, d.NativeId, StringComparison.OrdinalIgnoreCase))
                 result = result with { Success = false, NativeId = d.NativeId };
             if (result.Success && result.NativeId is not null)
@@ -148,7 +158,7 @@ internal sealed partial class NativeDestinationService
                 Finish("completed", string.IsNullOrWhiteSpace(result.Reply) ? "Finished without an answer." : "Answered.", result);
                 destinations.MarkChatRead(chat.ProjectId, chat.HuddleId, d.AgentId, generation, turn.Through);
             }
-            else Finish("failed", "The command-line tool returned no answer. Check that it is signed in, then send the message again.");
+            else Finish("failed", result.Problem ?? "The command-line tool returned no answer. Check that it is signed in, then send the message again.");
         }
         catch (OperationCanceledException)
         {

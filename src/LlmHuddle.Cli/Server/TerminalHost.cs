@@ -20,6 +20,8 @@ internal sealed record TerminalRequest(string Op, string Owner)
     public string? ProjectId { get; init; }
     public string? Workspace { get; init; }
     public NativeManagedLaunch? Purpose { get; init; }
+    /// <summary>The ssh or kubectl command for an agent on another computer.</summary>
+    public ManagedCliProvider? Connection { get; init; }
     public string? NativeId { get; init; }
     public string? Input { get; init; }
     public int Columns { get; init; }
@@ -167,6 +169,7 @@ internal static class TerminalHost
             "get" => await sessions.GetAsync(r.Owner, Id(), ct),
             "start" when r.Purpose is { } purpose => await sessions.StartNativeAsync(r.Owner, purpose, r.Workspace!, r.NativeId, r.Name!, RequestId(), r.Columns, r.Rows, ct, r.AgentId, r.ProjectId),
             "start" => await sessions.StartAsync(r.Owner, r.Provider!, r.Name!, RequestId(), r.Columns, r.Rows, ct, r.AgentId, r.ProjectId, r.Workspace),
+            "connect" => await sessions.StartConnectionAsync(r.Owner, r.Connection!, r.Name!, RequestId(), r.Columns, r.Rows, r.AgentId!, r.ProjectId!, ct),
             "output" => await sessions.ReadOutputAsync(r.Owner, Id(), r.After, r.Max, ct),
             "wait" => await sessions.WaitForOutputAsync(r.Owner, r.Seen ?? [], TimeSpan.FromSeconds(r.Max), ct),
             "input" => await sessions.WriteInputAsync(r.Owner, Id(), r.Input!, RequestId(), ct),

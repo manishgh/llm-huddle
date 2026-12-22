@@ -112,7 +112,7 @@ async function renderProjectAccess(project,version,mount,refreshProjectLinks) {
     };
 
     let fingerprint='',requestId='',saving=false;
-    const selectedHost=()=>hosts.items.find(item=>item.host===host.value);
+    const selectedHost=()=>planningHostsFor(participants.find(item=>item.agentId===agent.value),hosts).items.find(item=>item.host===host.value);
     const fields=[agent,host,mode,path,nativeId,edits,browse,search,matches,cancel];
     function updateSave(){
       const app=selectedHost(),workFolder=path.value.trim(),id=nativeId.value.trim();

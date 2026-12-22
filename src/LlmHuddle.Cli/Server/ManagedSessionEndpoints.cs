@@ -28,6 +28,7 @@ public static class ManagedSessionEndpoints
             try { return await next(context); }
             catch (KeyNotFoundException) { return Results.NotFound(new { error = "Managed session not found." }); }
             catch (UnauthorizedAccessException) { return Results.StatusCode(StatusCodes.Status403Forbidden); }
+            catch (RemoteComputerException e) { return Results.Conflict(new { error = e.Message }); }
             catch (ArgumentException) { return Results.BadRequest(new { error = "Check the provider, session name, request ID, input or terminal dimensions." }); }
             catch (Exception e) when (e is IOException or TimeoutException) { return Results.Json(new { error = "The agent terminals are not reachable. Try again." }, statusCode: StatusCodes.Status503ServiceUnavailable); }
             catch (InvalidOperationException) { return Results.Conflict(new { error = "This session action is unavailable. Check the provider installation and current session state." }); }
@@ -41,11 +42,9 @@ public static class ManagedSessionEndpoints
             return Results.Json(new { items = sessions.Skip(start).Take(count).Select(View), total = sessions.Length,
                 nextOffset = (long)start + count < sessions.Length ? (int?)(start + count) : null }, HuddleJson.Options);
         });
-        api.MapPost("", async (StartRequest request, IManagedSessionManager manager, AgentRegistry agents, IServiceProvider services, HttpContext context, ILoggerFactory logs, CancellationToken ct) =>
+        api.MapPost("", async (StartRequest request, IServiceProvider services, HttpContext context, ILoggerFactory logs, CancellationToken ct) =>
         {
-            var agent = await TerminalAgent.ResolveAsync(agents, request.ProviderId, request.AgentId, ct);
-            var session = await manager.StartAsync(Environment.UserName, request.ProviderId, request.Name, request.RequestId, request.Columns, request.Rows, ct, agent,
-                request.ProjectId, request.ProjectId is null ? null : services.GetService<NativeDestinationStore>()?.GetProjectWorkingFolder(request.ProjectId));
+            var session = await TerminalAgent.StartAsync(services, request, ct);
             Log(logs, context, "start", session.State);
             return Results.Json(View(session), HuddleJson.Options, statusCode: StatusCodes.Status201Created);
         });
@@ -88,15 +87,33 @@ public static class ManagedSessionEndpoints
 /// <summary>Chooses which registered agent a terminal speaks as.</summary>
 internal static class TerminalAgent
 {
-    /// <summary>Uses the requested agent, or the only registered agent of that CLI's family. Null leaves the terminal without a Huddle credential.</summary>
-    internal static async Task<string?> ResolveAsync(AgentRegistry agents, string providerId, string? requested, CancellationToken ct)
+    /// <summary>Opens the agent's tool in the project folder, on the computer where the agent runs.</summary>
+    internal static async Task<ManagedSessionInfo> StartAsync(IServiceProvider services, ManagedSessionEndpoints.StartRequest request, CancellationToken ct)
+    {
+        var manager = services.GetRequiredService<IManagedSessionManager>();
+        var remote = services.GetService<RemoteComputers>();
+        if (request.AgentId is { } id && remote?.IsRemote(id) == true)
+        {
+            if (request.ProjectId is null) throw new RemoteComputerException("Open this agent's terminal from its project.");
+            var place = remote.Place(request.ProjectId, id)!;
+            var credentials = services.GetService<LlmHuddle.Cli.Security.AgentLaunchCredentials>()?.For(request.ProviderId, id, LlmHuddle.Cli.Security.AgentLaunchCredentials.Terminal);
+            var command = await remote.TerminalAsync(place, request.ProviderId, request.RequestId, credentials ?? new Dictionary<string, string>(), ct);
+            return await manager.StartConnectionAsync(Environment.UserName, command, request.Name, request.RequestId, request.Columns, request.Rows, id, request.ProjectId, ct);
+        }
+        var agent = await ResolveAsync(services.GetRequiredService<AgentRegistry>(), request.ProviderId, request.AgentId, ct, remote);
+        return await manager.StartAsync(Environment.UserName, request.ProviderId, request.Name, request.RequestId, request.Columns, request.Rows, ct, agent,
+            request.ProjectId, request.ProjectId is null ? null : services.GetService<NativeDestinationStore>()?.GetProjectWorkingFolder(request.ProjectId));
+    }
+
+    /// <summary>Uses the requested agent, or the only registered agent of that CLI's family on this computer. Null leaves the terminal without a Huddle credential.</summary>
+    internal static async Task<string?> ResolveAsync(AgentRegistry agents, string providerId, string? requested, CancellationToken ct, RemoteComputers? remote = null)
     {
         ModelFamily? family = providerId switch
         {
             "codex" => ModelFamily.CodexGpt, "claude" => ModelFamily.Claude,
             "gemini" or "agy" or "antigravity" => ModelFamily.Gemini, _ => null
         };
-        var matches = (await agents.ListAgentsAsync(ct)).Where(a => a.Family == family).Select(a => a.AgentId).ToArray();
+        var matches = (await agents.ListAgentsAsync(ct)).Where(a => a.Family == family && remote?.IsRemote(a.AgentId) != true).Select(a => a.AgentId).ToArray();
         if (string.IsNullOrWhiteSpace(requested)) return matches.Length == 1 ? matches[0] : null;
         return matches.FirstOrDefault(id => id.Equals(requested.Trim(), StringComparison.OrdinalIgnoreCase))
             ?? throw new ArgumentException("Choose a registered agent that uses this CLI.");

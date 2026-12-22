@@ -30,6 +30,10 @@ public interface IManagedSessionManager : IAsyncDisposable
     Task<ManagedSessionInfo> StartNativeAsync(string ownerUserId,NativeManagedLaunch purpose,string workspace,string? nativeId,
         string name,string requestId,int columns=100,int rows=30,CancellationToken ct=default,string? agentId=null,string? projectId=null)=>
         throw new NotSupportedException("This managed session provider does not support native chat launch.");
+    /// <summary>Starts a connection to an agent on another computer. The command comes from the node, never from a request. It keeps the owner's
+    /// environment, because ssh and kubectl need their agents and settings, but gets no Huddle credential here.</summary>
+    Task<ManagedSessionInfo> StartConnectionAsync(string ownerUserId, ManagedCliProvider command, string name, string requestId,
+        int columns, int rows, string agentId, string projectId, CancellationToken ct = default) => throw new NotSupportedException("This terminal provider starts no connections.");
     Task<ManagedSessionInfo?> GetAsync(string ownerUserId, string sessionId, CancellationToken ct = default);
     Task<ManagedSessionOutput> ReadOutputAsync(string ownerUserId, string sessionId, long afterCursor = 0,
         int maxCharacters = 32768, CancellationToken ct = default);

@@ -4,11 +4,11 @@ namespace LlmHuddle.Cli.Server;
 
 internal sealed partial class NativeDestinationService
 {
-    internal IReadOnlyList<NativeDestination> ProjectWorkDestinations(string project)=>destinations.ListProjectDestinations(project);
+    internal IReadOnlyList<NativeDestination> ProjectWorkDestinations(string project)=>destinations.ListProjectDestinations(project).Select(d=>Placed(project,d)).ToArray();
     internal async Task<IReadOnlyList<NativeChatChoice>> ProjectWorkChatsAsync(string project,string agent,string host,string workspace,CancellationToken ct)
     {
         if(string.IsNullOrWhiteSpace(workspace)||workspace.Length>4096||workspace.StartsWith("\\\\",StringComparison.Ordinal)||workspace.StartsWith("//",StringComparison.Ordinal)||!Path.IsPathFullyQualified(workspace)||!Directory.Exists(workspace))throw new ArgumentException("Choose an existing absolute work folder first.");
-        var adapter=adapters.SingleOrDefault(item=>item.Info.Host==host)??throw new ArgumentException("Choose a supported host.");
+        var adapter=Adapter(project,agent,host)??throw new ArgumentException("Choose a supported host.");
         await VerifyParticipant(agent,adapter,config.ResolvedWorkspaceRoot??Environment.CurrentDirectory,ct);
         return adapter switch{InstalledCliNativeAdapter cli=>cli.ListChats(workspace),AntigravityDestinationHost ag=>ag.ListChats(project,"",agent,workspace),_=>[]};
     }
@@ -16,8 +16,9 @@ internal sealed partial class NativeDestinationService
     internal async Task<NativeDestination> SetProjectWorkDestinationAsync(string project,string agent,string host,string mode,string? nativeId,string workspace,string requestId,bool allowWorkspaceEdits,CancellationToken ct,bool validateOnly=false,string? forkFrom=null)
     {
         if(string.IsNullOrWhiteSpace(agent)||agent.StartsWith("api-",StringComparison.Ordinal))throw new ArgumentException("Choose a registered native participant.");
-        var adapter=adapters.SingleOrDefault(item=>item.Info.Host==host)??throw new ArgumentException("Choose a supported native host.");
+        var adapter=Adapter(project,agent,host)??throw new ArgumentException("Choose a supported native host.");
         if(mode is not("new" or "existing"))throw new ArgumentException("Choose new or existing.");
+        if(mode=="existing"&&adapter.IsRemote)throw new ArgumentException("An agent on another computer starts with a new chat.");
         if(string.IsNullOrWhiteSpace(workspace)||workspace.Length>4096||workspace.StartsWith("\\\\",StringComparison.Ordinal)||workspace.StartsWith("//",StringComparison.Ordinal)||!Path.IsPathFullyQualified(workspace)||!Directory.Exists(workspace))throw new ArgumentException("Choose an existing absolute project folder.");
         workspace=Path.TrimEndingDirectorySeparator(Path.GetFullPath(workspace));
         if(mode=="existing")nativeId=Guid.TryParse(nativeId,out var id)?id.ToString("D"):throw new ArgumentException("Choose an explicit native session UUID.");

@@ -103,7 +103,10 @@ function planningProjectFolder(projectId,initial,onChange=()=>{},starting=true) 
   clear.onclick=async()=>{if(busy)return;try{await persist('');notice('Saved project folder cleared. Existing destinations are unchanged.')}catch(error){notice(error.message)}};update();
   return {element:section,input,persist};
 }
+/** The tools this agent can use. On another computer it does not matter what is installed here, and chats there cannot be listed. */
+const planningHostsFor=(participant,hosts)=>!participant?.computer?hosts:{items:hosts.items.map(item=>({...item,available:true,canCreate:true,canResume:false,canRequestWorkspaceEdits:true,detail:'Runs on '+participant.computer+'.'}))};
 function planningDestinationEditor(participant,hosts,project,huddleId,oneOff=false) {
+  hosts=planningHostsFor(participant,hosts);
   const box=node('section',undefined,'planning-destination-editor'),name=participant.displayName||participant.agentId,hostLabel=node('label','Work host for '+name),host=node('select');
   const none=node('option','Choose later');none.value='';host.append(none);
   host.setAttribute('aria-label','Work host for '+name);
@@ -166,7 +169,7 @@ async function planningApplyPendingDestinations(projectId,huddleId) {
 
 async function renderProjectPlanningHuddles(projectId,version,mount) {
   const section=node('section',undefined,'project-planning-huddles'),top=node('div',undefined,'connected-chat-section-head');
-  const title=node('h3','Huddle threads');append(top,title);const existing=node('a','Connect existing agent chats','planning-secondary');existing.href=fragment('project',projectId,'connect-chats');
+  const title=node('h3','Threads');append(top,title);const existing=node('a','Connect existing agent chats','planning-secondary');existing.href=fragment('project',projectId,'connect-chats');
   const list=node('div',undefined,'list-section');append(section,top,list,existing);mount.append(section);let inFlight=null;
   const current=()=>signedIn&&version===routeVersion&&section.isConnected;
   async function refresh(){if(!current()||!workspaceIsVisible())return;if(inFlight)return inFlight;
@@ -197,7 +200,7 @@ function planningChatForm(workForm,participants,projectId,version) {
   const picker=node('fieldset');picker.append(node('legend','Agents'));
   const checks=participants.filter(item=>!item.metered&&TEAM_HOSTS.includes(teamAgent(item).host)).map(item=>{
     const label=node('label',undefined,'remember'),input=node('input');input.type='checkbox';input.value=item.agentId;
-    append(label,input,node('span',threadName(item.agentId,item.displayName)));picker.append(label);return input;
+    append(label,input,agentPicture(item),node('span',threadName(item.agentId,item.displayName)));picker.append(label);return input;
   });
   submit.type='submit';status.setAttribute('role','status');
   append(chat,field('Title',title),picker,field('First message (optional)',message),submit,status);
@@ -226,7 +229,9 @@ async function startPlanningHuddlePage(initialProjectId,version) {
     api('/planning-participants'),api('/native-hosts').catch(()=>({items:[]}))
   ]);
   if(version!==routeVersion)return;
-  if(initialProjectId){const back=node('a','← '+projects.items[0].name,'breadcrumb');back.href=fragment('project',initialProjectId);view.append(back)}
+  // Agents on another computer have a folder only in some projects.
+  participants.items=participants.items.filter(p=>!p.computer||initialProjectId&&p.projects?.includes(initialProjectId));
+  if(initialProjectId){const back=node('a','← '+projects.items[0].name,'breadcrumb');back.href=projectHome(initialProjectId);view.append(back)}
   view.append(heading('New thread','Chat: you ask, the agents answer straight away and change no files. Work: the agents agree on a plan, you approve it, then they edit files.',null));
   const projectField=node('div'),projectLabel=node('label','Project'),picker=node('select'),placeholder=node('option','Choose a project');
   picker.id='huddle-project';picker.required=true;projectLabel.setAttribute('for',picker.id);
@@ -251,7 +256,7 @@ async function startPlanningHuddlePage(initialProjectId,version) {
     const unavailable = selectedParticipants().flatMap(participant => {
       const destination = savedDestinations.find(item => item.agentId === participant.agentId);
       if (!destination || overrideChanged) return [];
-      const host = nativeHosts.items.find(item => item.host === destination.host);
+      const host = planningHostsFor(participant, nativeHosts).items.find(item => item.host === destination.host);
       return host?.available && (destination.mode === 'new' ? host.canCreate : host.canResume) ? [] : [nativeHostName(destination.host)];
     });
     const approval = automaticApprovalApplies() ? 'Starts when '+names.join(' and ')+' agree' : 'Your approval required';
@@ -261,7 +266,7 @@ async function startPlanningHuddlePage(initialProjectId,version) {
   const tip=text=>typeof infoTip==='function'?infoTip(text):node('span','?','info-tip');
   const form=node('form',undefined,'planning-start-form'),goalField=node('div',undefined,'guided-field'),goalLabel=node('label'),goalText=node('span','What should this thread achieve?'),goal=node('textarea');
   goal.required=true;goal.maxLength=8000;
-  goal.placeholder='Example: Build tenant rate limiting — Claude designs DB schema & repository, Neon builds REST API & JWT middleware, and Codex/Astra reviews security & edge cases.';
+  goal.placeholder='Example: Add a contact form. Claude builds it, Codex writes the tests, Gemini reviews both.';
   append(goalLabel,goalText,goal);
   const goalTemplates=node('div',undefined,'example-chips');
   goalTemplates.append(node('span','Goal templates:','example-chips-label'));
@@ -292,7 +297,7 @@ async function startPlanningHuddlePage(initialProjectId,version) {
   const workspaceModeWrap=node('div',undefined,'guided-field'),workspaceModeLabelEl=node('label','Workspace mode'),workspaceModeSelect=node('select'),workspaceModeHint=node('p',undefined,'help');
   workspaceModeSelect.setAttribute('aria-label','Workspace mode');
   const workspaceModeDescriptions={
-    auto:'Adapts to the task: uses isolated Git worktrees for parallel builders in a Git repo, or shared folder scopes for lightweight/non-Git tasks.',
+    auto:'Huddle picks one for the task. Fine for most work.',
     worktree:'Creates separate Git worktrees/branches (huddle/<id>/<agent>) so multiple models compile and edit in parallel without file collisions.',
     'shared-leases':'Models work in the same folder and branch with disjoint path leases (e.g., src/Data/** vs src/Api/**).',
     sequential:'Models take turns sequentially on the shared branch (e.g., DB commit → API wiring → Cross-model review).'
@@ -303,7 +308,7 @@ async function startPlanningHuddlePage(initialProjectId,version) {
   workspaceModeSelect.value='auto';workspaceModeHint.textContent=workspaceModeDescriptions.auto;
   workspaceModeLabelEl.append(workspaceModeSelect);
   append(workspaceModeWrap,append(node('div',undefined,'field-heading-row'),workspaceModeLabelEl,tip('Controls how multiple models share or isolate files and Git branches once work is approved.')),workspaceModeHint);
-  const leaderWrap=node('div',undefined,'guided-field'),leaderLabelEl=node('label','Thread leader'),leaderSelect=node('select'),leaderHint=node('p','0-token capability election picks the strongest reasoning model automatically; you can reassign the 👑 crown anytime.','help');
+  const leaderWrap=node('div',undefined,'guided-field'),leaderLabelEl=node('label','Thread leader'),leaderSelect=node('select'),leaderHint=node('p','The agent with the strongest model leads. You can change this at any time.','help');
   leaderSelect.setAttribute('aria-label','Thread leader');
   function updateParticipantSelection(){
     const selected=selectedParticipants(),previous=leaderSelect.value;
@@ -311,7 +316,7 @@ async function startPlanningHuddlePage(initialProjectId,version) {
     participantCount.textContent=selected.length+' selected'+(selected.length===8?' · Limit reached':selected.length===1?' · Choose at least one more':'');
     const hasNative=selected.some(p=>!p.metered&&!String(p.agentId).startsWith('api-'));
     leaderSelect.replaceChildren();
-    const autoOpt=node('option','Auto-elect by capability (0 tokens)');autoOpt.value='';leaderSelect.append(autoOpt);
+    const autoOpt=node('option','Automatic');autoOpt.value='';leaderSelect.append(autoOpt);
     for(const participant of selected){
       const opt=node('option',clearName(participant));opt.value=participant.agentId;
       opt.disabled=Boolean(hasNative&&(participant.metered||String(participant.agentId).startsWith('api-')));
@@ -334,7 +339,7 @@ async function startPlanningHuddlePage(initialProjectId,version) {
     connectOnCreateLabel.hidden=!candidates.length;
     connectOnCreateText.textContent=candidates.length?'Connect '+new Intl.ListFormat('en').format(candidates.map(clearName))+' for planning when I create this thread (uses signed-in host accounts)':'';
   }
-  const destinationBox=node('details',undefined,'planning-native-destinations'),editors=new Map();destinationBox.hidden=true;append(destinationBox,node('summary','Work setup · WIP (optional)'),node('p','Choose where agents work after approval. Live testing across hosts and operating systems is incomplete.','help'));
+  const destinationBox=node('details',undefined,'planning-native-destinations'),editors=new Map();destinationBox.hidden=true;append(destinationBox,node('summary','Work setup (optional)'),node('p','Choose where agents work after approval.','help'));
   const folderMount=node('div'),connectionsMount=node('div');
   function updateScopeVisibility(){
     const ids=selectedParticipants().filter(item=>!item.metered).map(item=>item.agentId);
@@ -348,7 +353,7 @@ async function startPlanningHuddlePage(initialProjectId,version) {
   };
   for(const participant of participants.items){const label=node('label',undefined,'planning-participant-option'),check=node('input');check.type='checkbox';check.value=participant.agentId;checks.push(check);
     const availability=participant.metered?'Metered API':participant.registered?'Registered':'Manual invitation';
-    append(label,check,append(node('span'),node('strong',clearName(participant)),node('span',availability,'meta')));participantGrid.append(label);
+    append(label,check,agentPicture(participant),append(node('span'),node('strong',clearName(participant)),node('span',availability,'meta')));participantGrid.append(label);
     check.onchange=()=>{
       requestId=crypto.randomUUID();overrideChanged=true;
       updateParticipantSelection();updateBudget();updateScopeVisibility();updateSummary();
@@ -384,7 +389,7 @@ async function startPlanningHuddlePage(initialProjectId,version) {
       workspaceModeSelect.value='auto';workspaceModeHint.textContent=workspaceModeDescriptions.auto;
       leaderSelect.value='';updateParticipantSelection();
       changes.open=!configured;
-      projectField.hidden=Boolean(initialProjectId)&&configured;
+      projectField.hidden=Boolean(initialProjectId)&&(configured||studioEnabled);
 
       for(const participant of participants.items.filter(item=>!item.metered)){
         const editor=planningDestinationEditor({...participant,displayName:clearName(participant)},nativeHosts,{...project,workspacePath:folder.workspacePath||''},null,true);
@@ -902,6 +907,10 @@ async function planningHuddlePage(projectId,huddleId,version,openedRevision=null
   const planningConnections=planningConnectionsPanel(projectId,snapshot.huddle.participants.map(participant=>catalog.items.find(item=>item.agentId===participant.agentId)||{agentId:participant.agentId}),version,false,huddleId,()=>{},handleMakeLeader);planningConnections.setSelected(snapshot.huddle.participants.map(item=>item.agentId));
   const parent=node('nav',undefined,'project-trail');parent.setAttribute('aria-label','Parent project');
   back.textContent=project.name;append(parent,node('span','Project'),back);
+  if(studioEnabled){
+    const thread=node('a','← Back to the thread');thread.href=fragment('project',projectId,'huddle',huddleId);back.href=projectHome(projectId);
+    parent.className='page-crumb';parent.replaceChildren(thread,node('span',' · '),back);back.className='';
+  }
   const threadHeading=heading('','',refresh);const goalBox=node('section',undefined,'thread-goal');append(goalBox,node('strong','Goal','field-label'),threadHeading);append(view,parent,goalBox);
   nativeProjectStartupLinks(projectId,version,goalBox);
   const main=node('div',undefined,'conversation-main'),rail=node('aside',undefined,'planning-decision-rail'),layout=node('div',undefined,'planning-huddle-layout');

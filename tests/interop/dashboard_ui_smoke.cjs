@@ -4,6 +4,7 @@ const source=fs.readFileSync(path.join(__dirname,'../../src/LlmHuddle.Cli/Server
 const html=source;
 // The page shell loads its boot and main scripts from DashboardAssets; evaluate them in the same order as the browser.
 const inline=['dashboard-boot.js','dashboard.js'].map(name=>fs.readFileSync(path.join(__dirname,'../../src/LlmHuddle.Cli/Server/DashboardAssets',name),'utf8'));
+const sharedPages=['frame.js','pages.js'].map(name=>fs.readFileSync(path.join(__dirname,'../../src/LlmHuddle.Cli/Server/DashboardAssets',name),'utf8'));
 const sessions=fs.readFileSync(path.join(__dirname,'../../src/LlmHuddle.Cli/Server/DashboardAssets/managed-sessions.js'),'utf8');
 const connectedChats=fs.readFileSync(path.join(__dirname,'../../src/LlmHuddle.Cli/Server/DashboardAssets/connected-chats.js'),'utf8');
 const planningHuddles=fs.readFileSync(path.join(__dirname,'../../src/LlmHuddle.Cli/Server/DashboardAssets/planning-huddles.js'),'utf8');
@@ -159,7 +160,7 @@ async function scenario(hash,authenticated,fixture={}){
    else body={opened:true};
    return{ok:true,status:200,json:async()=>JSON.parse(JSON.stringify(body))};}
  };
- vm.createContext(context);vm.runInContext(inline[0],context);vm.runInContext(sessions,context);vm.runInContext(connectedChats,context);vm.runInContext(planningHuddles,context);vm.runInContext(workspaceRefresh,context);vm.runInContext(nativeProjects,context);vm.runInContext(projectFolder,context);vm.runInContext(projectAccess,context);vm.runInContext(inline[1],context);
+ vm.createContext(context);vm.runInContext(inline[0],context);for(const script of sharedPages)vm.runInContext(script,context);vm.runInContext(sessions,context);vm.runInContext(connectedChats,context);vm.runInContext(planningHuddles,context);vm.runInContext(workspaceRefresh,context);vm.runInContext(nativeProjects,context);vm.runInContext(projectFolder,context);vm.runInContext(projectAccess,context);vm.runInContext(inline[1],context);
  for(let n=0;n<30;n++)await new Promise(resolve=>setImmediate(resolve));
  return{elements,calls,terminals,location,context,timers};
 }

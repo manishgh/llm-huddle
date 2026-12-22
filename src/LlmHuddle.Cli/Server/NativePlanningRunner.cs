@@ -26,6 +26,7 @@ internal sealed class NativePlanningRunner : BackgroundService
     private readonly IReadOnlyDictionary<string, INativePlanningCaller> _callers;
     private readonly NativeDestinationStore? _destinations;
     private readonly AgentActivityLog? _activity;
+    private readonly RemoteComputers? _remote;
     private readonly Dictionary<string, Task> _running = new();
     private readonly object _gate = new();
     private int _rotation;
@@ -37,15 +38,23 @@ internal sealed class NativePlanningRunner : BackgroundService
     }
 
     public NativePlanningRunner(ProjectPlanningConnectionStore connections, PlanningHuddleStore plans, AgentRegistry bus,
-        WorkspaceConfig config, IEnumerable<INativePlanningCaller> callers, NativeDestinationStore? destinations = null, AgentActivityLog? activity = null)
+        WorkspaceConfig config, IEnumerable<INativePlanningCaller> callers, NativeDestinationStore? destinations = null, AgentActivityLog? activity = null, RemoteComputers? remote = null)
     {
         _connections = connections;
         _plans = plans;
         _bus = bus;
         _config = config;
         _activity = activity;
+        _remote = remote;
         _callers = callers.GroupBy(c => c.Host, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.Last(), StringComparer.Ordinal);
         _destinations = destinations;
+    }
+
+    /// <summary>The CLI of this connection's agent, on the computer where the agent runs.</summary>
+    private INativePlanningCaller? Caller(ProjectPlanningConnection c)
+    {
+        var caller = _callers.GetValueOrDefault(c.Host);
+        return _remote?.Place(c.ProjectId, c.AgentId) is { } place ? (caller as CliPlanningCaller)?.At(place, _remote) : caller;
     }
 
     private static ModelFamily ExpectedFamily(string host) => host switch
@@ -83,7 +92,7 @@ internal sealed class NativePlanningRunner : BackgroundService
         var nodeRoot = _config.ResolvedWorkspaceRoot ?? Environment.CurrentDirectory;
         foreach (var c in bindings.Skip(offset).Concat(bindings.Take(offset)))
         {
-            if (!_callers.TryGetValue(c.Host, out var caller) || !caller.Available) continue;
+            if (Caller(c) is not { Available: true } caller) continue;
             var family = ExpectedFamily(c.Host);
             var registration = registered.FirstOrDefault(r => r.AgentId == c.AgentId && r.Family == family &&
                 NativeDestinationService.SameFolder(r.WorkspaceRoot, nodeRoot));
@@ -197,8 +206,8 @@ internal sealed class NativePlanningRunner : BackgroundService
     {
         if (own.Role is not null || own.AgentId == h.LeaderAgentId || DateTimeOffset.UtcNow - h.UpdatedAtUtc > LeaderDraftTime ||
             h.Participants.FirstOrDefault(p => p.AgentId == h.LeaderAgentId) is not { Role: null, RemainingContributions: > 0 } leader) return false;
-        var connection = _callers.Values.Where(caller => caller.Available).SelectMany(caller => _connections.ListActive(caller.Host))
-            .FirstOrDefault(c => c.ProjectId == h.ProjectId && c.AgentId == leader.AgentId);
+        var connection = _callers.Keys.SelectMany(_connections.ListActive)
+            .FirstOrDefault(c => c.ProjectId == h.ProjectId && c.AgentId == leader.AgentId && Caller(c) is { Available: true });
         return connection is not null && connection.Status is not ("failed" or "uncertain") &&
             !_connections.Turns(connection.ConnectionId).Any(t => t.HuddleId == h.HuddleId && t.Revision == h.Revision && t.CompletedAtUtc is not null);
     }

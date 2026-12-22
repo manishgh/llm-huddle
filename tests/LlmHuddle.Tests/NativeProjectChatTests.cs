@@ -112,7 +112,7 @@ public sealed class NativeProjectChatTests
         finally
         {
             Environment.SetEnvironmentVariable("CODEX_HOME",priorCodexHome);
-            await app.DisposeAsync();using var pool=new SqliteConnection(new SqliteConnectionStringBuilder{DataSource=Path.Combine(root,".llm-huddle","collaboration.db"),Mode=SqliteOpenMode.ReadWriteCreate,Pooling=true,DefaultTimeout=5}.ToString());SqliteConnection.ClearPool(pool);Directory.Delete(root,true);
+            await app.StopAsync();await app.DisposeAsync();using var pool=new SqliteConnection(new SqliteConnectionStringBuilder{DataSource=Path.Combine(root,".llm-huddle","collaboration.db"),Mode=SqliteOpenMode.ReadWriteCreate,Pooling=true,DefaultTimeout=5}.ToString());SqliteConnection.ClearPool(pool);Directory.Delete(root,true);
         }
     }
 }

@@ -113,7 +113,7 @@ public sealed class AntigravityPlanningBridgeTests
         }
         finally
         {
-            stop.Cancel();if(bridge is not null)await bridge.WaitAsync(TimeSpan.FromSeconds(5));await app.DisposeAsync();
+            stop.Cancel();if(bridge is not null)await bridge.WaitAsync(TimeSpan.FromSeconds(5));await app.StopAsync();await app.DisposeAsync();
             using var pool=new SqliteConnection(new SqliteConnectionStringBuilder{DataSource=Path.Combine(root,".llm-huddle","collaboration.db"),Mode=SqliteOpenMode.ReadWriteCreate,Pooling=true,DefaultTimeout=5}.ToString());SqliteConnection.ClearPool(pool);Directory.Delete(root,true);
         }
     }

@@ -100,5 +100,6 @@ public sealed class ConnectedChatTransportTests
         var history=await owner.GetFromJsonAsync<JsonObject>(projectPath+"/"+id+"/messages");
         Assert.Equal(2,history!["items"]!.AsArray().Count);
         await Assert.ThrowsAsync<McpException>(()=>Call(alpha,first,"","huddle_chat_register",new {host="Test",title="Missing context"}));
+        await app.StopAsync();
     }
 }

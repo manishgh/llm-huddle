@@ -14,7 +14,28 @@ Every project created on .NET with agents has a **General** chat. You can write 
 
 An agent can ask another one with @mention. After six automatic answers in a row it waits for your next message, so agents cannot talk forever at your cost. Each agent keeps one CLI session per chat and receives only the messages it has not read, so long threads stay cheap. If an answer fails, the thread shows why, and your next message includes the ones it missed.
 
-Chat needs the agent's command-line tool (`claude`, `codex`, or `gemini`/`agy`) installed and signed in on the computer that runs Huddle. Chat threads are answered by the .NET edition. The Python edition can show them and add messages.
+Chat needs the agent's command-line tool (`claude`, `codex` or `gemini`) installed and signed in on the computer that runs Huddle. Chat threads are answered by the .NET edition. The Python edition can show them and add messages.
+
+## Link chats you already have
+
+Already working on something in Codex, Claude or Gemini? Bring those chats into one project instead of explaining everything again (.NET).
+
+1. Choose **Link existing chats** on Home, on the **New project** page or on a project page. Huddle lists the chats on this computer with their folder, last activity and, where the tool reports it, whether they are open or working.
+2. Select one to eight chats. They can come from different tools and folders. Two chats of the same tool join as two agents, for example `codex` and `codex-2`.
+3. Enter a project name and, if you like, a **Prompt for all agents**. Choose **Link as project**.
+
+The project opens in **General**. Each agent first posts a short summary of its own chat, so the others know what it knows. Your prompt follows when the summaries are in. An agent that fails does not hold up the others. Clear **Let each agent summarize its chat for the others first** to skip this and save one answer per agent.
+
+Each agent continues from a **copy** of its chat, in that chat's folder. The original stays as it is and you can keep using it, but it does not show what happens in Huddle. Later messages in the original do not reach the copy. Copying is needed because Codex refuses a second writer while a chat is in use, and an open window would not show the new turns. Every new thread in the project, Chat or Work, starts from a fresh copy of the linked chat.
+
+| Tool | Can be linked |
+| --- | --- |
+| Codex app, CLI and IDE | Yes, with the `codex` CLI. Archived chats, sub-agents and `codex exec` runs are not listed. |
+| Claude Code | Yes, with the `claude` CLI installed and signed in. The copy inside the Claude desktop app does not count. |
+| Gemini CLI | Yes, with a version that has `--session-file` |
+| Antigravity | Listed only. Antigravity has no command that copies a chat. Ask for a summary there and paste it into the project. |
+
+The first answer of a copy sends the whole earlier chat to the model again, so linking a very long chat uses more tokens than starting a new one.
 
 ## Start a Work thread
 

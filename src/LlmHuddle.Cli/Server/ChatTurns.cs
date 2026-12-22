@@ -23,6 +23,11 @@ internal sealed partial class NativeDestinationService
             foreach (var chat in chats) destinations.EndInterruptedChatTurns(chat.ProjectId, chat.HuddleId);
         }
         IReadOnlyList<AgentRegistration>? registrations = null;
+        if (destinations.WaitingPrompts() is { Count: > 0 } waitingPrompts)
+        {
+            registrations = await bus.ListAgentsAsync(ct);
+            foreach (var prompt in waitingPrompts) SendWaitingPrompt(prompt, registrations);
+        }
         foreach (var chat in chats)
         {
             if (_settledChats.TryGetValue(chat.HuddleId, out var settled) && settled == chat.LastEventSequence) continue;
@@ -52,6 +57,23 @@ internal sealed partial class NativeDestinationService
         }
     }
 
+    /// <summary>Sends a common prompt after every linked agent has summarized its chat. An agent that failed or cannot start does not hold it back.</summary>
+    private void SendWaitingPrompt(WaitingPrompt prompt, IReadOnlyList<AgentRegistration> registrations)
+    {
+        var turns = destinations.History(prompt.ProjectId, prompt.HuddleId);
+        FlushReplies();
+        if (plans.Get(prompt.ProjectId, prompt.HuddleId) is { Huddle.State: PlanningHuddleState.Open } conversation)
+        {
+            var stored = destinations.List(prompt.ProjectId, prompt.HuddleId);
+            bool Pending(string agent) => conversation.Huddle.Participants.Any(p => p.AgentId == agent) &&
+                !turns.Any(t => t.AgentId == agent && t.TargetSequence >= prompt.After && t.CompletedAtUtc is not null) &&
+                (stored.FirstOrDefault(d => d.AgentId == agent) ?? ProposeChatDestination(prompt.ProjectId, agent, registrations)) is { } d && ChatBlocker(d, registrations) is null;
+            if (prompt.Agents.Any(Pending)) return;
+            plans.OwnerMessage(prompt.ProjectId, prompt.HuddleId, prompt.Prompt, prompt.RequestId);
+        }
+        destinations.EndWaitingPrompt(prompt.RequestId);
+    }
+
     /// <summary>Uses the owner's saved choice for this agent, else the installed CLI of its family, in the project folder.</summary>
     private NativeDestination? ProposeChatDestination(string project, string agent, IReadOnlyList<AgentRegistration> registrations)
     {
@@ -59,6 +81,8 @@ internal sealed partial class NativeDestinationService
         var family = registrations.FirstOrDefault(r => r.AgentId == agent)?.Family;
         var adapter = adapters.FirstOrDefault(a => a.Info.Host == saved?.Host && a is not AntigravityDestinationHost) ??
             adapters.Where(a => a.Family == family && a is not AntigravityDestinationHost).OrderByDescending(a => a.Info.Available).FirstOrDefault();
+        // A linked chat keeps working in its own folder.
+        if (adapter is not null && saved?.ForkFrom is not null) return saved with { Status = "ready", Detail = "Ready.", AllowWorkspaceEdits = false };
         var folder = destinations.GetProjectWorkingFolder(project) ?? saved?.WorkspacePath;
         return adapter is null ? null : new(agent, adapter.Info.Host, "new", null, folder ?? "", "ready", "Ready.");
     }
@@ -135,6 +159,7 @@ internal sealed partial class NativeDestinationService
         var prompt = d.NativeId is null
             ? $"You are \"{d.AgentId}\" in the LLM Huddle chat thread {JsonSerializer.Serialize(chat.Title ?? chat.Goal, ChatJson)}. " +
               (peers.Length == 0 ? "" : $"Other agents in this thread: {string.Join(", ", peers)}. ") +
+              (d.ForkFrom is null ? "" : "You continue from a copy of your earlier chat with your user, so use what you learned there. The original chat goes on separately, and files may have changed since. ") +
               "The project is in your current folder. You may read files. Do not change files or run commands that change anything. " +
               "Your final answer is posted in the thread for everyone, so answer directly and briefly. Speak only for yourself." +
               (peers.Length == 0 ? "" : " To ask another agent for an answer, write @their-id; otherwise do not use @.") +

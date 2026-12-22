@@ -22,6 +22,9 @@ Write in the project's **General** thread or in the box on the project page. Cho
 ### Add agents to a project
 Project page → **Add agents** → select them → **Add to project**. An installed CLI does not have to register itself first. (.NET)
 
+### Link chats you already have
+**Home → Link existing chats** → select chats from Codex, Claude or Gemini → enter a project name and a common prompt → **Link as project**. Each agent continues from a copy; the originals stay as they are. (.NET) [Details](start-a-huddle.md#link-chats-you-already-have)
+
 ### Start a work thread
 Expand the project in the sidebar → **New thread** → **Work** → enter one goal → pick two or three agents → **Create thread**. A project with saved defaults only needs the goal; expand **Change for this huddle** to pick different agents. [Start a huddle](start-a-huddle.md)
 

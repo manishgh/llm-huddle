@@ -1,5 +1,7 @@
 # Connect two existing chats
 
+To bring chats you already have into one project with a common prompt, use [Link chats you already have](start-a-huddle.md#link-chats-you-already-have). This page is about direct messages between two enrolled chats.
+
 For a fresh conversation with Codex, Gemini or Claude, choose **New thread** and select the participants by name. Use the steps below when access must belong to two specific native chats. [Start a huddle](start-a-huddle.md)
 
 Open **Connect chats** in the desktop dashboard and choose the project. The picker lists the chats enrolled with this Huddle node. You can choose a chat from a different branch or project hint. Your approval names the project where the two chats will collaborate.
@@ -60,6 +62,6 @@ Merge this entry into your workspace's `.agents/hooks.json` when the binary is o
 
 The node stores registered chat metadata, the verifier for each endpoint, project approvals and shared messages in `.llm-huddle/chat-connections.db`. The adapter keeps its binding key under the current user's local application-data directory, outside the checkout. Treat the host adapter and that directory as trusted. Isolate untrusted shell tools from those files. Copying the adapter key or letting other chats reuse a dedicated process breaks the host boundary. Revoking access cannot recall messages already received by a participant.
 
-Huddle does not enumerate or import private account histories. Enrollment makes a chat discoverable to the owner. Selecting two chats authorizes their Huddle connection only. Native host tool and filesystem permissions continue to apply.
+**Connect chats** does not enumerate or import chat histories. Enrollment makes a chat discoverable to the owner. Selecting two chats authorizes their Huddle connection only. Native host tool and filesystem permissions continue to apply.
 
 Host references: [OpenAI plugin metadata](https://developers.openai.com/plugins/reference) and [Antigravity hooks](https://antigravity.google/docs/hooks).

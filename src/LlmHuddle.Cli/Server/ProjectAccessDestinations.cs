@@ -13,7 +13,7 @@ internal sealed partial class NativeDestinationService
         return adapter switch{InstalledCliNativeAdapter cli=>cli.ListChats(workspace),AntigravityDestinationHost ag=>ag.ListChats(project,"",agent,workspace),_=>[]};
     }
     internal void RevokeProjectWorkDestination(string project,string agent,string requestId)=>destinations.ClearProjectDefault(project,agent,requestId,()=>plans.InvalidateAutomaticApprovalsForProjectDefault(project,agent,null));
-    internal async Task<NativeDestination> SetProjectWorkDestinationAsync(string project,string agent,string host,string mode,string? nativeId,string workspace,string requestId,bool allowWorkspaceEdits,CancellationToken ct,bool validateOnly=false)
+    internal async Task<NativeDestination> SetProjectWorkDestinationAsync(string project,string agent,string host,string mode,string? nativeId,string workspace,string requestId,bool allowWorkspaceEdits,CancellationToken ct,bool validateOnly=false,string? forkFrom=null)
     {
         if(string.IsNullOrWhiteSpace(agent)||agent.StartsWith("api-",StringComparison.Ordinal))throw new ArgumentException("Choose a registered native participant.");
         var adapter=adapters.SingleOrDefault(item=>item.Info.Host==host)??throw new ArgumentException("Choose a supported native host.");
@@ -22,7 +22,7 @@ internal sealed partial class NativeDestinationService
         workspace=Path.TrimEndingDirectorySeparator(Path.GetFullPath(workspace));
         if(mode=="existing")nativeId=Guid.TryParse(nativeId,out var id)?id.ToString("D"):throw new ArgumentException("Choose an explicit native session UUID.");
         else if(!string.IsNullOrEmpty(nativeId))throw new ArgumentException("A new destination cannot name an existing session.");
-        var value=new NativeDestination(agent,host,mode,nativeId,workspace,"project-default","Reusable work destination for future huddles in this project.",AllowWorkspaceEdits:allowWorkspaceEdits);
+        var value=new NativeDestination(agent,host,mode,nativeId,workspace,"project-default","Reusable work destination for future huddles in this project.",AllowWorkspaceEdits:allowWorkspaceEdits){ForkFrom=forkFrom};
         if(destinations.ReplayProjectDestination(project,value,requestId) is {} replay)return replay;
         if(!adapter.Info.Available||!(mode=="new"?adapter.Info.CanCreate:adapter.Info.CanResume))throw new InvalidOperationException(adapter.Info.Detail);
         if(allowWorkspaceEdits&&!adapter.Info.CanRequestWorkspaceEdits)throw new ArgumentException("This host does not support requesting workspace edits through Huddle.");

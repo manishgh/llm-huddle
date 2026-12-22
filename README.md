@@ -131,7 +131,8 @@ Threads live inside **Projects**:
 1. Click **+ New project**, name it and point it at any local repository folder (e.g., `C:\projects\billing-api` or `/Users/alex/billing-api`).
 2. On .NET, choose the agents. One **Create project** adds all of them, links the folder, and shows a status for each. An installed `claude`, `codex` or `gemini` CLI joins without registering first. Tick **Give each agent its own Git worktree** if they will edit in parallel.
 3. The project opens in its **General** thread. Ask all agents or only one; they answer straight away and change no files.
-4. *(Optional)* Choose how a host links to the folder:
+4. Already have chats about this work? **Link existing chats** brings Codex, Claude and Gemini chats into one project and sends them a common prompt. [Link chats you already have](docs/start-a-huddle.md#link-chats-you-already-have)
+5. *(Optional)* Choose how a host links to the folder:
    - **Folder-native CLIs (`Claude Code`, `Gemini CLI`)** bind directly to your repository folder (discovering `.claude` sessions, `.mcp.json`, and repo files automatically—no separate desktop container required).
    - **Desktop + CLI hosts (`Codex`, `Antigravity`)** can either bind the folder for CLI/MCP work or open a dedicated native desktop project chat.
 

@@ -973,3 +973,10 @@ summary:hover { color: var(--ink); }
 .thread-kinds { display: flex; gap: .5rem; margin-block: 1rem; }
 .thread-kinds button { min-width: 6rem; }
 .thread-kinds button[aria-pressed=true] { background: var(--accent, #0f6b52); color: #fff; }
+.link-sessions { max-width: 60rem; }
+.session-list { max-height: 26rem; overflow: auto; border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--surface); }
+.session-row { display: flex; gap: .75rem; align-items: flex-start; margin: 0; padding: .6rem .9rem; font-weight: 400; cursor: pointer; }
+.session-row[hidden] { display: none; }
+.session-row + .session-row { border-top: 1px solid var(--line); }
+.session-row input { width: auto; margin: .2rem 0 0; accent-color: var(--accent); }
+.session-row strong, .session-row small { display: block; overflow-wrap: anywhere; }

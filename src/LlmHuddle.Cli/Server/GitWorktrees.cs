@@ -79,7 +79,8 @@ internal static class HandoffInstructions
 {
     internal static string Kickoff(PlanningHuddle plan, NativeDestination d, long approvedSequence, string? worktree) =>
         $"Approved milestone for {d.AgentId} in huddle {plan.HuddleId}, revision {plan.Revision}. Call huddle_plan_read with huddleId=\"{plan.HuddleId}\", afterSequence={Math.Max(0, approvedSequence - 1)}, compact=true. " +
-        $"Verify that revision {plan.Revision} is still approved, act only as {d.AgentId}, and do your own contribution. If the plan was stopped or changed, do not start." + Common(plan, d, worktree);
+        $"Verify that revision {plan.Revision} is still approved, act only as {d.AgentId}, and do your own contribution. If the plan was stopped or changed, do not start." +
+        (d.ForkFrom is null ? "" : " You continue from a copy of your earlier chat with the owner. Use what you learned there, but do only what this plan asks.") + Common(plan, d, worktree);
 
     internal static string FollowUp(PlanningHuddle plan, NativeDestination d, long target, long after, string? worktree) =>
         $"Follow-up for {d.AgentId} in huddle {plan.HuddleId}, revision {plan.Revision}: a message addressed to @{d.AgentId} arrived (through sequence {target}). Call huddle_plan_read with huddleId=\"{plan.HuddleId}\", afterSequence={after}, compact=true to read only what is new. " +

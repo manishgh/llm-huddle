@@ -9,6 +9,8 @@ public sealed record NativeDestination(string AgentId, string Host, string Mode,
   [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] public long? DispatchedSequence {get;init;}
   /// <summary>Folder the agent's session runs in when it is not <see cref="WorkspacePath"/>, for example its Git worktree. A session resumes only from its own folder.</summary>
   [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] public string? RunFolder {get;init;}
+  /// <summary>Session of the same host that a new session starts as a copy of. The original session is never written to.</summary>
+  [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] public string? ForkFrom {get;init;}
   [System.Text.Json.Serialization.JsonIgnore] public string SessionFolder=>RunFolder??WorkspacePath; }
 public sealed record NativeDelivery(string ProjectId,string HuddleId,string AgentId,string Host,int Revision,
     string Status,string Detail,string? NativeId,DateTimeOffset? ClaimedAtUtc,DateTimeOffset? CompletedAtUtc,
@@ -39,6 +41,7 @@ public sealed partial class NativeDestinationStore
             CREATE INDEX IF NOT EXISTS native_project_destination_lookup ON native_project_destination_versions(project,agent,created_ticks,sequence);
             CREATE TABLE IF NOT EXISTS project_working_folders(project TEXT PRIMARY KEY,workspace_path TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS project_workspace_modes(project TEXT PRIMARY KEY,mode TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS waiting_prompts(request TEXT PRIMARY KEY,value TEXT);
             CREATE TABLE IF NOT EXISTS codex_progress_permissions(project TEXT NOT NULL,agent TEXT NOT NULL,folder_key TEXT NOT NULL,
                 folder TEXT NOT NULL,enabled INTEGER NOT NULL,PRIMARY KEY(project,agent,folder_key));
             """; command.ExecuteNonQuery();

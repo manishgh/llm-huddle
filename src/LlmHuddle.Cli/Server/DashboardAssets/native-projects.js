@@ -143,7 +143,8 @@ async function newNativeProjectPage(version) {
   ]);
   if(version!==routeVersion)return;
   const tip=text=>typeof infoTip==='function'?infoTip(text):node('span','?','info-tip');
-  append(view,heading('New project','Choose a folder and the agents that work on it together.'));
+  const linkChats=node('a','Already working on this in Codex, Claude or Gemini? Link existing chats','planning-secondary');linkChats.href='#link-sessions';linkChats.hidden=!studioEnabled;
+  append(view,heading('New project','Choose a folder and the agents that work on it together.'),linkChats);
   const form=node('form',undefined,'native-project-create'),nameField=node('div',undefined,'guided-field'),nameLabel=node('label','Project name'),name=node('input'),descriptionField=node('div',undefined,'guided-field'),descriptionLabel=node('label','Description (optional)'),description=node('textarea'),folderField=node('div',undefined,'guided-field'),folderLabel=node('label','Project folder (optional)'),folder=node('input'),fieldset=node('fieldset',undefined,'host-fieldset'),hostGrid=node('div',undefined,'host-tile-grid'),submit=node('button','Create project','primary'),status=node('p',undefined,'help'),openProject=node('a','Open project','button-link');
   name.required=true;name.maxLength=200;name.setAttribute('aria-label','Project name');name.placeholder='e.g. Billing API';
   description.maxLength=4000;description.rows=2;description.setAttribute('aria-label','Project description');description.placeholder='Optional notes (e.g. .NET + React API)';
@@ -385,6 +386,70 @@ async function newNativeProjectPage(version) {
   }
 }
 
+/** Chats the owner already has on this computer, linked into a new project or into this one. */
+async function linkSessionsPage(projectId,version) {
+  const [found,projects]=await Promise.all([api('/existing-sessions'),projectId?api('/projects/'+encodeURIComponent(projectId)):null]);
+  if(version!==routeVersion)return;
+  const current=()=>signedIn&&version===routeVersion&&form.isConnected;
+  append(view,heading(projectId?'Link chats to '+projects.name:'Link existing chats','Bring chats you already have into one project. Each agent continues from a copy, so your original chats stay as they are, even while they are open.'));
+  const form=node('form',undefined,'link-sessions'),search=node('input'),list=node('div',undefined,'session-list'),empty=node('p',undefined,'help');
+  const field=(text,input)=>append(node('div',undefined,'guided-field'),append(node('label',text),input));
+  const option=(text,checked)=>{const label=node('label',undefined,'remember'),input=node('input');input.type='checkbox';input.checked=checked;append(label,input,node('span',text));return {label,input}};
+  const hostName=host=>({codex:'Codex',claude:'Claude',gemini:'Gemini',antigravity:'Antigravity'})[host]||host;
+  const statusText={working:'Working now',open:'Open now'};
+  const items=found.items||[],usable=items.filter(item=>!item.problem),blocked=items.filter(item=>item.problem);
+  search.type='search';search.placeholder='Search by title or folder';search.setAttribute('aria-label','Search chats');
+  const rows=usable.map(item=>{
+    const row=node('label',undefined,'session-row'),check=node('input'),text=node('span');
+    check.type='checkbox';check.value=item.host+':'+item.sessionId;
+    append(text,node('strong',item.title),node('small',[hostName(item.host),item.folder,statusText[item.status]||date(item.lastActiveUtc)].filter(Boolean).join(' · ')));
+    append(row,check,text);check.onchange=changed;list.append(row);
+    return {item,row,check};
+  });
+  search.oninput=()=>{
+    const words=search.value.trim().toLowerCase();
+    for(const {item,row,check} of rows)row.hidden=!check.checked&&!(item.title+' '+item.folder+' '+item.host).toLowerCase().includes(words);
+    empty.textContent=!rows.length?'No chats that can be linked were found on this computer.':rows.every(({row})=>row.hidden)?'No chat matches this search.':'';
+  };
+  const name=node('input'),prompt=node('textarea'),summaries=option('Let each agent summarize its chat for the others first',true),edits=option('Let agents edit files after you approve a plan',true);
+  name.maxLength=200;name.setAttribute('aria-label','Project name');name.placeholder='e.g. Billing API';
+  prompt.rows=3;prompt.maxLength=8000;prompt.setAttribute('aria-label','Prompt for all agents');prompt.placeholder='What should they work on together?';
+  const submit=node('button',projectId?'Link to project':'Link as project','primary'),status=node('p',undefined,'help');
+  submit.type='submit';status.setAttribute('role','status');
+  form.append(field('Chats',search),list,empty);
+  if(blocked.length){
+    const more=node('details'),reasons=new Map();
+    for(const item of blocked)reasons.set(item.problem,[...(reasons.get(item.problem)||[]),item]);
+    more.append(node('summary',blocked.length+(blocked.length===1?' chat cannot':' chats cannot')+' be linked yet'));
+    for(const [reason,group] of reasons){
+      const titles=node('ul');for(const item of group.slice(0,20))titles.append(node('li',hostName(item.host)+' · '+item.title));
+      if(group.length>20)titles.append(node('li','and '+(group.length-20)+' more'));
+      append(more,node('p',reason,'help'),titles);
+    }
+    form.append(more);
+  }
+  if(!projectId)form.append(field('Project name',name));
+  append(form,field('Prompt for all agents (optional)',prompt),summaries.label,edits.label,submit,status);
+  view.append(form);search.oninput();
+  let project=projectId?{projectId}:null,createId=crypto.randomUUID(),linkId=crypto.randomUUID();
+  function changed(){linkId=crypto.randomUUID();if(!project)createId=crypto.randomUUID()}
+  name.oninput=prompt.oninput=summaries.input.onchange=edits.input.onchange=changed;
+  form.onsubmit=async event=>{
+    event.preventDefault();if(submit.disabled)return;
+    const chosen=rows.filter(({check})=>check.checked).map(({item})=>({host:item.host,sessionId:item.sessionId}));
+    if(!chosen.length||chosen.length>8){status.textContent='Choose between one and eight chats.';return}
+    if(!project&&!name.value.trim()){status.textContent='Enter a project name.';return}
+    submit.disabled=true;status.textContent='Linking the chats…';
+    try{
+      if(!project){project=await api('/projects',{method:'POST',body:JSON.stringify({name:name.value.trim(),description:'',requestId:createId})});name.readOnly=true}
+      const result=await api('/projects/'+encodeURIComponent(project.projectId)+'/sessions',{method:'POST',body:JSON.stringify({sessions:chosen,prompt:prompt.value.trim()||null,
+        shareSummaries:summaries.input.checked,allowWorkspaceEdits:edits.input.checked,requestId:linkId})});
+      await workspaceRefreshProjects(true).catch(()=>{});
+      if(current())location.hash=fragment('project',project.projectId,'huddle',result.defaultThreadId);
+    }catch(error){status.textContent=(project&&!projectId?'The project exists. Try again to link the chats. ':'')+error.message}
+    finally{submit.disabled=false}
+  };
+}
 function projectTeamOptions() {
   const option=(text,checked)=>{const label=node('label',undefined,'remember'),input=node('input');input.type='checkbox';input.checked=checked;append(label,input,node('span',text));return {label,input}};
   const worktrees=option('Give each agent its own Git worktree for approved work',false),edits=option('Let agents edit files after you approve a plan',true);
@@ -436,7 +501,8 @@ async function renderProjectTeam(project,version,mount) {
         await show([...(result.agents||[]).filter(teamProblem).map(a=>agentName(a.agentId)+': '+a.detail),result.warning].filter(Boolean).join(' '));
       }catch(error){status.textContent=error.message;save.disabled=false}
     };
-    append(add,element,save);append(section,add,status);
+    const link=node('a','Link existing chats','planning-secondary');link.href=fragment('project',project.projectId,'link-sessions');
+    append(add,element,save);append(section,add,link,status);
   }
   await show();
 }

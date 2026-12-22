@@ -16,6 +16,6 @@ public sealed partial class NativeDestinationStore
         var current=ReadProjectDefaults(db,tx,h.ProjectId,members,_defaultClock.GetUtcNow());
         var result=action(routing,current);tx.Commit();return result;
     }
-    public static bool SameWorkDestination(NativeDestination a,NativeDestination b)=>a.AgentId==b.AgentId&&a.Host==b.Host&&a.Mode==b.Mode&&a.NativeId==b.NativeId&&a.AllowWorkspaceEdits==b.AllowWorkspaceEdits&&
+    public static bool SameWorkDestination(NativeDestination a,NativeDestination b)=>a.AgentId==b.AgentId&&a.Host==b.Host&&a.Mode==b.Mode&&a.NativeId==b.NativeId&&a.ForkFrom==b.ForkFrom&&a.AllowWorkspaceEdits==b.AllowWorkspaceEdits&&
         a.WorkspacePath.Equals(b.WorkspacePath,OperatingSystem.IsWindows()?StringComparison.OrdinalIgnoreCase:StringComparison.Ordinal);
 }

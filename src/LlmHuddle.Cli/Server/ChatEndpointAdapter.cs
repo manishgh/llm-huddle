@@ -98,7 +98,7 @@ internal sealed class ChatEndpointAdapter
                 var options = new FileStreamOptions { Mode = FileMode.CreateNew, Access = FileAccess.Write, Share = FileShare.None };
                 if (!OperatingSystem.IsWindows()) options.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
                 using (var file = new FileStream(part, options)) { file.Write(RandomNumberGenerator.GetBytes(32)); file.Flush(true); }
-                try { File.Move(part,path); } catch (IOException) when (File.Exists(path)) { }
+                try { LocalHubCredentials.PublishOnce(part, path); } catch (IOException) when (File.Exists(path)) { }
             }
             finally { if (File.Exists(part)) File.Delete(part); }
         }

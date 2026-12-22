@@ -1,6 +1,6 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>LLM Huddle · Local workspace</title><script src="/assets/dashboard-boot.js?v=4"></script><link rel="stylesheet" href="/assets/xterm.css?v=4"><script src="/assets/xterm.js?v=4"></script><script src="/assets/managed-sessions.js?v=6"></script><script src="/assets/live.js?v=1"></script><script src="/assets/connected-chats.js?v=4"></script><script src="/assets/planning-huddles.js?v=7"></script><script src="/assets/workspace-refresh.js?v=5"></script><script src="/assets/native-projects.js?v=6"></script><script src="/assets/project-access.js?v=4"></script><script src="/assets/project-folder-settings.js?v=4"></script>
-<link rel="stylesheet" href="/assets/dashboard.css?v=8"><link rel="stylesheet" href="/assets/studio.css?v=5"></head><body><a id="skip" class="skip" href="#main">Skip to conversation</a>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>LLM Huddle · Local workspace</title><script src="/assets/dashboard-boot.js?v=4"></script><link rel="stylesheet" href="/assets/xterm.css?v=4"><script src="/assets/xterm.js?v=4"></script><script src="/assets/managed-sessions.js?v=7"></script><script src="/assets/live.js?v=2"></script><script src="/assets/frame.js?v=1"></script><script src="/assets/pages.js?v=1"></script><script src="/assets/connected-chats.js?v=4"></script><script src="/assets/planning-huddles.js?v=8"></script><script src="/assets/workspace-refresh.js?v=6"></script><script src="/assets/native-projects.js?v=7"></script><script src="/assets/project-access.js?v=5"></script><script src="/assets/project-folder-settings.js?v=4"></script>
+<link rel="stylesheet" href="/assets/dashboard.css?v=9"><link rel="stylesheet" href="/assets/studio.css?v=6"></head><body><a id="skip" class="skip" href="#main">Skip to conversation</a>
 <header><div class="brand"><svg class="logo" viewBox="0 0 32 32" aria-hidden="true"><g fill="none" stroke-width="3.5" stroke-linecap="round"><path d="M4 20V10a7 7 0 0 1 14 0v12" stroke="#c6bdff"/><path d="M28 12v10a7 7 0 0 1-14 0V10" stroke="#9382ff"/><path d="M4 24v1m24-18v1" stroke="#c6bdff"/></g></svg><div><h1>LLM Huddle</h1><p>Local workspace</p></div></div><div class="header-actions"><button id="lock" hidden>Sign out</button></div></header>
 <div id="notice" class="notice" role="alert" aria-live="polite"></div>
 <section id="unlock" hidden aria-labelledby="unlock-title">
@@ -49,8 +49,6 @@ llm-huddle set-dashboard-password --generate --workspace .</pre></details></deta
   </aside>
   <main id="main" tabindex="-1"><div id="view"></div></main>
 </div>
-<template id="studio-template">
-<div id="studio" aria-label="Huddle workspace">
 <svg aria-hidden="true" style="position:absolute;width:0;height:0">
 <defs>
 <symbol id="huc-claude" viewBox="0 0 24 24"><g stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><path d="M12 2v20M2 12h20M4.93 4.93l14.14 14.14M4.93 19.07L19.07 4.93M8.2 2.8l7.6 18.4M2.8 15.8l18.4-7.6M2.8 8.2l18.4 7.6M8.2 21.2l7.6-18.4"/></g></symbol>
@@ -61,24 +59,29 @@ llm-huddle set-dashboard-password --generate --workspace .</pre></details></deta
 <symbol id="huc-sentry" viewBox="0 0 24 24"><g fill="none" stroke="#cfadff" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M2 20h4a5 5 0 0 0-3-4l2-3.6a9 9 0 0 1 5.1 7.6h4.2A13.5 13.5 0 0 0 7.1 9L11 2.5q1-1.3 2 0L22.5 19q.5 1-1 1h-3.6"/></g></symbol>
 </defs>
 </svg>
-<div class="shell">
-  <div class="rail" role="navigation" aria-label="Workspace">
-    <div class="brand row"><svg viewBox="0 0 32 32" aria-hidden="true"><g fill="none" stroke-width="3.5" stroke-linecap="round"><path d="M4 20V10a7 7 0 0 1 14 0v12" stroke="#c6bdff"/><path d="M28 12v10a7 7 0 0 1-14 0V10" stroke="#9382ff"/><path d="M4 24v1m24-18v1" stroke="#c6bdff"/></g></svg>LLM Huddle</div>
-    <label class="row search"><span data-icon="search"></span><input type="search" aria-label="Search projects and threads" placeholder="Search or jump to…"><kbd>Ctrl K</kbd></label>
-    <div class="matches"></div>
-    <div class="caption row">Projects <span class="grow"></span><a href="#new-project" aria-label="New project" title="New project" data-icon="plus"></a></div>
-    <div class="selection"></div>
-    <div class="caption row">Agents <span class="count grow"></span><a class="config" aria-label="Manage agents" title="Manage agents" data-icon="settings"></a></div>
-    <div class="roster"></div>
-    <div class="caption">Plugins</div>
-    <div class="providers"></div>
-    <div class="asidefoot">
-      <div class="profile row"><span class="unit portrait"></span><div class="grow"><strong class="identity"></strong><small>Workspace owner</small></div>
-        <a href="#home" title="Projects and settings" aria-label="Projects and settings" data-icon="settings"></a>
-        <button class="logout" title="Sign out" aria-label="Sign out" data-icon="exit"></button>
-      </div>
+<template id="rail-template">
+<div class="rail" role="navigation" aria-label="Workspace">
+  <a class="brand row" href="#home" title="Home"><svg viewBox="0 0 32 32" aria-hidden="true"><g fill="none" stroke-width="3.5" stroke-linecap="round"><path d="M4 20V10a7 7 0 0 1 14 0v12" stroke="#c6bdff"/><path d="M28 12v10a7 7 0 0 1-14 0V10" stroke="#9382ff"/><path d="M4 24v1m24-18v1" stroke="#c6bdff"/></g></svg>LLM Huddle</a>
+  <label class="row search"><span data-icon="search"></span><input type="search" aria-label="Search projects and threads" placeholder="Search or jump to…"><kbd>Ctrl K</kbd></label>
+  <div class="matches"></div>
+  <div class="navigate"></div>
+  <div class="caption row">Projects <span class="grow"></span><a href="#new-project" aria-label="New project" title="New project" data-icon="plus"></a></div>
+  <div class="selection"></div>
+  <div class="caption row agentcaption">Agents <span class="count grow"></span><a class="config" aria-label="Manage agents" title="Manage agents" data-icon="settings"></a></div>
+  <div class="roster"></div>
+  <div class="caption plugincaption">Plugins</div>
+  <div class="providers"></div>
+  <div class="asidefoot">
+    <div class="trash"></div>
+    <div class="profile row"><span class="unit portrait"></span><div class="grow"><strong class="identity"></strong><small>Workspace owner</small></div>
+      <button class="logout" title="Sign out" aria-label="Sign out" data-icon="exit"></button>
     </div>
   </div>
+</div>
+</template>
+<template id="studio-template">
+<div id="studio" aria-label="Huddle workspace">
+<div class="shell">
   <div class="main">
     <div class="top">
       <div class="row crumb"><button class="drawer" aria-label="Workspace menu" data-icon="menu"></button>
@@ -113,6 +116,6 @@ llm-huddle set-dashboard-password --generate --workspace .</pre></details></deta
 </div>
 </div>
 </template>
-<script src="/assets/studio.js?v=7"></script>
-<script src="/assets/dashboard.js?v=7"></script>
+<script src="/assets/studio.js?v=8"></script>
+<script src="/assets/dashboard.js?v=8"></script>
 </body></html>

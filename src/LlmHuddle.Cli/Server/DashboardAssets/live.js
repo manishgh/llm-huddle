@@ -1,10 +1,44 @@
 'use strict';
 // The Live tab: one pane per agent, side by side. A pane shows the steps of the agent's turns, or its terminal.
 // All text from agents goes through textContent or the terminal renderer.
+/** Shows a running terminal in <host> and types into it. <output> events go to show(). */
+function terminalScreen(host,session,say){
+  const terminal=new Terminal({cols:session.columns,rows:session.rows,scrollback:4000,screenReaderMode:true,fontFamily:'"Cascadia Mono",Consolas,monospace',fontSize:12,theme:{background:'#121216',foreground:'#e3e2ec'},linkHandler:{activate:(_event,text)=>say('Terminal link (not opened automatically): '+text)}});
+  terminal.open(host);
+  const typing=terminalTyping(session.sessionId,error=>say(error.message)),ended=terminalEnded(session.state),keys=terminal.onData(text=>ended?null:typing(text));
+  let timer=null,size=session.columns+'x'+session.rows;
+  function fit(){
+    const cells=host.querySelector('.xterm-screen')?.getBoundingClientRect();
+    if(ended||!cells?.width||!host.clientWidth)return;
+    const columns=Math.max(20,Math.min(400,Math.floor((host.clientWidth-26)/(cells.width/terminal.cols)))),rows=Math.max(5,Math.min(200,Math.floor((host.clientHeight-12)/(cells.height/terminal.rows))));
+    if(size===columns+'x'+rows)return;
+    size=columns+'x'+rows;terminal.resize(columns,rows);
+    clearTimeout(timer);timer=setTimeout(()=>api('/sessions/'+encodeURIComponent(session.sessionId)+'/resize',{method:'POST',body:JSON.stringify({columns,rows})}).catch(()=>{}),150);
+  }
+  const observer=new ResizeObserver(fit);observer.observe(host);
+  return {id:session.sessionId,cursor:0,fit,
+    show(output){if(output.truncated)terminal.reset();if(output.text)terminal.write(output.text);this.cursor=output.nextCursor},
+    focus:()=>terminal.focus(),
+    dispose(){clearTimeout(timer);observer.disconnect();keys.dispose();terminal.dispose();host.replaceChildren()}};
+}
+/** The End button of a terminal. It asks once more before it ends anything. */
+function terminalEndButton(name,id,done,say){
+  const b=node('button','End','log');b.type='button';b.title='End the terminal of '+name;b.setAttribute('aria-label',b.title);
+  b.onclick=async()=>{
+    if(!b.dataset.sure){b.dataset.sure='1';b.textContent='End terminal?';setTimeout(()=>{delete b.dataset.sure;b.textContent='End'},4000);return}
+    b.disabled=true;
+    try{await api('/sessions/'+encodeURIComponent(id())+'/stop',{method:'POST',body:JSON.stringify({requestId:crypto.randomUUID()})});await done()}
+    catch(error){say(error.message)}finally{b.disabled=false}
+  };
+  return b;
+}
+function tileColumns(root,count){
+  const fits=Math.max(1,Math.floor((root.clientWidth||1000)/330));
+  root.style.setProperty('--columns',Math.min(fits,count<4?Math.max(count,1):Math.ceil(count/2)));
+}
 function livePanes(room){
   const root=node('div',null,'tiles'),tiles=new Map(),steps=new Map(),screens=new Map();
   let sessions=[],providers=[],big=null,disposed=false,stopStream=()=>{},watched='',ended=null;
-  const path=id=>'/sessions/'+encodeURIComponent(id);
   const button=(text,title,action)=>{const b=node('button',text,'log');b.type='button';b.title=title;b.setAttribute('aria-label',title);b.onclick=action;return b};
   const terminalOf=id=>sessions.find(s=>s.agentId===id&&s.projectId===room.projectId&&!terminalEnded(s.state));
   // Codex starts commands through a shell. Only the command itself is worth reading.
@@ -39,7 +73,7 @@ function livePanes(room){
     tile.root.classList.toggle('busy',Boolean(turn));
     tile.status.textContent=turn?turn.text+' · '+elapsed(turn.atUtc,Date.now()):agent?.status||'';
     const showing=tile.view==='terminal'&&terminal;
-    tile.open.hidden=Boolean(terminal)||room.closed()||!providers.some(p=>p.providerId===agent?.host&&p.available);
+    tile.open.hidden=Boolean(terminal)||room.closed()||!(agent?.computer||providers.some(p=>p.providerId===agent?.host&&p.available));
     tile.swap.hidden=!terminal;tile.swap.textContent=showing?'Show steps':'Show terminal';
     tile.end.hidden=!showing;
     tile.grow.textContent=big===tile.id?'Show all':'Enlarge';tile.grow.hidden=tiles.size<2;
@@ -50,24 +84,8 @@ function livePanes(room){
     if(tile.screen?.id===session.sessionId)return;
     detach(tile);
     if(typeof Terminal!=='function'){tile.host.replaceChildren(node('p','The terminal renderer could not be loaded. Refresh this page.'));return}
-    const terminal=new Terminal({cols:session.columns,rows:session.rows,scrollback:4000,screenReaderMode:true,fontFamily:'"Cascadia Mono",Consolas,monospace',fontSize:12,theme:{background:'#121216',foreground:'#e3e2ec'},linkHandler:{activate:(_event,text)=>room.say('Terminal link (not opened automatically): '+text)}});
-    terminal.open(tile.host);
-    const typing=terminalTyping(session.sessionId,error=>room.say(error.message)),keys=terminal.onData(typing);
-    let timer=null,size=session.columns+'x'+session.rows;
-    function fit(){
-      const cells=tile.host.querySelector('.xterm-screen')?.getBoundingClientRect();
-      if(!cells?.width||!tile.host.clientWidth)return;
-      const columns=Math.max(20,Math.min(400,Math.floor((tile.host.clientWidth-26)/(cells.width/terminal.cols)))),rows=Math.max(5,Math.min(200,Math.floor((tile.host.clientHeight-12)/(cells.height/terminal.rows))));
-      if(size===columns+'x'+rows)return;
-      size=columns+'x'+rows;terminal.resize(columns,rows);
-      clearTimeout(timer);timer=setTimeout(()=>api(path(session.sessionId)+'/resize',{method:'POST',body:JSON.stringify({columns,rows})}).catch(()=>{}),150);
-    }
-    const observer=new ResizeObserver(fit);observer.observe(tile.host);
-    tile.screen={id:session.sessionId,cursor:0,
-      show(output){if(output.truncated)terminal.reset();if(output.text)terminal.write(output.text);this.cursor=output.nextCursor},
-      focus:()=>terminal.focus(),
-      dispose(){clearTimeout(timer);observer.disconnect();keys.dispose();terminal.dispose();tile.host.replaceChildren()}};
-    screens.set(session.sessionId,tile.screen);fit();watch();
+    tile.screen=terminalScreen(tile.host,session,text=>room.say(text));
+    screens.set(session.sessionId,tile.screen);tile.screen.fit();watch();
   }
   function detach(tile){if(!tile.screen)return;screens.delete(tile.screen.id);tile.screen.dispose();tile.screen=null;watch()}
   // Terminals that are shown decide what the connection carries.
@@ -105,12 +123,7 @@ function livePanes(room){
       }catch(error){room.say(error.message)}finally{t.open.disabled=false}
     });
     t.swap=button('','Switch between the steps and the terminal of '+agent.name,()=>{t.view=t.view==='terminal'?'steps':'terminal';head(t);feed(t);t.screen?.focus()});
-    t.end=button('End','End the terminal of '+agent.name,async()=>{
-      if(!t.end.dataset.sure){t.end.dataset.sure='1';t.end.textContent='End terminal?';setTimeout(()=>{delete t.end.dataset.sure;t.end.textContent='End'},4000);return}
-      t.end.disabled=true;
-      try{await api(path(t.screen.id)+'/stop',{method:'POST',body:JSON.stringify({requestId:crypto.randomUUID()})});await load()}
-      catch(error){room.say(error.message)}finally{t.end.disabled=false}
-    });
+    t.end=terminalEndButton(agent.name,()=>t.screen.id,load,text=>room.say(text));
     t.grow=button('Enlarge','Show only '+agent.name+', or all agents again',()=>{big=big===t.id?null:t.id;arrange()});
     t.feed.onscroll=()=>{t.follow=t.feed.scrollHeight-t.feed.scrollTop-t.feed.clientHeight<40};
     append(t.root,append(node('div',null,'row tilehead'),agent.avatar(),append(node('div',null,'grow'),node('strong',agent.name),t.status),t.open,t.swap,t.end,t.grow),t.feed,t.host);
@@ -118,8 +131,7 @@ function livePanes(room){
   }
   function arrange(){
     if(big&&!tiles.has(big))big=null;
-    const count=big?1:tiles.size,fits=Math.max(1,Math.floor((root.clientWidth||1000)/330));
-    root.style.setProperty('--columns',Math.min(fits,count<4?Math.max(count,1):Math.ceil(count/2)));
+    tileColumns(root,big?1:tiles.size);
     tiles.forEach(t=>{t.root.hidden=Boolean(big)&&big!==t.id;head(t)});
   }
   function update(){

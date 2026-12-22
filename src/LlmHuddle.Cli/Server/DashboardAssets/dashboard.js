@@ -12,7 +12,7 @@ $('skip').onclick=event=>{event.preventDefault();$('main').focus()};
 const notice=message=>{$('notice').textContent=message||''};
 function empty(parent,text){parent.append(node('div',text,'empty'))}
 async function api(path,options={}){const response=await fetch('/api/operator'+path,{...options,cache:'no-store',credentials:'same-origin',headers:{...desktopHeaders,'Content-Type':'application/json',...(options.headers||{})}});if(!response.ok){let message='Request failed ('+response.status+').';try{const body=await response.json();message=body.error||message}catch{}if(response.status===401){showSignedOut();throw new Error('Your sign-in session has ended. Sign in again with your Dashboard password.')}if(response.status===409&&path.endsWith('/decision'))message+=' Refresh the conversation and review its current terms before deciding.';throw new Error(message)}return response.json()}
-function showSignedOut(){workspaceStopRefresh();planningRefreshCleanup();managedPaneCleanup();signedIn=false;routeVersion++;$('dashboard-password').value='';$('remember-browser').checked=false;$('workspace').hidden=true;$('unlock').hidden=false;$('unlock-form').hidden=false;$('password-setup').hidden=true;$('setup-status').textContent='Sign in to continue.';$('lock').hidden=true;$('projects').replaceChildren();view.replaceChildren();$('operator-identity').textContent='';$('operator-identity').hidden=true;$('dashboard-password').focus()}
+function showSignedOut(){if(studioEnabled)frameClose();workspaceStopRefresh();planningRefreshCleanup();managedPaneCleanup();signedIn=false;routeVersion++;$('dashboard-password').value='';$('remember-browser').checked=false;$('workspace').hidden=true;$('unlock').hidden=false;$('unlock-form').hidden=false;$('password-setup').hidden=true;$('setup-status').textContent='Sign in to continue.';$('lock').hidden=true;$('projects').replaceChildren();view.replaceChildren();$('operator-identity').textContent='';$('operator-identity').hidden=true;$('dashboard-password').focus()}
 let studioEnabled=false, studioOwner="";
 async function enterWorkspace(){signedIn=true;const status=await api('/status');studioEnabled=Boolean(status.studio)&&typeof studioPage==='function';studioOwner=status.operatorUserId;$('operator-identity').hidden=localDesktop;$('operator-identity').textContent=localDesktop?'':'Password session: '+status.operatorUserId;$('unlock').hidden=true;$('workspace').hidden=false;$('lock').hidden=localDesktop;notice('');await loadProjects(0);await renderRoute();workspaceStartRefresh()}
 async function checkSetup(){try{const session=await fetch('/api/dashboard/status',{headers:desktopHeaders,cache:'no-store',credentials:'same-origin'});if(!session.ok)throw new Error('Could not open the dashboard. Refresh to try again.');const state=await session.json();localDesktop=state.localDesktop===true;if(state.authenticated){await enterWorkspace();return}$('unlock').hidden=false;const response=await fetch('/api/dashboard/setup',{cache:'no-store',credentials:'same-origin'});if(!response.ok)throw new Error('Dashboard setup could not be checked. Refresh or check that the local server is running.');const setup=await response.json();$('setup-status').textContent=setup.configured?'Your Dashboard password is ready. Sign in below.':'Choose or generate a password to get started.';$('unlock-form').hidden=!setup.configured;$('password-setup').hidden=setup.configured;if(setup.configured)$('dashboard-password').focus()}catch(error){notice(error.message)}}
@@ -47,8 +47,7 @@ async function overviewPage(version) {
   view.append(heading('Workspace overview','Create or open a project below — multi-model threads live inside each project.'));
   const actions=node('div',undefined,'page-actions'),newProject=node('a','+ New project','button-link primary-link');
   newProject.href='#new-project';newProject.title='Create a project for a local codebase folder and connect Claude, Gemini / Antigravity, or Codex.';
-  const linkChats=node('a','Link existing chats','button-link');linkChats.href='#link-sessions';linkChats.hidden=!studioEnabled;
-  append(actions,newProject,linkChats);view.append(actions);
+  append(actions,newProject);view.append(actions);
   const columns=node('div',undefined,'overview-columns');
   const projectSection=node('section'), projectList=node('div',undefined,'project-list');
   append(projectSection,append(node('div',undefined,'field-heading-row'),node('h3','Projects'),infoTip('Open any project to view its multi-model threads, start a new thread, or configure folder & approval settings.')),projectList);
@@ -72,11 +71,21 @@ async function overviewPage(version) {
 }
 function gettingAround(){const guide=node('section',undefined,'grid');append(guide,append(node('div',undefined,'card guide'),node('h3','Read a shared transcript'),node('p','Choose a project in the sidebar, then open its conversation. The timeline records terms, comments, participant acceptance and human decisions.')),append(node('div',undefined,'card guide'),node('h3','Choose how agents may collaborate'),node('p','Approve once for the displayed revision, approve the pair for this project, or allow the pair across this workspace until revoked.'),node('p','Deny applies to one invitation. Revoke withdraws permission in the scope you select. Both participants must agree on the terms before work starts.','help')));return guide}
 async function inboxPage(version){append(view,heading('Project invitations','Review invitations from your agents. Open a project thread to approve its plan.'));const filterLabel=node('label','Show'),filter=node('select');[['pending','Needs my approval'],['all','All invitations and permission history']].forEach(([value,text])=>{const option=node('option',text);option.value=value;filter.append(option)});filterLabel.append(filter);const list=node('div');append(view,filterLabel,list);let generation=0;async function load(offset,reset){const currentGeneration=reset?++generation:generation;if(reset)list.replaceChildren();const result=await api('/approval-inbox?offset='+offset+'&limit=20&pendingOnly='+(filter.value==='pending'));if(version!==routeVersion||currentGeneration!==generation)return;result.items.forEach(item=>{const i=item.invitation,p=item.project,card=node('section',undefined,'card');append(card,node('h3',i.inviterAgentId+' → '+i.inviteeAgentId),node('span',item.statusLabel,'tag'),node('p',i.terms.work),append(node('div',undefined,'grid'),field('Project',p.name+(p.branch?' · '+p.branch:'')),field('Human authorization',item.humanAuthorization),field('Participant agreement',item.participantAgreement),field('Requesting user (claimed)',i.requestedByUserId),field('Created by agent',p.creatorAgentId),field('Current terms','Revision '+i.revision+' · '+p.kind)));if(!item.requesterMatchesOperator)card.append(node('p','This invitation names another requesting user. You can read it here; only its matching local user can decide.','help'));const reference=hostReference(item.reportedHostChat);if(reference)card.append(reference);const action=node('a',item.needsHumanApproval&&item.requesterMatchesOperator?'Review terms & decide':'Read conversation & permissions');action.href=fragment('project',p.projectId,'conversation',i.invitationId);card.append(action);list.append(card)});if(!result.items.length&&offset===0)empty(list,filter.value==='pending'?'No invitations need your approval. Choose All invitations to see approved, waiting, denied or revoked conversations. Agents can send a new invitation when you ask them to collaborate.':'No shared invitations yet.');if(result.nextOffset!=null){const more=node('button','More invitations');more.onclick=()=>{more.remove();load(result.nextOffset,false).catch(e=>notice(e.message))};list.append(more)}}filter.onchange=()=>load(0,true).catch(e=>notice(e.message));await load(0,true);if(version===routeVersion)view.append(gettingAround())}
-function heading(title,subtitle,refreshPage=renderRoute){const top=node('div',undefined,'section-top');const titles=node('div');titles.append(node('h2',title));if(subtitle)titles.append(node('p',subtitle,'muted'));top.append(titles);if(refreshPage){const refresh=node('button','Refresh');refresh.onclick=async()=>{try{await workspaceRefreshProjects(true);await refreshPage()}catch(error){notice(error.message)}};top.append(refresh)}return top}
+function heading(title,subtitle,refreshPage=renderRoute){const top=node('div',undefined,'section-top');const titles=node('div');if(studioEnabled&&title)titles.append(pageCrumb());titles.append(node('h2',title));if(subtitle)titles.append(node('p',subtitle,'muted'));top.append(titles);if(refreshPage){const refresh=node('button','Refresh');refresh.onclick=async()=>{try{await workspaceRefreshProjects(true);await refreshPage()}catch(error){notice(error.message)}};refresh.hidden=studioEnabled;top.append(refresh)}return top}
+// Where a page belongs: its project, or the workspace.
+function pageCrumb(){
+  const [area,projectId,part]=location.hash.slice(1).split('/').map(decodeURIComponent),project=area==='project'&&(workspaceProjectItems.find(p=>p.projectId===projectId)||frameData.index?.projects.find(p=>p.projectId===projectId));
+  const crumb=node('p',project?undefined:'Workspace','page-crumb');
+  if(project){const link=node('a',project.name);link.href=projectHome(projectId);crumb.append(link)}
+  return crumb;
+}
+const agentPicture=item=>studioEnabled?frameAvatar(item.agentId||item.host,item,true):null;
 function hostReference(reference){if(!reference)return null;const n=node('div',undefined,'host');append(n,node('strong','Reported host reference (unverified)'),node('div',(reference.host||'Host')+' · '+(reference.chatId||'No chat ID')));if(reference.url){let url;try{url=new URL(reference.url)}catch{}if(url&&['https:','http:'].includes(url.protocol)){const a=node('a',reference.url);a.href=url.href;a.target='_blank';a.rel='noopener noreferrer';n.append(a)}else n.append(node('code',reference.url))}return n}
 function agentName(id) {
   if (!id) return '';
   const raw = String(id), lower = raw.toLowerCase();
+  const elsewhere = frameData.catalog.find(a => a.agentId === raw && a.computer);
+  if (elsewhere) return elsewhere.displayName;
   const known = {
     codex: 'Codex',
     carbon: 'Carbon',
@@ -129,20 +138,37 @@ function eventCard(event,projectId,invitationId) {
   if(reference) article.append(reference);
   return article;
 }
+async function projectSettingsPage(project,version) {
+  const top=heading('Project settings',project.description||'',null),actions=node('div',undefined,'page-actions');
+  const start=node('a','+ New thread','button-link'),open=node('a','Open conversations','button-link primary-link');
+  start.href=fragment('project',project.projectId,'start-huddle');open.href=projectHome(project.projectId);
+  top.append(append(actions,start,open));
+  const team=node('div'),left=node('div'),right=node('div'),computers=node('div',undefined,'hu'),threads=node('div'),settings=node('div'),hostLinks=node('div');
+  append(view,top,team,append(node('div',undefined,'settings-columns'),append(left,threads,settings,hostLinks),append(right,computers)));
+  const chats=append(node('div',undefined,'hu'),append(node('section',undefined,'info'),node('h2','Existing chats'),node('p','Continue chats from Codex, Claude or Gemini in this project. The originals stay as they are.')));
+  const linkChats=node('a','Link chats','log');linkChats.href=fragment('project',project.projectId,'link-sessions');chats.children[0].append(linkChats);
+  const trash=append(node('div',undefined,'hu'),append(node('section',undefined,'info'),node('h2','Trash'),node('p','Moves the project and its threads to Trash. Your files and original chats stay where they are.')));
+  const remove=trashButton(project.projectId,null,project.name);remove.className='log';trash.children[0].append(remove);
+  append(right,chats,trash);
+  function refreshProjectLinks(){const links=node('div');hostLinks.replaceChildren(links);nativeProjectStartupLinks(project.projectId,version,links)}
+  refreshProjectLinks();
+  renderProjectAccess(project,version,settings,refreshProjectLinks).catch(error=>notice(error.message));
+  renderProjectPlanningHuddles(project.projectId,version,threads).catch(error=>notice(error.message));
+  await teamCards(project,version,team,computers);
+}
 async function projectPage(projectId,version) {
   const base='/projects/'+encodeURIComponent(projectId);
   const project=await api(base);
   if(version!==routeVersion)return;
+  if(studioEnabled)return projectSettingsPage(project,version);
   const top=heading(project.name,project.description||'');
   const actions=node('div',undefined,'page-actions');
   const start=node('a','New thread','button-link primary-link');
   start.href=fragment('project',projectId,'start-huddle');
-  const open=node('a','Open conversations','button-link primary-link');open.href=projectHome(projectId);open.hidden=!studioEnabled;
-  if(studioEnabled)start.className='button-link';
-  append(actions,open,start,top.children[1],trashButton(projectId,null,project.name));top.append(actions);
+  append(actions,start,top.children[1],trashButton(projectId,null,project.name));top.append(actions);
   const pending=node('section'),history=node('details'),settings=node('div'),huddles=node('div'),team=node('div');
   pending.hidden=history.hidden=true;
-  append(view,node('p',studioEnabled?'Project settings':'Project','page-kind'),top,pending,team,huddles,settings,history);
+  append(view,node('p','Project','page-kind'),top,pending,team,huddles,settings,history);
   const hostLinks=node('div');top.append(hostLinks);
   function refreshProjectLinks(){
     const links=node('div');hostLinks.replaceChildren(links);
@@ -241,9 +267,8 @@ function trashButton(project,thread,title){
 }
 async function trashPage(version){
   const result=await api('/trash');if(version!==routeVersion)return;
-  view.append(heading('Trash · Archived projects & threads','Holds both deleted projects and individual deleted threads. Your local code files, Git branches, and host app chats are never deleted.'));
-  const explainer=node('p','Restoring a project brings back the project and its threads; restoring a single thread puts its full planning and review history back under its project (previous work stays stopped until you start a new thread).','help');
-  view.append(explainer);
+  view.append(heading('Trash','Projects and threads you moved here. Your files, Git branches and original chats are never deleted.'));
+  view.append(node('p','Restore a project to get all its threads back. Stopped work stays stopped until you start a new thread.','help'));
   if(!result.items.length){empty(view,'Trash is empty.');return}
   for(const item of result.items){
     const row=node('section',undefined,'conversation-row'),label=node('div'),restore=node('button','Restore '+(item.threadId?'thread':'project'));
@@ -261,6 +286,6 @@ $('nav-start-huddle').href=parts[0]==='project'&&parts[1]?fragment('project',par
 const selected=parts[0]==='project'&&parts[1]?fragment('project',parts[1]):parts[0]==='new-project'?'#new-project':parts[0]==='start-huddle'?'#start-huddle':parts[0]==='connect-chats'?'#connect-chats':parts[0]==='sessions'?'#sessions':parts[0]==='inbox'?'#inbox':parts[0]==='trash'?'#trash':'#home';
 for(const link of $('workspace').querySelectorAll('aside a.nav-link')){
   if(link.getAttribute('href')===selected)link.setAttribute('aria-current','page');else link.removeAttribute('aria-current');
-}workspaceUpdateSidebar();if(studioEnabled && (!parts[0] || parts[0]==='studio'))await studioPage(version,parts[1],parts[2]);else if(parts[0]==='project'&&parts[1]){if(parts[2]==='start-huddle')await startPlanningHuddlePage(parts[1],version);else if(parts[2]==='huddle'&&parts[3]&&['work','update'].includes(parts[4])&&parts[5])await planningHuddlePage(parts[1],parts[3],version,parts[5],parts[4]==='update');else if(parts[2]==='huddle'&&parts[3]&&studioEnabled&&!parts[4])await studioPage(version,parts[1],parts[3]);else if(parts[2]==='huddle'&&parts[3])await planningHuddlePage(parts[1],parts[3],version);else if(parts[2]==='connect-chats')await connectChatsPage(parts[1],version);else if(parts[2]==='link-sessions')await linkSessionsPage(parts[1],version);else if(parts[2]==='chat-connection'&&parts[3])await chatConnectionPage(parts[1],parts[3],version);else if(parts[2]==='conversation'&&parts[3])await conversationPage(parts[1],parts[3],parts[4]==='event'?parts[5]:null,version);else await projectPage(parts[1],version)}else if(parts[0]==='trash')await trashPage(version);else if(parts[0]==='new-project')await newNativeProjectPage(version);else if(parts[0]==='start-huddle')await startPlanningHuddlePage(null,version);else if(parts[0]==='connect-chats')await connectedChatsProjectPickerPage(version);else if(parts[0]==='link-sessions')await linkSessionsPage(null,version);else if(parts[0]==='sessions')await managedSessionsPage(version,parts[1],parts[2]==='compare'?parts[3]:null);else if(parts[0]==='workspace'){location.replace('#home');return}else if(parts[0]==='inbox')await inboxPage(version);else await overviewPage(version)}catch(error){if(version===routeVersion)notice(error.message)}}
+}workspaceUpdateSidebar();if(studioEnabled)frameOpen(!parts[0]||parts[0]==='studio'||parts[0]==='project'&&parts[2]==='huddle'&&parts[3]&&!parts[4]);if(studioEnabled && (!parts[0] || parts[0]==='studio'))await studioPage(version,parts[1],parts[2]);else if(parts[0]==='project'&&parts[1]){if(parts[2]==='start-huddle')await startPlanningHuddlePage(parts[1],version);else if(parts[2]==='huddle'&&parts[3]&&['work','update'].includes(parts[4])&&parts[5])await planningHuddlePage(parts[1],parts[3],version,parts[5],parts[4]==='update');else if(parts[2]==='huddle'&&parts[3]&&studioEnabled&&!parts[4])await studioPage(version,parts[1],parts[3]);else if(parts[2]==='huddle'&&parts[3])await planningHuddlePage(parts[1],parts[3],version);else if(parts[2]==='connect-chats')await connectChatsPage(parts[1],version);else if(parts[2]==='link-sessions')await linkSessionsPage(parts[1],version);else if(parts[2]==='chat-connection'&&parts[3])await chatConnectionPage(parts[1],parts[3],version);else if(parts[2]==='conversation'&&parts[3])await conversationPage(parts[1],parts[3],parts[4]==='event'?parts[5]:null,version);else await projectPage(parts[1],version)}else if(parts[0]==='trash')await trashPage(version);else if(parts[0]==='new-project')await newNativeProjectPage(version);else if(parts[0]==='start-huddle')await startPlanningHuddlePage(null,version);else if(parts[0]==='connect-chats')await connectedChatsProjectPickerPage(version);else if(parts[0]==='link-sessions')await linkSessionsPage(null,version);else if(parts[0]==='sessions'&&studioEnabled)await terminalsPage(version,parts[1]);else if(parts[0]==='sessions')await managedSessionsPage(version,parts[1],parts[2]==='compare'?parts[3]:null);else if(parts[0]==='workspace'){location.replace('#home');return}else if(parts[0]==='inbox')await inboxPage(version);else if(studioEnabled)await homePage(version);else await overviewPage(version)}catch(error){if(version===routeVersion)notice(error.message)}}
 window.addEventListener('hashchange',()=>renderRoute());
 if(dashboardSetupTicket)showOwnerSetup();else checkSetup();

@@ -3,10 +3,11 @@
 // All transcript, provider and operator text goes through textContent.
 async function studioPage(version, projectId, huddleId) {
   const root=$('studio-template').content.firstElementChild.cloneNode(true);
-  view.append(root);
+  view.append(root);document.body.classList.remove('framed');
   const el=selector=>root.querySelector(selector);
+  const rails=createRail(()=>{if(innerWidth<=940)drawer('menu')});el('.shell').prepend(rails.root);
   const shell=el('.shell'), pane=el('.bodypane'), composer=el('.composer'), input=el('.composer textarea'),
-    to=el('select'), send=el('.send'), search=el('.search input'), feedback=el('.feedback');
+    to=el('select'), send=el('.send'), feedback=el('.feedback');
   const box=(cls,...children)=>append(node('div',null,cls),...children);
   const label=(title,cls)=>node('span',title,cls);
   const small=(text,cls)=>node('small',text,cls);
@@ -14,40 +15,8 @@ async function studioPage(version, projectId, huddleId) {
     const b=node('button',title,cls);b.type='button';b.onclick=action;return b;
   };
   const link=(title,href,cls='link')=>{const a=node('a',title,cls);a.href=href;return a};
-  const svgPaths={
-    search:'M18 10a8 8 0 1 1-16 0 8 8 0 0 1 16 0M16 16l6 6',
-    settings:'M3 7h3m5 0h10M3 17h10m5 0h3M6 4h5v6H6zM13 14h5v6h-5z',
-    plus:'M5 12h14M12 5v14',menu:'M3 5h18M3 12h18M3 19h18',
-    folder:'M2 5h8l2 3h10v12H2z',exit:'M10 4H3v16h7m5-13 5 5-5 5M8 12h12',
-    plug:'M6 8h12v3a6 6 0 0 1-12 0zM9 8V3m6 5V3m-3 14v5',
-    send:'M12 20V4m-7 7 7-7 7 7',chat:'M3 4h18v13H9l-6 4z',
-    flow:'M3 3h6v6H3zM15 15h6v6h-6zM6 9v9h9M9 6h9v4',
-    book:'M4 20V5q0-2 2-2h14v18H6q-4 0-1-4h15',
-    git:'M6 3v14m0 0c0-6 12 0 12-10M9 19a3 3 0 1 1-6 0 3 3 0 0 1 6 0M21 5a3 3 0 1 1-6 0 3 3 0 0 1 6 0',
-    panes:'M3 4h8v16H3zM13 4h8v7h-8zM13 13h8v7h-8z',
-    costs:'M3 3v18h18M8 16v-4m5 4V6m5 10V9',arrow:'M3 12h18m-6-6 6 6-6 6'
-  };
-  function icon(key){
-    const svg=tag=>document.createElementNS('http://www.w3.org/2000/svg',tag);
-    const image=svg('svg');image.setAttribute('aria-hidden','true');image.setAttribute('viewBox','0 0 24 24');
-    if(key==='slack'||key==='drive'){
-      const paths=key==='slack'?
-        [['#36c5f0','M4 10h5M9 5v.1'],['#2eb67d','M14 4v5M19 9h.1'],['#ecb22e','M20 14h-5M15 19v.1'],['#e01e5a','M10 20v-5M5 15h.1']]:
-        [['#34a853','M4 17 11 5'],['#fbbc04','M13 5 20 17'],['#4285f4','M5 19h14']];
-      for(const [color,d] of paths){
-        const path=svg('path');path.setAttribute('d',d);path.setAttribute('stroke',color);path.setAttribute('stroke-linecap','round');
-        path.setAttribute('stroke-width','4.4');image.append(path);
-      }
-    }else if(Object.hasOwn(svgPaths,key)){
-      const path=svg('path');path.setAttribute('d',svgPaths[key]);path.setAttribute('fill','none');
-      path.setAttribute('stroke','currentColor');path.setAttribute('stroke-width','1.75');
-      path.setAttribute('stroke-linecap','round');path.setAttribute('stroke-linejoin','round');image.append(path);
-    }else{
-      const use=svg('use');use.setAttribute('href','#huc-'+key);image.append(use);
-    }
-    return image;
-  }
-  root.querySelectorAll('[data-icon]').forEach(n=>n.append(icon(n.dataset.icon)));
+  const icon=frameIcon;
+  el('.main').querySelectorAll('[data-icon]').forEach(n=>n.append(icon(n.dataset.icon)));
   const current=()=>version===routeVersion&&signedIn&&root.isConnected;
   const roomPath=(p,id)=>'/projects/'+encodeURIComponent(p)+'/huddles/'+encodeURIComponent(id);
   const roomLink=t=>fragment('project',t.projectId,'huddle',t.huddleId);
@@ -66,49 +35,24 @@ async function studioPage(version, projectId, huddleId) {
   const chatAgent=id=>chatStatus.find(d=>d.agentId===id);
   const events=()=>snapshot?.events||[];
   const validTargets=e=>data(e).mentions||[];
-  function avatar(id,mini=false){
-    const host=planningNativeHostId(catalog.find(a=>a.agentId===id)||{agentId:id});
-    const key=host==='antigravity'||host==='agy'?'gemini':host;
-    const known=['codex','gemini','claude'].includes(key);
-    return append(label('', 'unit '+(mini?'mini ':'')+(known?key:'')),known?icon(key):name(id).slice(0,1));
-  }
+  const avatar=(id,mini=false)=>frameAvatar(id,catalog.find(a=>a.agentId===id),mini,name(id));
   function drawer(mode=''){
     shell.className='shell '+(tab==='Live'?'wide ':'')+mode;el('.shade').hidden=!mode;
   }
   el('.drawer').onclick=()=>drawer('menu');
   el('.showPlan').onclick=()=>drawer('review');
   el('.shade').onclick=()=>drawer();
-  el('.logout').hidden=localDesktop;el('.logout').onclick=()=>$('lock').click();
-  el('.identity').textContent=studioOwner;el('.portrait').textContent=studioOwner.slice(0,1).toUpperCase();
   const resize=()=>{if(innerWidth>940||innerWidth>720&&shell.classList.contains('review'))drawer()};
   window.addEventListener('resize',resize);
   el('.tools').onclick=()=>switchTab('Plugins');
-  function searchRooms(){
-    const term=search.value.toLowerCase(), results=el('.matches');
-    const rows=[];
-    for(const t of index.threads){
-      const title=projectName(t.projectId)+' / '+t.name;
-      if(title.toLowerCase().includes(term))rows.push(append(link(t.name,roomLink(t),'plug'),small(projectName(t.projectId))));
-    }
-    for(const p of index.projects)if(p.name.toLowerCase().includes(term))rows.push(link(p.name,projectHome(p.projectId),'plug'));
-    results.replaceChildren(...(rows.length?rows:[link('＋ Create a project','#new-project','plug')]));
-  }
-  search.oninput=search.onfocus=()=>{if(index)searchRooms()};
-  search.onkeydown=e=>{if(e.key==='Enter')el('.matches a')?.click()};
-  root.addEventListener('focusout',e=>{if(!e.relatedTarget?.closest('.search,.matches'))el('.matches').replaceChildren()});
-  function keydown(e){
-    if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='k'){
-      e.preventDefault();if(innerWidth<=940)drawer('menu');search.focus();search.select();
-    }
-    if(e.key==='Escape'){drawer();search.blur();el('.matches').replaceChildren()}
-  }
+  const keydown=e=>{if(e.key==='Escape')drawer()};
   window.addEventListener('keydown',keydown);
   const resume=()=>{if(!document.hidden)refresh(true)};
   document.addEventListener('visibilitychange',resume);
   window.addEventListener('online',resume);
   const endLive=()=>{live?.dispose();live=null;pane.classList.remove('livepane')};
   planningRefreshCleanup=()=>{
-    endLive();clearTimeout(timer);window.removeEventListener('keydown',keydown);window.removeEventListener('resize',resize);
+    endLive();rails.dispose();clearTimeout(timer);window.removeEventListener('keydown',keydown);window.removeEventListener('resize',resize);
     window.removeEventListener('online',resume);document.removeEventListener('visibilitychange',resume);
   };
   for(const [title,key] of tabs){
@@ -121,61 +65,36 @@ async function studioPage(version, projectId, huddleId) {
     if(tab==='Usage')refresh(true);
   }
   function rail(){
-    const roster=h?.participants||catalog;
-    el('.count').textContent=roster.length;
+    const opening=h?null:index.threads.find(t=>t.huddleId===huddleId);
     const settings=h&&!isChat()?roomLink(h)+'/settings':project?fragment('project',project.projectId):'#new-project';
-    el('.settings').href=el('.config').href=settings;
+    el('.main .settings').href=settings;
     el('.where').textContent=project?.name||'Local workspace';
     el('.where').href=project?projectHome(project.projectId):'#home';
     el('.rev').textContent=isChat()?'Chat':h?'Revision '+h.revision:'Overview';
     el('.new').href=project?fragment('project',project.projectId,'start-huddle'):'#new-project';
-    el('h1').textContent=h?h.title||threadExcerpt(h.goal,95)||'Project thread':project?'Start a conversation':'Bring your agents together';
+    el('h1').textContent=h?h.title||threadExcerpt(h.goal,95)||'Project thread':huddleId?opening?.name||'':project?'Start a conversation':'Bring your agents together';
     el('h1').title=h?.goal||'';
-    // The current project's open threads, General first.
-    const own=project?index.threads.filter(t=>t.projectId===project.projectId&&(t.huddleId===huddleId||!['Stopped','Expired'].includes(t.state))):[];
-    own.sort((a,b)=>Number(Boolean(b.isDefault))-Number(Boolean(a.isDefault)));
-    const rooms=own.slice(0,12).map(t=>{
-      const a=link('',roomLink(t),'plug thread');if(t.huddleId===huddleId)a.setAttribute('aria-current','page');
-      return append(a,icon(t.kind==='chat'?'chat':'flow'),label(t.name,'grow'),small(t.kind==='chat'?'':planningStateLabel(t.state)));
-    });
-    // Every project is one click away. The open one shows its threads.
-    const shown=index.projects.filter((p,i)=>i<8||p===project), more=index.projects.length-shown.length;
-    el('.selection').replaceChildren(...shown.flatMap(p=>{
-      const open=append(link('',projectHome(p.projectId),p===project?'project':'plug'),icon('folder'),label(p.name,'grow'));open.title='Open '+p.name;
-      if(p!==project)return [open];
-      open.setAttribute('aria-current','true');
-      const gear=append(link('',fragment('project',p.projectId),'gear'),icon('settings'));gear.title='Project settings';gear.setAttribute('aria-label','Settings of '+p.name);
-      return [box('row',open,gear),...rooms];
-    }),...(more?[append(link('','#home','plug'),icon('folder'),label(more+' more projects'))]:[]),
-      ...(index.projects.length?[]:[append(link('','#new-project','project'),icon('folder'),append(label('Create project','grow'),small('Choose a working folder')))]));
-    el('.roster').replaceChildren(...roster.map(p=>{
-      const id=p.agentId, info=catalog.find(a=>a.agentId===id), route=snapshot?.planningRoutes?.find(r=>r.agentId===id);
-      const state=isChat()?chatAgent(id)||{status:'waiting-for-host',detail:''}:null;
-      const ready=state?!teamProblem(state):route?.ready||(!h&&info?.listening);
-      const status=state?teamStatusLabel(state.status):ready?(route?.mode==='managed-cli'?'Managed CLI':'Listening'):info?.metered?'Metered API':info?.registered?'Registered':info?.canLaunch?'CLI installed':'Setup needed';
-      const b=button(null,()=>{if(h){setReply(null);switchTab('Conversation',id);to.value=id;draftChanged()}else location.hash=settings},'agent');
-      b.setAttribute('aria-pressed',String(filter===id));
-      b.title='@'+id+' · '+(state?state.detail||status:route?.lastDelivery?planningDeliveryLabel(route.lastDelivery):status);
-      return append(b,avatar(id),append(label(name(id),'grow'),small((id===h?.leaderAgentId?'Lead · ':'')+status)),label('','signal '+(ready?'':'off')));
-    }));
-    el('.providers').replaceChildren(...index.plugins.map(p=>{
-      const b=button(null,()=>{switchTab('Plugins');el('[data-provider="'+p.name+'"]').scrollIntoView({block:'nearest'})},'plug');
-      return append(b,icon(p.name.toLowerCase()),label(p.name,'grow'),small(p.configured?'Configured':'Set up',p.configured?'good':''));
-    }),...links.map(p=>{
-      const b=button(null,()=>{switchTab('Plugins');el('[data-provider="'+p.name+'"]').scrollIntoView({block:'nearest'})},'plug');
-      return append(b,icon(p.name.toLowerCase()),
-        label(p.name==='Slack'?'Slack':'Google Drive','grow'),small(p.connected?'Connected':p.configured?'Connect':'Set up',p.connected?'good':''));
-    }),append(link('', '#sessions','plug'),icon('chat'),label('Agent terminals')),
-      append(link('', '#home','plug'),icon('folder'),label('All projects')));
+    const people=h?h.participants:opening?(opening.agentIds||[]).map(agentId=>({agentId})):catalog.filter(a=>!a.metered&&(a.registered||a.canLaunch)&&agentInProject(a,project?.projectId));
+    rails.update({project,huddleId,at:'',settings:project?fragment('project',project.projectId):null,plugin:key=>{switchTab('Plugins');el('[data-provider="'+key+'"]')?.scrollIntoView({block:'nearest'})},
+      roster:people.map(p=>{
+        const id=p.agentId, info=catalog.find(a=>a.agentId===id), route=snapshot?.planningRoutes?.find(r=>r.agentId===id);
+        const state=isChat()?chatAgent(id)||{status:'waiting-for-host',detail:''}:null;
+        const ready=state?!teamProblem(state):route?.ready||(!h&&(info?.listening||info?.canLaunch));
+        const status=state?teamStatusLabel(state.status):route?.ready?(route.mode==='managed-cli'?'Ready':'Listening'):info?.metered?'Metered API':h?(info?.registered?'Registered':'Setup needed'):info?.canLaunch?'Installed':'Registered';
+        return {id,info,name:name(id),ready,pressed:filter===id,
+          note:(id===h?.leaderAgentId?'Lead · ':'')+status+(info?.computer?' · '+info.computer:''),
+          title:'@'+id+' · '+(state?state.detail||status:route?.lastDelivery?planningDeliveryLabel(route.lastDelivery):status),
+          action:()=>{if(h){setReply(null);switchTab('Conversation',id);to.value=id;draftChanged()}else location.hash=settings}};
+      })});
   }
 
   // One question to the project's General thread. Agents that are not in the project yet join it.
   function askCard(){
     const text=node('textarea');text.rows=3;text.maxLength=8000;text.placeholder='Ask anything about the project…';text.setAttribute('aria-label','Question');
     const card=box('info',node('h2','Ask your agents'),node('p','The agents you choose answer straight away in the General thread of '+(project?.name||'this workspace')+'. They read files but change nothing.'),text);
-    const checks=catalog.filter(a=>!a.metered&&TEAM_HOSTS.includes(teamAgent(a).host)).map(a=>{
+    const checks=catalog.filter(a=>!a.metered&&TEAM_HOSTS.includes(teamAgent(a).host)&&agentInProject(a,project?.projectId)).map(a=>{
       const check=node('input');check.type='checkbox';check.value=a.agentId;check.checked=Boolean(a.registered||a.canLaunch);
-      card.append(append(node('label',null,'option'),check,avatar(a.agentId,true),label(name(a.agentId),'grow'),small(a.canLaunch||a.registered?'':'Not installed')));
+      card.append(append(node('label',null,'option'),check,avatar(a.agentId,true),label(name(a.agentId),'grow'),small(a.computer?'On '+a.computer:a.canLaunch||a.registered?'':'Not installed')));
       return {check,agent:a};
     });
     const status=small('','amber'),send=button('Ask',ask,'primary');
@@ -204,7 +123,7 @@ async function studioPage(version, projectId, huddleId) {
   function welcome(){
     if(startPanel&&startProject===project?.projectId)return startPanel;
     startProject=project?.projectId;
-    const choices=catalog.filter(a=>!a.metered);
+    const choices=catalog.filter(a=>!a.metered&&agentInProject(a,project?.projectId));
     const goal=node('textarea');goal.rows=3;goal.maxLength=8000;goal.placeholder='What should the team work on?';
     goal.setAttribute('aria-label','Thread goal');
     const card=box('info',node('h2','Start a planning thread'),node('p',project?'Plan in '+project.name+' with two to eight participants.':'Use this local workspace or create a project with a different folder.'),goal,
@@ -257,7 +176,7 @@ async function studioPage(version, projectId, huddleId) {
     if(!h.isDefault)panel.append(trashButton(h.projectId,h.huddleId,h.title));
     function edit(){
       editing=true;const status=small('','amber'),requestId=crypto.randomUUID();
-      const checks=catalog.filter(a=>here.includes(a.agentId)||!a.metered&&TEAM_HOSTS.includes(teamAgent(a).host)).map(a=>{
+      const checks=catalog.filter(a=>here.includes(a.agentId)||!a.metered&&TEAM_HOSTS.includes(teamAgent(a).host)&&agentInProject(a,h.projectId)).map(a=>{
         const check=node('input');check.type='checkbox';check.value=a.agentId;check.checked=here.includes(a.agentId);return {check,agent:a};
       });
       const finish=()=>{editing=false;lastPlan='';refresh(true)};
@@ -623,7 +542,7 @@ async function studioPage(version, projectId, huddleId) {
       endLive();
       live=livePanes({projectId:h.projectId,huddleId:h.huddleId,closed,refresh:()=>refresh(true),say:text=>{feedback.textContent=text},title:()=>project?.name||'Huddle',
         lastMessage:id=>threadExcerpt(events().findLast(e=>e.actorId===id&&e.actorKind==='Agent'&&e.message)?.message,600),
-        agents:()=>h.participants.map(p=>({id:p.agentId,name:name(p.agentId),host:catalog.find(a=>a.agentId===p.agentId)?.managedProviderId||planningNativeHostId({agentId:p.agentId}),avatar:()=>avatar(p.agentId,true),
+        agents:()=>h.participants.map(p=>({id:p.agentId,name:name(p.agentId),computer:catalog.find(a=>a.agentId===p.agentId)?.computer,host:catalog.find(a=>a.agentId===p.agentId)?.managedProviderId||planningNativeHostId({agentId:p.agentId}),avatar:()=>avatar(p.agentId,true),
           status:isChat()?teamStatusLabel((chatAgent(p.agentId)||{status:'waiting-for-host'}).status):closed()?h.state:h.workAuthorized?'Work approved':p.acceptedRevision===h.revision?'Accepted the plan':p.role?'Proposed a role':'Planning'}))});
       pane.classList.add('livepane');pane.replaceChildren(live.root);lastPane='';
     }
@@ -727,7 +646,8 @@ async function studioPage(version, projectId, huddleId) {
         }
       }
       links=accounts.items;
-      index=next;catalog=people?.items||catalog;snapshot=value||snapshot;deliveries=historyData?.items||deliveries;chatStatus=statusData?.items||[];usage=used;
+      index=next;catalog=people?.items||catalog;Object.assign(frameData,{index,links,catalog});
+     snapshot=value||snapshot;deliveries=historyData?.items||deliveries;chatStatus=statusData?.items||[];usage=used;
       h=snapshot?.huddle;base=path;project=index.projects.find(p=>p.projectId===projectId)||index.projects[0];
       render();tick++;
       el('.live').classList.remove('amber');
@@ -746,5 +666,8 @@ async function studioPage(version, projectId, huddleId) {
       }
     }
   }
+  // The sidebar of another page can ask for the plugins.
+  if(frameStartTab){tab=frameStartTab;frameStartTab=null}
+  if(frameData.index){catalog=frameData.catalog;links=frameData.links;index=frameData.index;project=index.projects.find(p=>p.projectId===projectId);if(project&&huddleId)rail()}
   await refresh(true);
 }

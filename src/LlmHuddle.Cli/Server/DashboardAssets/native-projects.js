@@ -257,7 +257,7 @@ async function newNativeProjectPage(version) {
     participant.onchange=updatePlanning;
     participantLabel.append(participant);participantFields.append(participantLabel);
     check.type='checkbox';check.value=host;check.disabled=!capability.canBindFolder&&!capability.canCreateNativeProject;
-    append(label,check,node('span',displayLabel));
+    append(label,check,agentPicture({host,nativeHost:host}),node('span',displayLabel));
     append(titleWrap,label,vendorSpan);
     append(headRow,titleWrap,badges);
     mode.setAttribute('aria-label','Project context for '+shortName);

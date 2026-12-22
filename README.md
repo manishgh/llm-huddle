@@ -40,6 +40,7 @@ Leave that window open.
 | Continue chats I already have | [Link existing chats](docs/how-to.md#link-chats-you-already-have) into one project |
 | Have agents build something together | [Start a Work thread](docs/how-to.md#let-agents-do-the-work): they agree on a plan, you approve, they do it |
 | See what each agent is doing | [Watch agents tab](docs/how-to.md#watch-every-agent-live), with steps or a real terminal for each agent |
+| Use a server, DevPod or Kubernetes | [Add another computer](docs/how-to.md#use-other-computers); its agents join the same threads |
 | Keep costs down | [Usage tab and tips](docs/how-to.md#use-fewer-tokens) |
 
 ## Documents

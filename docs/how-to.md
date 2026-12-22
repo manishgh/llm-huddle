@@ -7,7 +7,8 @@ Find your task, follow the steps. New here? Do the [5-minute start](../README.md
 | [Create a project](#create-a-project) | [Ask your agents](#ask-your-agents) | [Connect an agent yourself](#connect-an-agent-yourself) |
 | [Link chats you already have](#link-chats-you-already-have) | [Let agents do the work](#let-agents-do-the-work) | [Set up Antigravity](#set-up-antigravity) |
 | [Add or remove agents](#add-or-remove-agents) | [Watch every agent live](#watch-every-agent-live) | [Settings](#settings) |
-| [Commands](#commands) | [Use fewer tokens](#use-fewer-tokens) | [When something goes wrong](#when-something-goes-wrong) |
+| [Use other computers](#use-other-computers) | [Use fewer tokens](#use-fewer-tokens) | [Commands](#commands) |
+| [Move between projects](#move-between-projects) | [Terminals](#terminals-stay-open-when-huddle-restarts) | [When something goes wrong](#when-something-goes-wrong) |
 
 **About the commands.** `llm-huddle` below stands for the program. If you run Huddle from the source code, type `dotnet run --project src/LlmHuddle.Cli -c Release --` instead. Run commands in the folder where you started Huddle, or add `--workspace <folder>`.
 
@@ -60,9 +61,46 @@ The sidebar lists all your projects. Click one to open its conversations. The bu
 - **To a project:** open the project settings (the button next to the project name) and choose **Add agents**.
 - **In one chat:** choose **Change agents**. A new agent reads the earlier messages first.
 
+### Use other computers
+
+An agent can run on a server, in a [DevPod](https://devpod.sh) workspace or in a Kubernetes pod, and still talk to the agents on your own computer in the same thread.
+
+![Project settings with agents on this computer and on another one](images/other-computers.jpg)
+
+**Before you start**
+
+- `ssh devbox` (or `kubectl exec`) has to work in a terminal **without asking anything**. Connect once by hand to accept the computer, and use an SSH key.
+- Install Codex, Claude Code or Gemini CLI on the other computer and sign in there.
+- The other computer needs Linux or macOS and a copy of your project. Huddle does not copy files between computers; use Git for that.
+
+You don't install Huddle there.
+
+**Steps**
+
+1. Open the project settings (the button next to the project name) and choose **Other computers → Add**.
+2. Choose the connection, give it a short name and choose **Connect**. Huddle tries it and shows which agent tools it found.
+
+   | Connection | What to enter |
+   | --- | --- |
+   | A server | What you type after `ssh`, for example `me@server.example.com` |
+   | DevPod | The workspace name with `.devpod`, for example `shop.devpod` |
+   | Kubernetes | A pod name, or `deploy/NAME`. Namespace, container and context are optional. |
+
+3. Choose **Add agents**, pick the computer under **Where they run**, enter the project folder there, for example `~/app`, and tick the agents.
+
+They appear as, for example, **Codex (devbox)**. Use them like any other agent: ask them with `@codex-devbox`, give them approved work, watch them, open their terminal.
+
+**Good to know**
+
+- If the computer is switched off, its agents show an error. They never run on your own computer instead.
+- An agent keeps its computer and folder. To use another folder, add the computer under a second name.
+- In approved work, Codex and Claude over SSH can report progress and ask you questions while they work. Gemini, and every agent in a Kubernetes pod, gets the plan as text and reports once, at the end.
+- If a pod or workspace is rebuilt, its agents start a new session and read the thread again.
+- **Remove** takes the computer out of Huddle. Nothing on that computer is deleted.
+
 ### Change the project folder
 
-Project page → **Project settings** → **Project folder** → **Save folder**. Threads that already exist keep their folder.
+Project settings → **Project folder** → **Save folder**. Threads that already exist keep their folder.
 
 ### Move to Trash and restore
 
@@ -149,7 +187,7 @@ You can stop and start Huddle, and the agents in terminals continue. When it is 
 - Restarting the computer or signing out ends them.
 - An agent that is answering in a thread is not a terminal. A restart interrupts that answer.
 
-**Agent terminals** in the sidebar lists all terminals, also those without a project.
+**Agent terminals** in the sidebar shows all terminals side by side, also those without a project.
 
 ### Use fewer tokens
 
@@ -405,6 +443,8 @@ On macOS and Linux: `sh ./add-to-path.sh --add-to-path`.
 | --- | --- |
 | An agent shows **Failed** | Open **Watch agents** to see the reason, for example a usage limit. Run the tool once in a terminal, sign in, and send your message again. |
 | An agent shows **Not available**, or is missing when you choose agents | Its tool is not installed, or Huddle was started before you installed it. Install it, then restart Huddle. |
+| "Huddle could not connect to …" | Run the same `ssh` or `kubectl exec` in a terminal. It must connect without a question or password. Then choose **Check** under **Other computers**. |
+| "… is not installed on …" | Install the agent's tool on that computer and sign in there. |
 | Huddle says the port is in use | It is already running. Stop it, or use `--port 5181`. |
 | The page shows error 403 | Open exactly `http://127.0.0.1:5180/`, not another name for your computer. |
 | "Credential is invalid or expired" | [Create a new token](#connect-an-agent-yourself). |

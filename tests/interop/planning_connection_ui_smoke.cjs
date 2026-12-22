@@ -23,7 +23,7 @@ const nodes=app=>app.elements.get('view').descendants(),button=(app,label)=>node
  assert.equal(status.textContent,'Codex agreed. Waiting for Carbon’s proposal.');
  assert.equal(bridge.parentElement.className,'planning-quick-connections');
  assert.equal(bridge.hidden,false);
- assert(bridge.href.endsWith('#configure-the-antigravity-bridge-once'));
+ assert(bridge.href.endsWith('docs/how-to.md#set-up-antigravity'));
  const pollPartial=()=>partial.timers.filter(fn=>fn.toString().includes('!stillCurrent()')).at(-1)();
  partialData.planningConnections[1].hostAlive=true;
  await pollPartial();

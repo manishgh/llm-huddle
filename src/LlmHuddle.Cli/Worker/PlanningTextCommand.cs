@@ -76,8 +76,9 @@ internal sealed class PlanningTextCommand(PlanningListenerConfig config, string 
 
             async Task WritePrompt()
             {
-                await process.StandardInput.WriteAsync(prompt.AsMemory(), timeout.Token);
-                process.StandardInput.Close();
+                // A program that ends without reading its prompt closes the pipe. Its exit code and output say why it ended.
+                try { await process.StandardInput.WriteAsync(prompt.AsMemory(), timeout.Token); process.StandardInput.Close(); }
+                catch (IOException) { }
             }
             async Task<string> ReadBounded(StreamReader reader, int maximum)
             {

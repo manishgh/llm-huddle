@@ -24,8 +24,11 @@ public static class ServiceRegistration
         services.AddSingleton(_ => new AgentRegistry(State(AgentRegistry.DefaultFileName)));
         var credentials = new AgentLaunchCredentials(operatorKey);
         services.AddSingleton(credentials);
-        services.AddSingleton<IManagedSessionManager>(_ => new PtyManagedSessionManager(root, Environment.UserName, config.ManagedCliProviders,
-            credentials: (host, agent) => credentials.For(host, agent, AgentLaunchCredentials.Terminal)));
+        services.AddSingleton<AgentActivityLog>();
+        IReadOnlyDictionary<string, string> TerminalCredentials(string host, string agent) => credentials.For(host, agent, AgentLaunchCredentials.Terminal);
+        services.AddSingleton<IManagedSessionManager>(_ => config.KeepTerminalsRunning && !string.IsNullOrEmpty(operatorKey)
+            ? new TerminalHostClient(root, TerminalHost.KeyFor(operatorKey), config.ManagedCliProviders, TerminalCredentials)
+            : new PtyManagedSessionManager(root, Environment.UserName, config.ManagedCliProviders, credentials: TerminalCredentials));
 
         var planningDatabase = State("planning.db");
         services.AddSingleton(_ => new PlanningHuddleStore(planningDatabase));
@@ -68,13 +71,15 @@ public static class ServiceRegistration
         services.AddSingleton<SessionLinks>();
         services.AddSingleton<INativeHostAdapter>(provider => new InstalledCliNativeAdapter("codex", InstalledCliNativeAdapter.ResolveInstalled("codex"),
             Path.Combine(ToolHome("CODEX_HOME", ".codex"), "sessions"),
-            allowsProgress: provider.GetRequiredService<NativeDestinationStore>().AllowsCodexProgress, credentials: credentials));
-        services.AddSingleton<INativeHostAdapter>(_ => new InstalledCliNativeAdapter("claude", InstalledCliNativeAdapter.ResolveInstalled("claude"),
-            Path.Combine(ToolHome("CLAUDE_CONFIG_DIR", ".claude"), "projects"), credentials: credentials));
+            allowsProgress: provider.GetRequiredService<NativeDestinationStore>().AllowsCodexProgress, credentials: credentials,
+            activity: provider.GetRequiredService<AgentActivityLog>()));
+        services.AddSingleton<INativeHostAdapter>(provider => new InstalledCliNativeAdapter("claude", InstalledCliNativeAdapter.ResolveInstalled("claude"),
+            Path.Combine(ToolHome("CLAUDE_CONFIG_DIR", ".claude"), "projects"), credentials: credentials,
+            activity: provider.GetRequiredService<AgentActivityLog>()));
         services.AddSingleton<INativeHostAdapter>(provider => new InstalledCliNativeAdapter("gemini",
             InstalledCliNativeAdapter.ResolveInstalled("gemini") ?? InstalledCliNativeAdapter.ResolveInstalled("agy"),
             Path.Combine(ToolHome("GEMINI_CONFIG_DIR", ".gemini"), "sessions"), credentials: credentials,
-            sessionFile: provider.GetRequiredService<ExistingSessionCatalog>().GeminiFile));
+            sessionFile: provider.GetRequiredService<ExistingSessionCatalog>().GeminiFile, activity: provider.GetRequiredService<AgentActivityLog>()));
         services.AddSingleton<INativeHostAdapter>(_ => new AntigravityDestinationHost(root));
         services.AddSingleton<IAntigravityDesktopLauncher, AntigravityDesktopLauncher>();
         services.AddSingleton<NativeDestinationService>();

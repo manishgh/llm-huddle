@@ -80,7 +80,7 @@ internal static class NativeProjectChatEndpoints
                 ("antigravity","new")=>NativeManagedLaunch.AntigravityChatNew,_=>NativeManagedLaunch.AntigravityChatResume};
             var requestId=defaultBinding is null?body.RequestId:"host-project-default-"+defaultBinding.BindingId;
             var name=defaultBinding is null?host+(id is null?" new chat":" chat "+id):"Codex project chat";
-            var session=await sessions.StartNativeAsync(Environment.UserName,purpose,folder,host=="antigravity"&&body.Mode=="new"?nativeProjectId:id,name,requestId,ct:ct,agentId:await TerminalAgent.ResolveAsync(agents,host,body.AgentId,ct));
+            var session=await sessions.StartNativeAsync(Environment.UserName,purpose,folder,host=="antigravity"&&body.Mode=="new"?nativeProjectId:id,name,requestId,ct:ct,agentId:await TerminalAgent.ResolveAsync(agents,host,body.AgentId,ct),projectId:projectId);
             if(defaultBinding is not null)bindings.RecordDefaultChat(defaultBinding,session.SessionId);
             return Results.Ok(new {workflow="interactive-chat",session.SessionId,host,nativeId=id,
                 status=session.State==ManagedSessionState.Running?"terminal-started":"terminal-recorded"});

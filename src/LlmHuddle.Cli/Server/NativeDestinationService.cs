@@ -291,7 +291,7 @@ internal sealed class NativeDestinationRunner(NativeDestinationService service):
 }
 /// <summary>Official persistent CLI turn interfaces. Does not open or impersonate a desktop window.</summary>
 internal sealed class InstalledCliNativeAdapter(string host,string? executable,string sessionRoot,IReadOnlyList<string>? prefixArguments=null,
-    Func<string,string,string,bool>? allowsProgress=null,LlmHuddle.Cli.Security.AgentLaunchCredentials? credentials=null,Func<string,string?>? sessionFile=null):INativeHostAdapter
+    Func<string,string,string,bool>? allowsProgress=null,LlmHuddle.Cli.Security.AgentLaunchCredentials? credentials=null,Func<string,string?>? sessionFile=null,AgentActivityLog? activity=null):INativeHostAdapter
 {
     internal static string? ResolveInstalled(string command)
     {
@@ -445,8 +445,10 @@ internal sealed class InstalledCliNativeAdapter(string host,string? executable,s
             try{if(scope.Chat)await process.StandardInput.WriteAsync(instruction.AsMemory(),timeout.Token);process.StandardInput.Close();}
             catch(IOException){ /* The process ended early; its exit code decides. */ }
         }
+        var steps=new AgentTurnActivity(activity,scope.ProjectId,scope.HuddleId,scope.AgentId,host);
         var sessionOption=arguments.ToList().IndexOf("--session-id");
         var capture=new NativeCliReplyCapture(host,d.NativeId??(sessionOption>=0?arguments[sessionOption+1]:null),allowExpectedIdFallback:d.NativeId is not null);
+        void Observe(string line){capture.Observe(line);steps.Observe(line);}
         async Task ReadOutput()
         {
             var buffer=new char[4096];var line=new System.Text.StringBuilder();var oversized=false;
@@ -454,23 +456,24 @@ internal sealed class InstalledCliNativeAdapter(string host,string? executable,s
             while((count=await process.StandardOutput.ReadAsync(buffer,timeout.Token))!=0)
                 for(var i=0;i<count;i++)
                 {
-                    if(buffer[i]=='\n'){if(!oversized)capture.Observe(line.ToString());line.Clear();oversized=false;}
+                    if(buffer[i]=='\n'){if(!oversized)Observe(line.ToString());line.Clear();oversized=false;}
                     else if(line.Length<65536&&!oversized)line.Append(buffer[i]);
                     else {oversized=true;line.Clear();}
                 }
-            if(!oversized&&line.Length>0)capture.Observe(line.ToString());
+            if(!oversized&&line.Length>0)Observe(line.ToString());
         }
         async Task DiscardError(){var buffer=new char[4096];while(await process.StandardError.ReadAsync(buffer,timeout.Token)!=0){ }}
         try
         {
             await Task.WhenAll(SendPrompt(),ReadOutput(),DiscardError(),process.WaitForExitAsync(timeout.Token));
             var result=capture.Complete(process.ExitCode);
+            steps.End(result.Success,result.Success?"Finished":"Ended without an answer");
             if(host=="codex")result=result with {Usage=before is null?null:result.Usage?.Since(before)};
             // Without a copy, the next turn would write into the owner's original chat.
             return d.NativeId is null&&d.ForkFrom is not null&&d.ForkFrom.Equals(result.NativeId,StringComparison.OrdinalIgnoreCase)
                 ?new(false,null,"The tool did not copy the linked chat."){Usage=result.Usage}:result;
         }
-        catch{try{if(!process.HasExited)process.Kill(true);}catch(InvalidOperationException){ }throw;}
+        catch{steps.End(false,"Stopped");try{if(!process.HasExited)process.Kill(true);}catch(InvalidOperationException){ }throw;}
     }
     private static string? ReadBoundedLine(StreamReader reader,int limit)
     {if(limit<=0)return null;var b=new System.Text.StringBuilder();while(b.Length<limit){var c=reader.Read();if(c<0)return b.Length==0?null:b.ToString();if(c=='\n')return b.ToString();b.Append((char)c);}return null;}

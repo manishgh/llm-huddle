@@ -31,12 +31,13 @@ async function scenario(hash,authenticated,fixture={}){
  const get=id=>{if(!elements.has(id))elements.set(id,new Element());return elements.get(id)};
  for(const match of html.matchAll(/<([a-z-]+)[^>]*\bid="([^"]+)"[^>]*>/g)){const el=new Element(match[1]);el.hidden=/\bhidden\b/.test(match[0]);elements.set(match[2],el)}
  const location={hash,pathname:'/',search:''};
- const context={console,URL,Date,Promise,JSON,Math,encodeURIComponent,decodeURIComponent,crypto:{randomUUID:()=>String(calls.length)},location,
+ const context={console,URL,Date,Promise,AbortController,TextDecoder,JSON,Math,encodeURIComponent,decodeURIComponent,crypto:{randomUUID:()=>String(calls.length)},location,
   history:{replaceState:()=>{location.hash=''}},navigator:{clipboard:{writeText:async text=>{(fixture.copied||(fixture.copied=[])).push(text)}}},
   document:{visibilityState:'visible',addEventListener:()=>{},getElementById:get,createElement:tag=>new Element(tag)},window:{addEventListener:()=>{}},
   setTimeout:fn=>{timers.push(fn);return timers.length},clearTimeout:()=>{},
   Terminal:class{constructor(options){this.options=options;this.writes=[];terminals.push(this)}open(){}onData(fn){this.data=fn;return{dispose(){}}}write(text){this.writes.push(text)}reset(){}resize(){}focus(){}dispose(){}},
   fetch:async(url,options={})=>{calls.push({url,options});let body;
+   if(url.startsWith('/api/operator/live?')&&fixture.live){const parts=[...fixture.live].map(part=>new TextEncoder().encode(part));return{ok:true,status:200,body:{getReader:()=>({read:()=>parts.length?Promise.resolve({value:parts.shift()}):new Promise(()=>{})})}}}
    if(url==='/api/dashboard/status')body={authenticated};
    else if(url==='/api/dashboard/setup')body={configured:false};
    else if(url==='/api/operator/status')body={operatorUserId:'test-user'};
@@ -170,7 +171,14 @@ if(require.main===module)(async()=>{
  assert(!paired.calls.some(call=>call.url.endsWith('/setup/complete')),'Password setup must not submit automatically');
  const dual=await scenario('#sessions/one/compare/two',true);assert.equal(dual.terminals.length,2);assert(dual.terminals.every(terminal=>terminal.writes[0].includes('\x1b[2J')),'VT output reaches each isolated renderer');
  assert(!dual.calls.some(call=>call.options.method==='POST'),'Opening terminals must not launch, send input or stop anything');
+ assert(dual.calls.some(call=>call.url.endsWith('/output?afterCursor=0&maxCharacters=32768')),'A server without a live connection is read step by step');
  vm.runInContext('managedPaneCleanup()',dual.context);
+ const streamed=JSON.stringify({type:'terminal',sessionId:'two',text:'grün ✓',nextCursor:6,truncated:false,state:'Running'})+'\n';
+ const all=await scenario('#sessions/all',true,{live:[JSON.stringify({type:'start'})+'\n'+streamed.slice(0,40),streamed.slice(40)]});
+ assert.equal(all.terminals.length,2,'Every running terminal is shown side by side');assert.deepEqual(all.terminals.map(terminal=>terminal.writes),[[],['grün ✓']]);
+ assert.deepEqual(all.calls.filter(call=>call.url.includes('/live?')).map(call=>call.url),['/api/operator/live?terminals=one:0,two:0'],'All terminals share one connection');
+ assert(!all.calls.some(call=>call.url.includes('/output?')||call.options.method==='POST'));
+ vm.runInContext('managedPaneCleanup()',all.context);
  const home=await scenario('',true),homeNodes=home.elements.get('view').descendants();
  assert(homeNodes.some(el=>el.tagName==='h2'&&el.textContent==='Workspace overview'));
  assert(!homeNodes.some(el=>el.textContent==='Invitations awaiting your decision'));

@@ -48,7 +48,7 @@ function planningConnectionsPanel(projectId,participants,version,autoPoll=false,
     const setupLink=managed&&hostId==='antigravity'?node('a','Set up the Antigravity planning bridge','help'):null;
     const waitingLink=setupLink&&huddleId?node('a',name+' is waiting for Antigravity','help'):null;
     for(const link of [setupLink,waitingLink].filter(Boolean)){
-      link.href='https://github.com/manishgh/llm-huddle/blob/main/docs/automatic-replies.md#configure-the-antigravity-bridge-once';
+      link.href='https://github.com/manishgh/llm-huddle/blob/main/docs/how-to.md#set-up-antigravity';
       link.target='_blank';link.rel='noopener noreferrer';link.hidden=true;
     }
     if(setupLink)content.append(setupLink);

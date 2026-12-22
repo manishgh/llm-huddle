@@ -78,7 +78,7 @@ public sealed class NativeProjectChatTests
         var root=Directory.CreateTempSubdirectory("chat-picker-http-").FullName;
         var priorCodexHome=Environment.GetEnvironmentVariable("CODEX_HOME");
         Environment.SetEnvironmentVariable("CODEX_HOME",Path.Combine(root,"native-codex"));
-        var config=new WorkspaceConfig{ResolvedWorkspaceRoot=root,Profiles=[]};config.ManagedCliProviders.Clear();
+        var config=new WorkspaceConfig{ResolvedWorkspaceRoot=root,Profiles=[],KeepTerminalsRunning=false};config.ManagedCliProviders.Clear();
         config.ManagedCliProviders.Add(new("codex","Fixture native CLI",PtyManagedSessionManager.ResolveExecutable("dotnet")!,[typeof(FixtureAnchor).Assembly.Location,"--native-chat-fixture"]));
         await using var app=HuddleServer.BuildWebApplication(config,"http://127.0.0.1:0",securityOptions: new("owner"));
         try

@@ -24,6 +24,7 @@ async function studioPage(version, projectId, huddleId) {
     flow:'M3 3h6v6H3zM15 15h6v6h-6zM6 9v9h9M9 6h9v4',
     book:'M4 20V5q0-2 2-2h14v18H6q-4 0-1-4h15',
     git:'M6 3v14m0 0c0-6 12 0 12-10M9 19a3 3 0 1 1-6 0 3 3 0 0 1 6 0M21 5a3 3 0 1 1-6 0 3 3 0 0 1 6 0',
+    panes:'M3 4h8v16H3zM13 4h8v7h-8zM13 13h8v7h-8z',
     costs:'M3 3v18h18M8 16v-4m5 4V6m5 10V9',arrow:'M3 12h18m-6-6 6 6-6 6'
   };
   function icon(key){
@@ -51,11 +52,11 @@ async function studioPage(version, projectId, huddleId) {
   const roomPath=(p,id)=>'/projects/'+encodeURIComponent(p)+'/huddles/'+encodeURIComponent(id);
   const roomLink=t=>fragment('project',t.projectId,'huddle',t.huddleId);
   const post=(path,data)=>api(path,{method:'POST',body:JSON.stringify(data)});
-  const tabs=[['Conversation','chat'],['Handoffs','flow'],['Plugins','plug'],['Knowledge','book'],['Git','git'],['Usage','costs']];
+  const tabs=[['Conversation','chat'],['Live','panes'],['Handoffs','flow'],['Plugins','plug'],['Knowledge','book'],['Git','git'],['Usage','costs']];
   let links=[], index, catalog=[], snapshot, deliveries=[], base, h, project, timer, tick=0, busy=false, again=false;
   let tab='Conversation', filter='', replyId=null, lastPane='', lastPlan='', lastInbox='', lastRail='';
   let startPanel, startProject;
-  let messageId=crypto.randomUUID(), sending=false, follow=true, chatStatus=[], editing=false, usage=null;
+  let messageId=crypto.randomUUID(), sending=false, follow=true, chatStatus=[], editing=false, usage=null, live=null;
   const name=id=>catalog.find(a=>a.agentId===id)?.displayName||agentName(id);
   const projectName=id=>index.projects.find(p=>p.projectId===id)?.name||'Workspace';
   const data=e=>planningEventData(e)||{};
@@ -71,7 +72,7 @@ async function studioPage(version, projectId, huddleId) {
     return append(label('', 'unit '+(mini?'mini ':'')+(known?key:'')),known?icon(key):name(id).slice(0,1));
   }
   function drawer(mode=''){
-    shell.className='shell '+mode;el('.shade').hidden=!mode;
+    shell.className='shell '+(tab==='Live'?'wide ':'')+mode;el('.shade').hidden=!mode;
   }
   el('.drawer').onclick=()=>drawer('menu');
   el('.showPlan').onclick=()=>drawer('review');
@@ -104,8 +105,9 @@ async function studioPage(version, projectId, huddleId) {
   const resume=()=>{if(!document.hidden)refresh(true)};
   document.addEventListener('visibilitychange',resume);
   window.addEventListener('online',resume);
+  const endLive=()=>{live?.dispose();live=null;pane.classList.remove('livepane')};
   planningRefreshCleanup=()=>{
-    clearTimeout(timer);window.removeEventListener('keydown',keydown);window.removeEventListener('resize',resize);
+    endLive();clearTimeout(timer);window.removeEventListener('keydown',keydown);window.removeEventListener('resize',resize);
     window.removeEventListener('online',resume);document.removeEventListener('visibilitychange',resume);
   };
   for(const [title,key] of tabs){
@@ -113,7 +115,7 @@ async function studioPage(version, projectId, huddleId) {
   }
   function switchTab(next,agent=''){
     if(sending)return;
-    drawer();tab=next;filter=agent;follow=true;lastPane='';
+    tab=next;drawer();filter=agent;follow=true;lastPane='';
     if(index)render();
     if(tab==='Usage')refresh(true);
   }
@@ -608,6 +610,17 @@ async function studioPage(version, projectId, huddleId) {
     }
     draftChanged();
   }
+  function livePane(){
+    if(live?.key!==h.huddleId){
+      endLive();
+      live=livePanes({projectId:h.projectId,huddleId:h.huddleId,closed,refresh:()=>refresh(true),say:text=>{feedback.textContent=text},title:()=>project?.name||'Huddle',
+        lastMessage:id=>threadExcerpt(events().findLast(e=>e.actorId===id&&e.actorKind==='Agent'&&e.message)?.message,600),
+        agents:()=>h.participants.map(p=>({id:p.agentId,name:name(p.agentId),host:catalog.find(a=>a.agentId===p.agentId)?.managedProviderId||planningNativeHostId({agentId:p.agentId}),avatar:()=>avatar(p.agentId,true),
+          status:isChat()?teamStatusLabel((chatAgent(p.agentId)||{status:'waiting-for-host'}).status):closed()?h.state:h.workAuthorized?'Work approved':p.acceptedRevision===h.revision?'Accepted the plan':p.role?'Proposed a role':'Planning'}))});
+      pane.classList.add('livepane');pane.replaceChildren(live.root);lastPane='';
+    }
+    live.update();
+  }
   input.oninput=draftChanged;to.onchange=()=>setReply(null);
   input.onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();send.click()}};
   send.onclick=async()=>{
@@ -641,7 +654,9 @@ async function studioPage(version, projectId, huddleId) {
     const inboxKey=JSON.stringify(index.threads.filter(t=>t.needsApproval||t.questions.length).map(t=>[t.huddleId,t.revision,t.needsApproval,t.questions]).sort(([a],[b])=>a.localeCompare(b)));
     if(lastInbox!==inboxKey){inbox();lastInbox=inboxKey}
     Array.from(el('.tabs').children).forEach((b,i)=>{b.setAttribute('aria-pressed',String(tab===tabs[i][0]));b.hidden=isChat()&&['Handoffs','Knowledge'].includes(tabs[i][0])});
-    composer.hidden=!h||closed()||tab!=='Conversation';
+    composer.hidden=!h||closed()||!['Conversation','Live'].includes(tab);
+    if(tab==='Live'&&h){livePane();return}
+    endLive();
     const signature=JSON.stringify([tab,filter,h?.huddleId,tab==='Plugins'?index.plugins:tab==='Git'?null:!h?project?.projectId:
       tab==='Usage'?[snapshot.budget,usage]:tab==='Knowledge'?snapshot.blackboard:[h.lastEventSequence,h.state,snapshot.planningRoutes,deliveries,chatStatus]]);
     if(lastPane===signature)return;
@@ -656,6 +671,7 @@ async function studioPage(version, projectId, huddleId) {
     }
     else if(!h)rows=tab==='Conversation'?[welcome()]:[box('info',node('h2',tab),node('p',({
       Handoffs:'Address one participant or the whole room. Track directed messages, receipts and replies here.',
+      Live:'Every agent of a thread works here side by side: its steps, or a terminal you can type in.',
       Knowledge:'The shared blackboard keeps versioned contracts and notes with each thread.',
       Usage:'The tokens each agent used appear here once a thread starts.'
     })[tab]),button('Start planning',()=>switchTab('Conversation'),'log'))];

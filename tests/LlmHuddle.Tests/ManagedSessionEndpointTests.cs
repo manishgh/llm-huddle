@@ -24,7 +24,7 @@ public sealed class ManagedSessionEndpointTests
         public Task<IReadOnlyList<ManagedProviderInfo>> ListProvidersAsync(string ownerUserId, CancellationToken ct = default) =>
             Task.FromResult<IReadOnlyList<ManagedProviderInfo>>([new("test", "Test CLI", "pty", true)]);
         public Task<IReadOnlyList<ManagedSessionInfo>> ListAsync(string ownerUserId, CancellationToken ct = default) => Task.FromResult<IReadOnlyList<ManagedSessionInfo>>(Sessions.Values.ToArray());
-        public Task<ManagedSessionInfo> StartAsync(string ownerUserId, string providerId, string name, string requestId, int columns = 100, int rows = 30, CancellationToken ct = default, string? agentId = null)
+        public Task<ManagedSessionInfo> StartAsync(string ownerUserId, string providerId, string name, string requestId, int columns = 100, int rows = 30, CancellationToken ct = default, string? agentId = null, string? projectId = null, string? workspace = null)
         {
             Owners.Add(ownerUserId);
             var info = new ManagedSessionInfo(Guid.NewGuid().ToString("N"), ownerUserId, providerId, "Test CLI", name,

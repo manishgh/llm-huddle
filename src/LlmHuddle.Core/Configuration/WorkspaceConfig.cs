@@ -39,6 +39,9 @@ public sealed class WorkspaceConfig
         new("gemini", "Gemini CLI", "gemini", [])
     ];
 
+    /// <summary>Agent terminals run in a small separate process, so they stay open while Huddle restarts. False ends them with the server.</summary>
+    public bool KeepTerminalsRunning { get; set; } = true;
+
     // These text-only participants appear when their server-side API credentials and prices are configured.
     public Dictionary<string, string> PlanningApiProfiles { get; set; } = new(StringComparer.Ordinal)
     {

@@ -35,6 +35,9 @@ if (args.FirstOrDefault() == "exec" && File.Exists(".fixture-host"))
     // Let the test kill the server between the external send and the reply.
     for (var i = 0; i < 200 && File.Exists("fixture-hold"); i++) Thread.Sleep(100);
     Console.WriteLine("""{"type":"thread.started","thread_id":"4894e750-27b0-411d-80e9-e471f85cdf34"}""");
+    // Steps to watch in the Live tab, one JSON event per line.
+    if (File.Exists("fixture-steps.jsonl"))
+        foreach (var step in File.ReadLines("fixture-steps.jsonl")) { Console.WriteLine(step); Thread.Sleep(700); }
     Console.WriteLine("""{"type":"item.completed","item":{"type":"agent_message","phase":"final_answer","text":"Verified fixture reply"}}""");
     Console.WriteLine("""{"type":"turn.completed"}""");
     return;

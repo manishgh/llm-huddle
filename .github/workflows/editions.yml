@@ -43,6 +43,7 @@ jobs:
       - run: python -m pip install .
       - run: dotnet test llm-huddle.slnx -c Release
       - run: node tests/interop/dashboard_ui_smoke.cjs
+      - run: node tests/interop/live_view_ui_smoke.cjs
       - run: node tests/interop/native_projects_ui_smoke.cjs
       - run: python tests/contract/editions.py dotnet
       - run: python tests/contract/editions.py dotnet python

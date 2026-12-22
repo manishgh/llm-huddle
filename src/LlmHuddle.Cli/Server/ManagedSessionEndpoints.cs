@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using LlmHuddle.Core.ManagedSessions;
 using LlmHuddle.Core.Protocol;
@@ -10,12 +11,12 @@ namespace LlmHuddle.Cli.Server;
 
 public static class ManagedSessionEndpoints
 {
-    public sealed record StartRequest(string ProviderId, string Name, string RequestId, int Columns = 100, int Rows = 30, string? AgentId = null);
+    public sealed record StartRequest(string ProviderId, string Name, string RequestId, int Columns = 100, int Rows = 30, string? AgentId = null, string? ProjectId = null);
     public sealed record InputRequest(string Input, string RequestId);
     public sealed record StopRequest(string RequestId);
     public sealed record ResizeRequest(int Columns, int Rows);
     private static object View(ManagedSessionInfo session) => new { session.SessionId, session.ProviderId,
-        session.ProviderName, session.Name, session.AgentId, session.State, session.Columns, session.Rows, session.ExitCode,
+        session.ProviderName, session.Name, session.AgentId, session.ProjectId, session.State, session.Columns, session.Rows, session.ExitCode,
         session.CreatedAtUtc, session.ExitedAtUtc, session.FirstCursor, session.NextCursor };
 
     public static void Map(WebApplication app)
@@ -28,6 +29,7 @@ public static class ManagedSessionEndpoints
             catch (KeyNotFoundException) { return Results.NotFound(new { error = "Managed session not found." }); }
             catch (UnauthorizedAccessException) { return Results.StatusCode(StatusCodes.Status403Forbidden); }
             catch (ArgumentException) { return Results.BadRequest(new { error = "Check the provider, session name, request ID, input or terminal dimensions." }); }
+            catch (Exception e) when (e is IOException or TimeoutException) { return Results.Json(new { error = "The agent terminals are not reachable. Try again." }, statusCode: StatusCodes.Status503ServiceUnavailable); }
             catch (InvalidOperationException) { return Results.Conflict(new { error = "This session action is unavailable. Check the provider installation and current session state." }); }
         });
         api.MapGet("/providers", async (IManagedSessionManager manager, CancellationToken ct) =>
@@ -39,10 +41,11 @@ public static class ManagedSessionEndpoints
             return Results.Json(new { items = sessions.Skip(start).Take(count).Select(View), total = sessions.Length,
                 nextOffset = (long)start + count < sessions.Length ? (int?)(start + count) : null }, HuddleJson.Options);
         });
-        api.MapPost("", async (StartRequest request, IManagedSessionManager manager, AgentRegistry agents, HttpContext context, ILoggerFactory logs, CancellationToken ct) =>
+        api.MapPost("", async (StartRequest request, IManagedSessionManager manager, AgentRegistry agents, IServiceProvider services, HttpContext context, ILoggerFactory logs, CancellationToken ct) =>
         {
             var agent = await TerminalAgent.ResolveAsync(agents, request.ProviderId, request.AgentId, ct);
-            var session = await manager.StartAsync(Environment.UserName, request.ProviderId, request.Name, request.RequestId, request.Columns, request.Rows, ct, agent);
+            var session = await manager.StartAsync(Environment.UserName, request.ProviderId, request.Name, request.RequestId, request.Columns, request.Rows, ct, agent,
+                request.ProjectId, request.ProjectId is null ? null : services.GetService<NativeDestinationStore>()?.GetProjectWorkingFolder(request.ProjectId));
             Log(logs, context, "start", session.State);
             return Results.Json(View(session), HuddleJson.Options, statusCode: StatusCodes.Status201Created);
         });

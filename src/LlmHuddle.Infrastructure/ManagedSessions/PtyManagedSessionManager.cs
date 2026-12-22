@@ -15,7 +15,7 @@ namespace LlmHuddle.Infrastructure.ManagedSessions;
 public sealed class PtyManagedSessionManager : IManagedSessionManager
 {
     private readonly string _workspace, _owner, _connectionString;
-    private readonly Dictionary<string, ManagedCliProvider> _providers;
+    private volatile Dictionary<string, ManagedCliProvider> _providers = [];
     private readonly Dictionary<string, Entry> _entries = new(StringComparer.Ordinal);
     private readonly SemaphoreSlim _gate = new(1, 1);
     private readonly int _maxLive, _outputCapacity, _historyCapacity;
@@ -25,6 +25,8 @@ public sealed class PtyManagedSessionManager : IManagedSessionManager
     private readonly Dictionary<string, (string Fingerprint, string SessionId)> _inputs = new(StringComparer.Ordinal);
     private readonly Queue<string> _inputOrder = new();
     private bool _initialized, _disposed;
+    // Completed and replaced whenever a terminal has new output or a new state.
+    private TaskCompletionSource _changed = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private sealed class Entry(ManagedSessionInfo info)
     {
         public ManagedSessionInfo Info = info;
@@ -42,14 +44,21 @@ public sealed class PtyManagedSessionManager : IManagedSessionManager
     {
         _credentials = credentials;
         _workspace = Path.GetFullPath(workspaceRoot); _owner = Required(ownerUserId, 256);
-        _providers = providers.ToDictionary(p => Required(p.ProviderId, 64), p => p with { Arguments = p.Arguments.ToArray() }, StringComparer.Ordinal);
-        foreach (var provider in _providers.Values) { Required(provider.Command, 4096); Required(provider.DisplayName, 128); }
+        UseProviders(providers);
         if (maxLiveSessions is < 1 or > 32 || outputCapacity is < 1024 or > 4_194_304 || historyCapacity < maxLiveSessions || historyCapacity > 1000)
             throw new ArgumentException("Invalid managed-session resource limits.");
         _maxLive = maxLiveSessions; _outputCapacity = outputCapacity; _historyCapacity = historyCapacity;
         Directory.CreateDirectory(Path.Combine(_workspace, ".llm-huddle"));
         _connectionString = new SqliteConnectionStringBuilder { DataSource = Path.Combine(_workspace, ".llm-huddle", "managed-sessions.db"),
             Pooling = false, DefaultTimeout = 5 }.ToString();
+    }
+
+    /// <summary>Replaces the CLIs that new terminals can start. Running terminals are not affected.</summary>
+    public void UseProviders(IEnumerable<ManagedCliProvider> providers)
+    {
+        var configured = providers.ToDictionary(p => Required(p.ProviderId, 64), p => p with { Arguments = p.Arguments.ToArray() }, StringComparer.Ordinal);
+        foreach (var provider in configured.Values) { Required(provider.Command, 4096); Required(provider.DisplayName, 128); }
+        _providers = configured;
     }
 
     private void Owner(string owner)
@@ -93,8 +102,10 @@ public sealed class PtyManagedSessionManager : IManagedSessionManager
         command.ExecuteNonQuery();
         Prune(); _initialized = true;
     }
+    private void Changed() => Interlocked.Exchange(ref _changed, new(TaskCreationOptions.RunContinuationsAsynchronously)).TrySetResult();
     private void Save(Entry entry, string kind)
     {
+        Changed();
         ManagedSessionInfo info; lock (entry.Sync) info = entry.Info;
         using var connection = Database(); using var transaction = connection.BeginTransaction();
         using var command = connection.CreateCommand(); command.Transaction = transaction;
@@ -178,13 +189,15 @@ public sealed class PtyManagedSessionManager : IManagedSessionManager
         finally { _gate.Release(); }
     }
     public Task<ManagedSessionInfo> StartAsync(string ownerUserId, string providerId, string name, string requestId,
-        int columns = 100, int rows = 30, CancellationToken ct = default, string? agentId = null)=>StartCoreAsync(ownerUserId,providerId,name,requestId,columns,rows,ct,agentId:agentId);
+        int columns = 100, int rows = 30, CancellationToken ct = default, string? agentId = null, string? projectId = null, string? workspace = null)=>
+        StartCoreAsync(ownerUserId,providerId,name,requestId,columns,rows,ct,nativeWorkspace:workspace is null?null:Folder(workspace),nativeTerms:workspace is null?null:new{workspace},agentId:agentId,projectId:projectId);
+    private static string Folder(string workspace)=>Path.IsPathFullyQualified(workspace)&&Directory.Exists(workspace)
+        ?Path.TrimEndingDirectorySeparator(Path.GetFullPath(workspace)):throw new ArgumentException("Use an existing absolute project folder.");
 
-    public Task<ManagedSessionInfo> StartNativeAsync(string ownerUserId,NativeManagedLaunch purpose,string workspace,string? nativeId,string name,string requestId,int columns=100,int rows=30,CancellationToken ct=default,string? agentId=null)
+    public Task<ManagedSessionInfo> StartNativeAsync(string ownerUserId,NativeManagedLaunch purpose,string workspace,string? nativeId,string name,string requestId,int columns=100,int rows=30,CancellationToken ct=default,string? agentId=null,string? projectId=null)
     {
         Owner(ownerUserId);
-        if(!Path.IsPathFullyQualified(workspace)||!Directory.Exists(workspace))throw new ArgumentException("Use an existing absolute project folder.");
-        workspace=Path.TrimEndingDirectorySeparator(Path.GetFullPath(workspace));
+        workspace=Folder(workspace);
         if(purpose is NativeManagedLaunch.CodexChatResume or NativeManagedLaunch.ClaudeChatResume or NativeManagedLaunch.AntigravityChatResume&&Guid.TryParse(nativeId,out var parsedId))nativeId=parsedId.ToString("D");
         var host=purpose switch {NativeManagedLaunch.CodexChatNew or NativeManagedLaunch.CodexChatResume=>"codex",
             NativeManagedLaunch.ClaudeChatNew or NativeManagedLaunch.ClaudeChatResume=>"claude",NativeManagedLaunch.AntigravityProjectNew or NativeManagedLaunch.AntigravityChatNew or NativeManagedLaunch.AntigravityChatResume=>"antigravity",_=>throw new ArgumentException("Unsupported native launch.")};
@@ -197,7 +210,7 @@ public sealed class PtyManagedSessionManager : IManagedSessionManager
             provider=configured with {Arguments=configured.Arguments.Concat(arguments).ToArray()};
         }
         var resumeId=purpose is NativeManagedLaunch.CodexChatResume or NativeManagedLaunch.ClaudeChatResume or NativeManagedLaunch.AntigravityChatResume?nativeId:null;
-        return StartCoreAsync(ownerUserId,host,name,requestId,columns,rows,ct,provider,workspace,new {purpose,workspace,nativeId},resumeId,agentId);
+        return StartCoreAsync(ownerUserId,host,name,requestId,columns,rows,ct,provider,workspace,new {purpose,workspace,nativeId},resumeId,agentId,projectId);
     }
     internal static IReadOnlyList<string> NativeArguments(NativeManagedLaunch purpose,string? nativeId,string? requestId=null)
     {
@@ -217,7 +230,7 @@ public sealed class PtyManagedSessionManager : IManagedSessionManager
             NativeManagedLaunch.AntigravityChatResume=>["--conversation="+nativeId],_=>throw new ArgumentException("Unsupported native launch.")};
     }
     private async Task<ManagedSessionInfo> StartCoreAsync(string ownerUserId,string providerId,string name,string requestId,
-        int columns,int rows,CancellationToken ct,ManagedCliProvider? nativeProvider=null,string? nativeWorkspace=null,object? nativeTerms=null,string? resumeId=null,string? agentId=null)
+        int columns,int rows,CancellationToken ct,ManagedCliProvider? nativeProvider=null,string? nativeWorkspace=null,object? nativeTerms=null,string? resumeId=null,string? agentId=null,string? projectId=null)
     {
         Owner(ownerUserId); Required(name, 100); Dimensions(columns, rows);
         await _gate.WaitAsync(ct);
@@ -226,6 +239,7 @@ public sealed class PtyManagedSessionManager : IManagedSessionManager
             Owner(ownerUserId); Initialize();
             object terms = nativeTerms is null ? new { providerId, name, columns, rows } : new {providerId,name,columns,rows,nativeTerms};
             if (agentId is not null) Required(agentId, 64);
+            if (projectId is not null) Required(projectId, 128);
             if (CommandRetry("start", requestId, terms) is { } retry)
                 return agentId is null || retry.Info.AgentId is null || retry.Info.AgentId == agentId ? Snapshot(retry)
                     : throw new InvalidOperationException("Request ID already used for a terminal of another agent.");
@@ -238,7 +252,7 @@ public sealed class PtyManagedSessionManager : IManagedSessionManager
             var app = ResolveExecutable(provider!.Command) ?? throw new InvalidOperationException("Configured CLI executable is not installed.");
             var launchWorkspace=nativeWorkspace??_workspace;
             var entry = new Entry(new(Guid.NewGuid().ToString("N"), _owner, providerId, provider.DisplayName, name, launchWorkspace,
-                ManagedSessionState.Starting, columns, rows, null, null, DateTimeOffset.UtcNow, null, 0, 0){NativeChatId=resumeId,AgentId=agentId});
+                ManagedSessionState.Starting, columns, rows, null, null, DateTimeOffset.UtcNow, null, 0, 0){NativeChatId=resumeId,AgentId=agentId,ProjectId=projectId});
             _entries.Add(entry.Info.SessionId, entry);
             try
             {
@@ -295,6 +309,7 @@ public sealed class PtyManagedSessionManager : IManagedSessionManager
                         entry.Info = entry.Info with { NextCursor = entry.Info.NextCursor + length,
                             FirstCursor = entry.Info.NextCursor + length - entry.Output.Length };
                     }
+                    Changed();
                 }
             }
             catch (Exception ex) when (ex is IOException or ObjectDisposedException or InvalidOperationException) { }
@@ -337,19 +352,49 @@ public sealed class PtyManagedSessionManager : IManagedSessionManager
         try
         {
             Initialize(); var entry = Find(sessionId);
-            lock (entry.Sync)
-            {
-                if (afterCursor > entry.Info.NextCursor) throw new ArgumentException("Cursor is ahead of terminal output.");
-                var start = Math.Max(afterCursor, entry.Info.FirstCursor);
-                var count = (int)Math.Min(maxCharacters, entry.Info.NextCursor - start);
-                var offset = (int)(start - entry.Info.FirstCursor);
-                if (count > 0 && offset + count < entry.Output.Length && char.IsHighSurrogate(entry.Output[offset + count - 1]))
-                    count = count == 1 ? 2 : count - 1;
-                return new(sessionId, entry.Output.ToString(offset, count), start,
-                    start + count, afterCursor < entry.Info.FirstCursor, start + count < entry.Info.NextCursor, entry.Info.State);
-            }
+            if (afterCursor > Snapshot(entry).NextCursor) throw new ArgumentException("Cursor is ahead of terminal output.");
+            return Read(entry, afterCursor, maxCharacters);
         }
         finally { _gate.Release(); }
+    }
+    private static ManagedSessionOutput Read(Entry entry, long afterCursor, int maxCharacters)
+    {
+        lock (entry.Sync)
+        {
+            // A viewer from before a restart can be ahead of this output. It starts again from what is retained.
+            var restarted = afterCursor > entry.Info.NextCursor;
+            var start = restarted ? entry.Info.FirstCursor : Math.Max(afterCursor, entry.Info.FirstCursor);
+            var count = (int)Math.Min(maxCharacters, entry.Info.NextCursor - start);
+            var offset = (int)(start - entry.Info.FirstCursor);
+            if (count > 0 && offset + count < entry.Output.Length && char.IsHighSurrogate(entry.Output[offset + count - 1]))
+                count = count == 1 ? 2 : count - 1;
+            return new(entry.Info.SessionId, entry.Output.ToString(offset, count), start,
+                start + count, restarted || afterCursor < entry.Info.FirstCursor, start + count < entry.Info.NextCursor, entry.Info.State);
+        }
+    }
+    public async Task<IReadOnlyList<ManagedSessionOutput>> WaitForOutputAsync(string ownerUserId, IReadOnlyDictionary<string, ManagedSessionPosition> seen,
+        TimeSpan wait, CancellationToken ct = default)
+    {
+        Owner(ownerUserId);
+        var until = DateTimeOffset.UtcNow + wait;
+        while (true)
+        {
+            // Taken before reading, so a change during the read is not missed.
+            var changed = Volatile.Read(ref _changed).Task;
+            var news = new List<ManagedSessionOutput>();
+            await _gate.WaitAsync(ct);
+            try
+            {
+                Owner(ownerUserId); Initialize();
+                foreach (var (id, position) in seen)
+                    if (_entries.TryGetValue(id, out var entry) && Snapshot(entry) is var info && (info.NextCursor != position.Cursor || info.State != position.State))
+                        news.Add(Read(entry, Math.Max(0, position.Cursor), 32768));
+            }
+            finally { _gate.Release(); }
+            var left = until - DateTimeOffset.UtcNow;
+            if (news.Count > 0 || left <= TimeSpan.Zero) return news;
+            try { await changed.WaitAsync(left, ct); } catch (TimeoutException) { }
+        }
     }
     public async Task<ManagedSessionInfo> WriteInputAsync(string ownerUserId, string sessionId, string input, string requestId, CancellationToken ct = default)
     {

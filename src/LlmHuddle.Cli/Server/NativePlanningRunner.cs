@@ -25,6 +25,7 @@ internal sealed class NativePlanningRunner : BackgroundService
     private readonly WorkspaceConfig _config;
     private readonly IReadOnlyDictionary<string, INativePlanningCaller> _callers;
     private readonly NativeDestinationStore? _destinations;
+    private readonly AgentActivityLog? _activity;
     private readonly Dictionary<string, Task> _running = new();
     private readonly object _gate = new();
     private int _rotation;
@@ -36,12 +37,13 @@ internal sealed class NativePlanningRunner : BackgroundService
     }
 
     public NativePlanningRunner(ProjectPlanningConnectionStore connections, PlanningHuddleStore plans, AgentRegistry bus,
-        WorkspaceConfig config, IEnumerable<INativePlanningCaller> callers, NativeDestinationStore? destinations = null)
+        WorkspaceConfig config, IEnumerable<INativePlanningCaller> callers, NativeDestinationStore? destinations = null, AgentActivityLog? activity = null)
     {
         _connections = connections;
         _plans = plans;
         _bus = bus;
         _config = config;
+        _activity = activity;
         _callers = callers.GroupBy(c => c.Host, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.Last(), StringComparer.Ordinal);
         _destinations = destinations;
     }
@@ -125,6 +127,7 @@ internal sealed class NativePlanningRunner : BackgroundService
             if (claim is null) continue;
             var status = "failed"; var detail = "Native planner did not return a usable structured action.";
             TurnUsage? usage = null;
+            var steps = new AgentTurnActivity(_activity, c.ProjectId, h.HuddleId, c.AgentId, c.Host, "Planning");
             try
             {
                 using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct); timeout.CancelAfter(TimeSpan.FromSeconds(60));
@@ -181,7 +184,7 @@ internal sealed class NativePlanningRunner : BackgroundService
             catch (InvalidOperationException) { status = "stale"; detail = "Planning state changed; no stale action was applied."; }
             catch (UnauthorizedAccessException) { status = "cancelled"; detail = "Thread is no longer available."; }
             catch (Exception ex) when (ex is JsonException or KeyNotFoundException or ArgumentException or IOException) { detail = "Native planner returned no valid bounded planning action."; }
-            finally { _connections.CompleteTurn(c.ConnectionId, c.Generation, claim, status, detail, usage); }
+            finally { steps.End(status is "completed", detail); _connections.CompleteTurn(c.ConnectionId, c.Generation, claim, status, detail, usage); }
             return;
         }
     }

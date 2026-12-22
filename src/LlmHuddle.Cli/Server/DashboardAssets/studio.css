@@ -253,3 +253,39 @@ body:has(#studio) #notice:not(:empty){position:absolute;top:8px;left:20%;max-wid
 #studio .selection .plug{text-align:left}
 #studio .selection .plug .grow{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #studio .steps .row .link{white-space:nowrap}
+
+#studio .shell.wide{grid-template-columns:clamp(197px,16%,260px) minmax(0,1fr)}
+#studio .shell.wide .detail{display:none}
+#studio .shell.wide .showPlan{display:flex;color:var(--lav)}
+#studio .shell.wide.review .detail{display:flex;position:absolute;inset:0 0 0 auto;width:min(365px,88%);z-index:3}
+#studio .bodypane.livepane{padding:12px;overflow:auto}
+#studio .bodypane.livepane>*{max-width:none}
+#studio .livepane~.composer{max-width:none;width:calc(100% - 24px);margin:0 12px 12px}
+#studio .livepane~.composer textarea{height:32px}
+#studio .tiles{display:grid;gap:10px;height:100%;grid-template-columns:repeat(var(--columns,1),minmax(0,1fr));grid-auto-rows:minmax(230px,1fr)}
+#studio .tile{display:flex;flex-direction:column;min-height:0;border:1px solid var(--line);border-radius:9px;background:#121216;overflow:hidden}
+#studio .tile.busy{border-color:#5d5590}
+#studio .tile:has(.screen:focus-within){border-color:var(--lav)}
+#studio .tilehead{padding:7px 9px;background:#212128;border-bottom:1px solid var(--line);flex:none}
+#studio .tilehead strong{display:block;font-weight:600;font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#studio .tilehead small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-variant-numeric:tabular-nums}
+#studio .tilehead .log{margin:0;padding:4px 8px;flex:none;white-space:nowrap}
+#studio .busy .tilehead small{color:var(--lav)}
+#studio .feed{flex:1;min-height:0;overflow:auto;padding:10px 12px;scrollbar-width:thin;scrollbar-color:#45454d transparent;font-size:12.5px}
+#studio .did+.did{margin-top:8px}
+#studio .did p,#studio p.did{white-space:pre-wrap;line-height:1.5;color:#dedde8}
+#studio .did.is-think p{color:var(--dim);font-style:italic}
+#studio .did:is(.is-edit,.is-search,.is-tool) p{color:#b9d9ce;font-size:12px}
+#studio .did.is-error p{color:var(--gold)}
+#studio .did code{font:12px/1.5 "Cascadia Mono",Consolas,monospace;color:#c9c1ff;white-space:pre-wrap;overflow-wrap:anywhere}
+#studio .did pre{margin:4px 0 0;padding:6px 8px;max-height:170px;overflow:auto;font-size:11.5px;line-height:1.45;color:#a9b7b5;background:#0c0c0f}
+#studio .did.is-turn{border-top:1px solid var(--line);padding-top:6px}
+#studio .did.running:not(.is-turn):after{content:"working…";display:block;margin-top:2px;color:var(--lav);font-size:11px}
+#studio .screen{letter-spacing:0;flex:1;min-height:0;padding:6px;overflow:hidden;background:#121216}
+@container(max-width:940px){
+ #studio .shell.wide{grid-template-columns:minmax(0,1fr)}
+}
+@container(max-width:560px){
+ #studio .tilehead{flex-wrap:wrap}
+ #studio .tilehead .grow{flex:1 1 70%}
+}

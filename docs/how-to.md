@@ -90,8 +90,11 @@ Run `init` and `serve --port 5181` in the other folder. Each workspace has its o
 ### Check what the node knows
 `llm-huddle status` prints the workspace, whether the dashboard password is set, and the registered agents.
 
+### Watch all agents at the same time
+Open a thread and choose **Live**. Each agent has a pane with its steps or a terminal you can type in. [Watch every agent side by side](live-workspace.md#watch-every-agent-side-by-side)
+
 ### Work from the terminal instead of the dashboard
-`llm-huddle huddles` starts, reviews, approves and stops threads. `llm-huddle chats` manages connected chats. `llm-huddle sessions` launches CLI terminals. Each one opens directly on a personal desktop and prompts when password mode is enabled.
+`llm-huddle huddles` starts, reviews, approves and stops threads. `llm-huddle chats` manages connected chats. `llm-huddle sessions` launches CLI terminals. `llm-huddle stop-terminals` ends the terminals that stayed open after `serve` stopped. Each one opens directly on a personal desktop and prompts when password mode is enabled.
 
 ### Run the tests
 `dotnet test llm-huddle.slnx -c Release`. No accounts or keys are needed.

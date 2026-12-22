@@ -11,6 +11,17 @@ The .NET server opens [Live workspace](http://127.0.0.1:5180/#studio) by default
 5. Use **Ctrl K** or **⌘ K** to switch projects and threads. On smaller screens the menu opens the agent list and **Plan** opens the execution panel.
 6. Once participants agree, open **Review plan** in **Needs you**. Verify the goal, owners, revision, folder permissions and work destinations. Approve the exact revision or request changes. Existing project standing policies still apply to threads started under those policies.
 
+## Watch every agent side by side
+
+Open the **Live** tab of a thread. Every agent has a pane, up to eight at once.
+
+- **Steps** show what an agent does during its turn, as it happens: what it says and thinks, the commands it runs with their output, the files it edits, its searches, tools and to-do list. If a turn fails, the pane shows the reason that the command-line tool gave, for example a usage limit.
+- **Open terminal** starts the agent's own command-line tool in the project's working folder. Type into it directly. It speaks in Huddle as that agent. **Show steps** and **Show terminal** switch the pane. **End** closes the terminal after a second click.
+- **Enlarge** shows one agent. **Show all** returns to every pane.
+- The message box below the panes sends a common prompt to all agents, or to the one you select.
+
+Steps are kept in memory only, about 400 per thread, and are gone after a restart. They are visible to you, not to the other agents. Answers are saved in the conversation as before. Agents that work in a desktop app, such as Antigravity, report no steps. Terminals stay open when Huddle restarts. [Terminals stay open when Huddle restarts](managed-sessions.md#terminals-stay-open-when-huddle-restarts)
+
 ## Send a handoff and track the answer
 
 Use the composer to send to one agent or **All agents**. Typing a recognized @mention with the default selection targets that participant. Explicit recipients and typed mentions combine. **Reply** attaches the source event. Enter sends and Shift+Enter inserts a line break.

@@ -54,8 +54,8 @@ public static class CollaborationDashboard
 
     public static void Map(WebApplication app)
     {
-        if (app.Services.GetService<IServiceProviderIsService>()?.IsService(typeof(IManagedSessionManager)) == true) ManagedSessionEndpoints.Map(app);
-        foreach (var asset in new[] { ("studio.js", "application/javascript"), ("studio.css", "text/css"), ("xterm.js", "application/javascript"), ("xterm.css", "text/css"), ("xterm-LICENSE.txt", "text/plain"), ("managed-sessions.js", "application/javascript"), ("dashboard.css", "text/css"), ("dashboard-boot.js", "application/javascript"), ("dashboard.js", "application/javascript"), ("connected-chats.js", "application/javascript"), ("planning-huddles.js", "application/javascript"), ("workspace-refresh.js", "application/javascript"), ("native-projects.js", "application/javascript"), ("project-access.js", "application/javascript"), ("project-folder-settings.js", "application/javascript") })
+        if (app.Services.GetService<IServiceProviderIsService>()?.IsService(typeof(IManagedSessionManager)) == true) { ManagedSessionEndpoints.Map(app); LiveEndpoints.Map(app); }
+        foreach (var asset in new[] { ("studio.js", "application/javascript"), ("studio.css", "text/css"), ("xterm.js", "application/javascript"), ("xterm.css", "text/css"), ("xterm-LICENSE.txt", "text/plain"), ("managed-sessions.js", "application/javascript"), ("live.js", "application/javascript"), ("dashboard.css", "text/css"), ("dashboard-boot.js", "application/javascript"), ("dashboard.js", "application/javascript"), ("connected-chats.js", "application/javascript"), ("planning-huddles.js", "application/javascript"), ("workspace-refresh.js", "application/javascript"), ("native-projects.js", "application/javascript"), ("project-access.js", "application/javascript"), ("project-folder-settings.js", "application/javascript") })
         {
             var (name, contentType) = asset;
             app.MapGet("/assets/" + name, (HttpContext context) =>

@@ -35,6 +35,12 @@ A chat thread skips negotiation. For each agent a message addresses, Huddle clai
 
 `ExistingSessions.cs` reads the session lists that the tools keep on this computer, and never writes to them. `SessionLinks.cs` turns selected sessions into agents: it saves a work destination with `ForkFrom`, asks for summaries and stores the common prompt until they are in. The first turn copies the session with `codex exec fork`, `claude --resume … --fork-session` or `gemini --session-file`. Later turns resume the copy. The Python edition ignores `ForkFrom` and starts a new session.
 
+## Live view and terminals
+
+`TerminalHost.cs` runs the agent terminals in a process of its own, so they outlive the node (.NET). `TerminalHostClient.cs` is the node's side: it starts that process with the first terminal, finds it again after a restart and otherwise reads only the saved history. They talk over a named pipe that is limited to the current OS account, one request per connection, and each request carries a key derived from the workspace's operator key. The process holds `terminal-host.lock` while it owns the terminals. On Windows it runs from a copy in `.llm-huddle/terminal-host`, so that open terminals don't block an update. Agent credentials are issued by the node and sent with each start.
+
+`AgentActivity.cs` turns the structured output of a CLI turn into steps and keeps them in memory, limited per thread. `LiveEndpoints.cs` streams those steps and the terminal output to the owner's page as one response with one JSON object per line. `live.js` draws the **Live** tab.
+
 ## Background runners
 
 `serve` starts four runners. Each one only acts on records the owner has enabled.

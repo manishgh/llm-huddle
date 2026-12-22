@@ -3,6 +3,9 @@ using LlmHuddle.Cli.Security;
 using LlmHuddle.Cli.Worker;
 using LlmHuddle.Infrastructure;
 using LlmHuddle.Infrastructure.Collaboration;
+using LlmHuddle.Core.ManagedSessions;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 
 var command = args.Length > 0 && !args[0].StartsWith('-') ? args[0].ToLowerInvariant() : "help";
 var workspace = Path.GetFullPath(GetOption(args, "--workspace") ?? Directory.GetCurrentDirectory());
@@ -40,6 +43,9 @@ switch (command)
     case "huddles": return await PlanningHuddlesCli.RunAsync(nodeUrl, ReadHidden);
     case "chats" or "chat-connections": return await ConnectedChatsCli.RunAsync(nodeUrl, ReadHidden);
     case "sessions": return await ManagedSessionsCli.RunAsync(nodeUrl, ReadHidden);
+
+    case "stop-terminals": return await StopTerminalsAsync(workspace);
+    case TerminalHost.Command: return await TerminalHost.RunAsync(workspace, Console.In, Console.Out);
 
     case "help" or "--help" or "-h":
         PrintHelp();
@@ -106,8 +112,27 @@ static async Task<int> ServeAsync(string[] args, string workspace)
     Console.WriteLine(localDesktop ? "  Open the dashboard on this desktop. No password is required." : password.IsConfigured
         ? "  Dashboard sign-in is configured."
         : "  First sign-in: open the dashboard and choose Set up dashboard, or run set-dashboard-password in another terminal.");
-    await app.RunAsync();
+    var terminals = app.Services.GetRequiredService<IManagedSessionManager>();
+    if (await OpenTerminals(terminals) is > 0 and var kept) Console.WriteLine($"  Terminals     : {kept} still open from before");
+    await app.StartAsync();
+    await app.WaitForShutdownAsync();
+    if (config.KeepTerminalsRunning && await OpenTerminals(terminals) is > 0 and var open)
+        Console.WriteLine($"{open} agent terminal{(open == 1 ? " keeps" : "s keep")} running. Start Huddle again to return to {(open == 1 ? "it" : "them")}, or run: llm-huddle stop-terminals");
     return 0;
+
+    static async Task<int> OpenTerminals(IManagedSessionManager terminals)
+    {
+        try { return (await terminals.ListAsync(Environment.UserName)).Count(s => TerminalHostClient.IsLive(s.State)); }
+        catch (Exception e) when (e is IOException or TimeoutException or InvalidOperationException or Microsoft.Data.Sqlite.SqliteException) { return 0; }
+    }
+}
+
+static async Task<int> StopTerminalsAsync(string workspace)
+{
+    if (!Directory.Exists(Path.Combine(workspace, WorkspaceConfigLoader.StateDirectoryName))) { Console.Error.WriteLine("This folder is not a Huddle workspace. Use --workspace."); return 1; }
+    await using var terminals = new TerminalHostClient(workspace, TerminalHost.KeyFor(LocalHubCredentials.LoadOrCreate(workspace).OperatorKey), []);
+    try { Console.WriteLine($"Stopped {await terminals.EndAllAsync()} agent terminal(s)."); return 0; }
+    catch (Exception e) when (e is IOException or TimeoutException or UnauthorizedAccessException) { Console.Error.WriteLine("The terminals could not be stopped. " + e.Message); return 1; }
 }
 
 static async Task<int> StatusAsync(string workspace)
@@ -220,6 +245,7 @@ static void PrintHelp()
       llm-huddle huddles                      Start, review, approve or stop planning threads.
       llm-huddle chats                        Approve, browse or revoke connected project chats.
       llm-huddle sessions                     Launch and manage local CLI sessions.
+      llm-huddle stop-terminals               End the agent terminals that stayed open after serve stopped.
 
     Guides: docs/getting-started.md
     """);

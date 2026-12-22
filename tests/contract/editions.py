@@ -67,6 +67,8 @@ class Node:
             self.process.terminate()
             self.process.wait(timeout=20)
             self.process = None
+            if self.edition == "dotnet" and (self.workspace / ".llm-huddle" / "terminal-host.lock").exists():
+                self.cli("stop-terminals")  # .NET terminals outlive the server and would keep the folder in use.
 
     def request(self, path, body=None, token=None, expected=200, method=None, extra_headers=None):
         headers = {

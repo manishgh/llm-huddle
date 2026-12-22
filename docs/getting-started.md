@@ -137,7 +137,8 @@ Approval releases only the assignments you saw. Each host still applies its own 
 | --- | --- |
 | `planningApiProfiles` | Text-only API participants. The defaults `api-openai`, `api-anthropic` and `api-gemini` appear in **New thread** when `OPENAI_API_KEY`, `ANTHROPIC_API_KEY` or `GEMINI_API_KEY` is set in the `serve` environment. They can only discuss, propose and accept, within the thread's planning budget. |
 | `profiles` | The model, endpoint, key variable and per-million-token prices behind each API planner. |
-| `managedCliProviders` | Terminals offered under **CLI sessions · WIP**. Defaults: `claude`, `codex`, `gemini`. |
+| `managedCliProviders` | Terminals offered under **Agent terminals** and in the **Live** tab. Defaults: `claude`, `codex`, `gemini`. |
+| `keepTerminalsRunning` | Keep agent terminals open while Huddle restarts. .NET edition. Default: `true`. |
 | `codexProgressGrants` | Folders where Codex may post progress into a thread. Usually managed in **Project settings → Codex progress**. |
 
 ```json

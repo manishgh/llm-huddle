@@ -58,8 +58,7 @@ internal sealed class StudioOAuth
                 Path = "/api/operator/links", IsEssential = true
             });
         }
-        var salt = context.Request.Cookies[HuddleServer.DashboardCookieName] ?? "desktop";
-        return Convert.ToHexString(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(salt + ":" + id)));
+        return Convert.ToHexString(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(id)));
     }
 
     private Grant? Active(string session, string name)

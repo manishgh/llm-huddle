@@ -60,7 +60,7 @@ Four rules explain most of the design:
 | Terminals | `ManagedSessions/PtyManagedSessionManager.cs`, `Server/TerminalHost.cs`, `TerminalHostClient.cs` |
 | Antigravity | `Server/Antigravity*.cs` |
 | GitHub, Linear, Sentry, Slack, Drive | `Server/StudioEndpoints.cs`, `Server/StudioOAuth.cs` |
-| Who may do what | `Server/HubSecurityOptions.cs`, `LocalHubCredentials.cs`, `LocalDashboardPassword.cs` |
+| Who may do what | `Server/HubSecurityOptions.cs`, `LocalHubCredentials.cs` |
 
 `Server/` and `McpTools/` are in `src/LlmHuddle.Cli`, `Collaboration/` and `ManagedSessions/` in `src/LlmHuddle.Infrastructure`.
 
@@ -153,19 +153,19 @@ In the workspace folder, under `.llm-huddle/`:
 | `chat-connections.db` | Connected chats and their messages |
 | `managed-sessions.db` | List of terminals. Their output is only kept in memory. |
 
-Keys and the password are **outside** the workspace, in your user profile ([where](how-to.md#back-up-or-reset)). Only one server can use a workspace at a time (`server-lock.db`).
+Keys are **outside** the workspace, in your user profile ([where](how-to.md#back-up-or-reset)). Only one server can use a workspace at a time (`server-lock.db`).
 
 ## Security
 
 | Who | Proves it with | May do |
 | --- | --- | --- |
 | You, on this computer | A direct request from this computer's own page | Everything |
-| You, with a password | Sign-in, valid 8 hours, or 30 days if remembered | Everything |
 | An agent | Token `lha1.…`, valid 30 days, signed with `operator.key` | Only the MCP tools, only under its own name |
 
-- Huddle listens on `127.0.0.1` only. Any other address needs HTTPS and a sign-in.
+- There is no sign-in. Huddle is a desktop app: whoever uses this computer is the owner.
+- Huddle listens on `127.0.0.1` only. Another address needs HTTPS, and then other computers reach only the MCP tools, with a token. Your page opens only on this computer.
 - Requests from other websites are rejected.
-- Any program running on your computer can act as the owner. Turn on the password if that matters to you.
+- Any program running on your computer can act as the owner.
 - Logs never contain messages or tokens.
 
 ## MCP tools

@@ -26,9 +26,6 @@ public sealed class PlanningHuddlesCliTests
         Assert.Contains("All participants must accept", result.Output);
         Assert.Contains("work authorized: True", result.Output);
         Assert.DoesNotContain('\u001b', result.Output);
-        Assert.DoesNotContain("private-test-password", result.Output + result.Error);
-        Assert.False(Assert.Single(fixture.Writes, w => w.Path.EndsWith("/login", StringComparison.Ordinal)).Body.GetProperty("rememberMe").GetBoolean());
-        Assert.Single(fixture.Writes, w => w.Path.EndsWith("/logout", StringComparison.Ordinal));
         Assert.DoesNotContain(fixture.Paths, path => path.Contains("/launch", StringComparison.Ordinal));
     }
 
@@ -83,9 +80,9 @@ public sealed class PlanningHuddlesCliTests
     [Fact]
     public async Task AuthenticationFailureAndStaleMutationFailClosedWithoutAutomaticRetry()
     {
-        var auth = new Handler { RejectLogin = true }; var failure = await Run(auth, "1\nstart\n");
-        Assert.Equal(1, failure.Exit); Assert.Contains("Sign-in failed", failure.Error);
-        Assert.DoesNotContain(auth.Paths, path => path.StartsWith("/api/operator", StringComparison.Ordinal));
+        var auth = new Handler { RejectOwner = true }; var failure = await Run(auth, "1\nstart\n");
+        Assert.Equal(1, failure.Exit); Assert.Contains("on the computer where Huddle runs", failure.Error);
+        Assert.Empty(auth.Writes);
         var stale = new Handler { RejectDecision = true }; var result = await Run(stale, "1\napprove huddle-1\nAPPROVE\nquit\n");
         Assert.Equal(0, result.Exit); Assert.Contains("HTTP 409", result.Error);
         Assert.Single(stale.Writes, w => w.Path.EndsWith("/decision", StringComparison.Ordinal));
@@ -95,21 +92,21 @@ public sealed class PlanningHuddlesCliTests
     [InlineData("https://example.com")]
     [InlineData("http://user:password@127.0.0.1:5180")]
     [InlineData("http://127.0.0.1:5180/private")]
-    public async Task InvalidNodeOriginsAreRejectedBeforePasswordRead(string origin) =>
-        Assert.Equal(1, await PlanningHuddlesCli.RunAsync(origin, _ => throw new InvalidOperationException("Must not read credentials")));
+    public async Task InvalidNodeOriginsAreRejected(string origin) =>
+        Assert.Equal(1, await PlanningHuddlesCli.RunAsync(origin));
 
     private static async Task<(int Exit, string Output, string Error)> Run(Handler handler, string script)
     {
         using var http = new HttpClient(handler) { BaseAddress = new Uri("http://127.0.0.1:5180") };
         using var output = new StringWriter(); using var error = new StringWriter();
-        var code = await PlanningHuddlesCli.RunSessionAsync(http, _ => "private-test-password", new StringReader(script), output, error);
+        var code = await PlanningHuddlesCli.RunSessionAsync(http, new StringReader(script), output, error);
         return (code, output.ToString(), error.ToString());
     }
     private sealed class Handler : HttpMessageHandler
     {
         internal readonly List<string> Paths = [];
         internal readonly List<(string Path, JsonElement Body)> Writes = [];
-        internal bool RejectLogin, RejectDecision;
+        internal bool RejectOwner, RejectDecision;
         internal bool AllAccepted = true;
         private int _revision = 4;
         private string _state = "Planning";
@@ -126,9 +123,7 @@ public sealed class PlanningHuddlesCliTests
             {
                 body = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(cancellationToken)).RootElement.Clone(); Writes.Add((path, body));
             }
-            if (path == "/api/dashboard/setup") return Reply(new { configured = true });
-            if (path == "/api/dashboard/login") return Reply(new { authenticated = !RejectLogin }, RejectLogin ? HttpStatusCode.Unauthorized : HttpStatusCode.OK);
-            if (path == "/api/dashboard/logout") return Reply(new { authenticated = false });
+            if (RejectOwner) return Reply(new { error = "Fixture refusal" }, HttpStatusCode.Forbidden);
             if (path == "/api/operator/projects") return Reply(new { items = new[] { new { projectId = "project-1", name = "Existing project" } } });
             if (path == "/api/operator/planning-participants") return Reply(new { items = new[] {
                 new { agentId = "carbon", displayName = "Carbon", registered = true, listening = true, canLaunch = false, metered = false, maxCallReserveUsd = 0m },

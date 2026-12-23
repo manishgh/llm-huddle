@@ -50,7 +50,6 @@ async def chat(node, issuer, bridge, conversation):
 def workflow(n, server, bridge):
     n.edition = server
     n.cli("init")
-    password = Path(n.cli("set-dashboard-password", "--generate")).read_text().strip()
     tokens = {a: n.cli("agent-token", "--agent", a) for a in ("neon", "codex")}
     n.env.update(
         LLM_HUDDLE_AGENT_TOKEN=tokens["neon"],
@@ -58,7 +57,6 @@ def workflow(n, server, bridge):
         LLM_HUDDLE_HOOK_TICKET_ROOT=str(n.workspace.parent / "tickets"),
     )
     n.start(server)
-    n.request("/api/dashboard/login", {"password": password})
     for a, t in tokens.items():
         n.tool(t, "huddle_register", modelFamily="google" if a == "neon" else "openai", modelId="fixture")
     conversation = key()

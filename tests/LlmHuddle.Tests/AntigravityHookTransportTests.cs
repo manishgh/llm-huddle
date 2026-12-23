@@ -78,7 +78,7 @@ public sealed class AntigravityHookTransportTests
         Assert.False(inbox.IsError ?? false);
         Assert.Empty(Body(inbox).GetProperty("items").EnumerateArray());
         using var owner = new HttpClient { BaseAddress = origin };
-        owner.DefaultRequestHeaders.Authorization = new("Bearer", ownerKey);
+        owner.AsOwner();
         var registered = await owner.GetFromJsonAsync<JsonElement>("/api/operator/connected-chats");
         Assert.Equal(2, registered.GetProperty("items").GetArrayLength());
         var projects = await owner.GetFromJsonAsync<JsonElement>("/api/operator/projects");

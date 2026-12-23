@@ -9,7 +9,7 @@ internal static class ManagedSessionsCli
 {
     private const string Sessions = "/api/operator/sessions";
 
-    public static async Task<int> RunAsync(string address, Func<string, string> readPassword)
+    public static async Task<int> RunAsync(string address)
     {
         if (!Uri.TryCreate(address, UriKind.Absolute, out var node) || !node.IsLoopback ||
             node.Scheme is not ("http" or "https") || node.UserInfo.Length > 0 || node.PathAndQuery != "/" || node.Fragment.Length > 0)
@@ -22,32 +22,20 @@ internal static class ManagedSessionsCli
             Console.Error.WriteLine("Open an interactive terminal to manage sessions.");
             return 1;
         }
-        using var http = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false, UseProxy = false, CookieContainer = new() })
+        using var http = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false, UseProxy = false })
             { BaseAddress = node, Timeout = TimeSpan.FromSeconds(30) };
         http.DefaultRequestHeaders.Add("Origin", node.GetLeftPart(UriPartial.Authority));
         try
         {
             http.DefaultRequestHeaders.Add("X-Huddle-Desktop", "1");
-            var setup = await Request(http, "/api/dashboard/setup");
-            var localDesktop = setup.TryGetProperty("localDesktop", out var local) && local.GetBoolean();
-            if (!localDesktop)
-            {
-                if (!setup.GetProperty("configured").GetBoolean())
-                {
-                    Console.WriteLine($"First open {node} and set up your dashboard password.");
-                    return 1;
-                }
-                await Request(http, "/api/dashboard/login", new { password = readPassword("Dashboard password: "), rememberMe = false });
-            }
             Console.WriteLine("Commands: providers, new PROVIDER NAME, list, open ID, stop ID, quit");
-            try { await Shell(http); }
-            finally { if (!localDesktop) { using var logout = await http.PostAsJsonAsync("/api/dashboard/logout", new { }); } }
+            await Shell(http);
             return 0;
         }
         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or InvalidOperationException or JsonException)
         {
-            Console.Error.WriteLine(ex is HttpRequestException { StatusCode: HttpStatusCode.Unauthorized }
-                ? "Sign-in failed or your session expired." : "Could not complete the request. Check that your local node is running.");
+            Console.Error.WriteLine(ex is HttpRequestException { StatusCode: HttpStatusCode.Forbidden }
+                ? "Run this command on the computer where Huddle runs." : "Could not complete the request. Check that your local node is running.");
             return 1;
         }
     }

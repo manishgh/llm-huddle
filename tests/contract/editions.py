@@ -1,7 +1,6 @@
 """Run the same wire-level contract against either installed server, or switch mid-test."""
 
 import argparse
-import http.cookiejar
 import json
 import os
 from pathlib import Path
@@ -26,9 +25,7 @@ class Node:
         self.workspace = directory / "workspace"
         self.workspace.mkdir()
         self.env = {**os.environ, "LLM_HUDDLE_CREDENTIALS_DIR": str(directory / "credentials")}
-        self.client = urllib.request.build_opener(
-            urllib.request.ProxyHandler({}), urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar())
-        )
+        self.client = urllib.request.build_opener(urllib.request.ProxyHandler({}))
         with socket.socket() as sock:
             sock.bind(("127.0.0.1", 0))
             self.port = sock.getsockname()[1]
@@ -56,7 +53,7 @@ class Node:
             if self.process.poll() is not None:
                 raise RuntimeError(f"{edition} exited during startup")
             try:
-                self.request("/api/dashboard/status")
+                self.request("/api/operator/status")
                 return
             except OSError:
                 time.sleep(0.075)
@@ -73,11 +70,13 @@ class Node:
     def request(self, path, body=None, token=None, expected=200, method=None, extra_headers=None):
         headers = {
             "Origin": self.origin,
+            "X-Huddle-Desktop": "1",
             "Content-Type": "application/json",
             "Accept": "application/json, text/event-stream",
         }
         if token:
             headers["Authorization"] = "Bearer " + token
+            del headers["X-Huddle-Desktop"]
         headers.update(extra_headers or {})
         req = urllib.request.Request(
             self.origin + path,
@@ -118,20 +117,20 @@ class Node:
 
 def workflow(node, first, second):
     node.edition = first
-    desktop = {"X-Huddle-Desktop": "1"}
-    node.start(first)
-    assert node.request("/api/dashboard/status", extra_headers=desktop)["localDesktop"]
-    node.request("/api/operator/projects", extra_headers=desktop)
-    node.request("/api/operator/projects", extra_headers={**desktop, "Forwarded": "for=192.0.2.1"}, expected=401)
-    node.request("/api/operator/projects", extra_headers={**desktop, "Origin": "http://example.invalid"}, expected=403)
-    node.request("/mcp", {}, extra_headers=desktop, expected=401)
-    node.stop()
-    password = Path(node.cli("set-dashboard-password", "--generate")).read_text().strip()
     tokens = {a: node.cli("agent-token", "--agent", a) for a in ["codex", "neon"]}
-    node.start(first, "--require-dashboard-password")
-    node.request("/api/operator/projects", extra_headers=desktop, expected=401)
-    node.request("/api/operator/projects", expected=401)
-    node.request("/api/dashboard/login", {"password": password})
+    node.start(first)
+    # The owner is whoever uses this computer. There is no sign-in, and nobody else gets in.
+    node.request("/api/operator/projects")
+    for refused in (
+        {"X-Huddle-Desktop": "0"},
+        {"Forwarded": "for=192.0.2.1"},
+        {"X-Forwarded-For": "192.0.2.1"},
+        {"Origin": "http://example.invalid"},
+        {"Sec-Fetch-Site": "cross-site"},
+        {"Authorization": "Bearer " + tokens["codex"]},
+    ):
+        node.request("/api/operator/projects", extra_headers=refused, expected=403)
+    node.request("/mcp", {}, expected=401)
     for agent, family in [("codex", "CodexGpt"), ("neon", "Gemini")]:
         node.tool(tokens[agent], "huddle_register", modelFamily=family, modelId="fixture")
     project_body = {"name": "Fixture", "description": "Review R&D, C++ and Grüße.", "requestId": key()}

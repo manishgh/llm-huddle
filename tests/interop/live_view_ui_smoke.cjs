@@ -4,7 +4,7 @@ const {scenario}=require('./dashboard_ui_smoke.cjs');
 const source=fs.readFileSync(path.join(__dirname,'../../src/LlmHuddle.Cli/Server/DashboardAssets/live.js'),'utf8');
 const settle=async()=>{for(let n=0;n<20;n++)await new Promise(resolve=>setImmediate(resolve))};
 (async()=>{
- const {context,calls,terminals}=await scenario('',true);
+ const {context,calls,terminals}=await scenario('');
  const Plain=context.document.createElement('div').constructor;
  Plain.prototype.getBoundingClientRect=()=>({width:0,height:0});
  context.document.createElement=tag=>{const element=new Plain(tag),classes=new Set();

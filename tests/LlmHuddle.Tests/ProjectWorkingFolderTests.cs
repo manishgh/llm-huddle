@@ -37,9 +37,8 @@ public sealed class ProjectWorkingFolderTests:IDisposable
     public async Task OwnerMetadataNormalizesPersistsAndClearsWithoutExposingOrGrantingWork()
     {
         var workspace=Path.Combine(_root,"node");var chosen=Path.Combine(_root,"Chosen project with spaces");Directory.CreateDirectory(workspace);Directory.CreateDirectory(chosen);
-        var password=new LocalDashboardPassword(workspace,credentialDirectory:Path.Combine(_root,"credentials"));password.SetPassword("fixture only password 96834");
         string projectId;
-        await using(var app=HuddleServer.BuildWebApplication(new WorkspaceConfig{ResolvedWorkspaceRoot=workspace},"http://127.0.0.1:0",securityOptions: new("fixture-node-signing"){DashboardPassword=password}))
+        await using(var app=HuddleServer.BuildWebApplication(new WorkspaceConfig{ResolvedWorkspaceRoot=workspace},"http://127.0.0.1:0",securityOptions: new("fixture-node-signing")))
         {
             await app.StartAsync();
             try
@@ -49,12 +48,12 @@ public sealed class ProjectWorkingFolderTests:IDisposable
                 var foreign=await projects.CreateProjectAsync(new("Foreign project",CollaborationProjectKind.Research,"Fixture","another-local-user",Key(),"claude"));
                 using var http=Client(app);
                 var route="/api/operator/projects/"+projectId+"/working-folder";
-                Assert.Equal(HttpStatusCode.Unauthorized,(await http.GetAsync(route)).StatusCode);
-                Assert.Equal(HttpStatusCode.Unauthorized,(await http.GetAsync(route+"/directories")).StatusCode);
-                Assert.Equal(HttpStatusCode.Unauthorized,(await http.GetAsync("/api/operator/local-directories")).StatusCode);
+                Assert.Equal(HttpStatusCode.Forbidden,(await http.GetAsync(route)).StatusCode);
+                Assert.Equal(HttpStatusCode.Forbidden,(await http.GetAsync(route+"/directories")).StatusCode);
+                Assert.Equal(HttpStatusCode.Forbidden,(await http.GetAsync("/api/operator/local-directories")).StatusCode);
                 http.DefaultRequestHeaders.Add("Origin",http.BaseAddress!.GetLeftPart(UriPartial.Authority));
-                Assert.Equal(HttpStatusCode.Unauthorized,(await http.PutAsJsonAsync(route,new{workspacePath=chosen})).StatusCode);
-                Assert.Equal(HttpStatusCode.OK,(await http.PostAsJsonAsync("/api/dashboard/login",new{password="fixture only password 96834"})).StatusCode);
+                Assert.Equal(HttpStatusCode.Forbidden,(await http.PutAsJsonAsync(route,new{workspacePath=chosen})).StatusCode);
+                http.DefaultRequestHeaders.Add("X-Huddle-Desktop","1");
                 Assert.Null((await http.GetFromJsonAsync<ProjectWorkingFolderEndpoints.WorkingFolder>(route))!.WorkspacePath);
                 var created=Path.Combine(_root,"Created from setup");
                 var missingParent=Path.Combine(_root,"missing parent","child");
@@ -93,13 +92,13 @@ public sealed class ProjectWorkingFolderTests:IDisposable
             finally{await app.StopAsync();}
         }
         // A fresh node instance reads the same metadata; no browser-local state is involved.
-        await using(var app=HuddleServer.BuildWebApplication(new WorkspaceConfig{ResolvedWorkspaceRoot=workspace},"http://127.0.0.1:0",securityOptions: new("fixture-node-signing"){DashboardPassword=password}))
+        await using(var app=HuddleServer.BuildWebApplication(new WorkspaceConfig{ResolvedWorkspaceRoot=workspace},"http://127.0.0.1:0",securityOptions: new("fixture-node-signing")))
         {
             await app.StartAsync();
             try
             {
                 using var http=Client(app);http.DefaultRequestHeaders.Add("Origin",http.BaseAddress!.GetLeftPart(UriPartial.Authority));
-                Assert.Equal(HttpStatusCode.OK,(await http.PostAsJsonAsync("/api/dashboard/login",new{password="fixture only password 96834"})).StatusCode);
+                http.DefaultRequestHeaders.Add("X-Huddle-Desktop","1");
                 var route="/api/operator/projects/"+projectId+"/working-folder";
                 Assert.Equal(chosen,(await http.GetFromJsonAsync<ProjectWorkingFolderEndpoints.WorkingFolder>(route))!.WorkspacePath);
                 Assert.Equal(HttpStatusCode.OK,(await http.PutAsJsonAsync(route,new{workspacePath=(string?)null})).StatusCode);
@@ -111,7 +110,7 @@ public sealed class ProjectWorkingFolderTests:IDisposable
     private static HttpClient Client(Microsoft.AspNetCore.Builder.WebApplication app)
     {
         var address=app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.Single();
-        return new HttpClient(new HttpClientHandler{CookieContainer=new CookieContainer()}){BaseAddress=new(address)};
+        return new HttpClient{BaseAddress=new(address)};
     }
     public void Dispose()
     {

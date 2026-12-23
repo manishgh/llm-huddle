@@ -40,7 +40,7 @@ function planningConnectionsPanel(projectId,participants,version,autoPoll=false,
   let connectionsLoaded=false;
   append(element,node('h3',huddleId?'Participants':'Connect for planning'),note,list,emptyNote);
   if(huddleId)element.append(quickConnections);
-  const current=()=>signedIn&&version===routeVersion&&element.isConnected;
+  const current=()=>version===routeVersion&&element.isConnected;
   const candidates=huddleId?participants:participants.filter(item=>!item.metered&&PLANNING_MANAGED_HOSTS.includes(planningNativeHostId(item)));
   for(const info of candidates){const name=huddleId?threadName(info.agentId,info.displayName):info.displayName||info.agentId,hostId=planningNativeHostId(info),managed=!info.metered&&PLANNING_MANAGED_HOSTS.includes(hostId),row=node('details',undefined,'planning-participant-row'),summary=node('summary'),leaderBadge=huddleId?node('span','👑 Leader','leader-crown-badge'):null,status=node('span','Checking connection…','planning-readiness'),agreement=node('span',undefined,'planning-agreement'),content=node('div',undefined,'planning-participant-detail'),providerText=planningProviderLabel(info.agentId,info),providerPill=huddleId&&providerText?node('span',providerText,'provider-pill'):null,role=node('p',undefined,'help'),leasesNote=node('p',undefined,'participant-path-leases'),detail=node('p',undefined,'help'),scope=node('p',undefined,'meta'),heartbeat=node('p',undefined,'meta'),receiptText=node('p',undefined,'help'),history=node('p',undefined,'meta'),earlier=node('p',undefined,'help'),remaining=node('p',undefined,'meta'),error=node('p',undefined,'help'),actions=node('div',undefined,'planning-participant-actions'),connect=node('button','Connect '+name+' for planning'),disconnect=node('button','Disconnect '+name),makeLeader=huddleId?node('button','Make leader'):null,manual=node('details'),invitation=node('pre'),copy=node('button','Copy invitation'),metadata=node('details'),nativeId=node('code');let record=null,busy=false,leaderBusy=false;
     if(leaderBadge)leaderBadge.hidden=true;
@@ -171,7 +171,7 @@ async function renderProjectPlanningHuddles(projectId,version,mount) {
   const section=node('section',undefined,'project-planning-huddles'),top=node('div',undefined,'connected-chat-section-head');
   const title=node('h3','Threads');append(top,title);const existing=node('a','Connect existing agent chats','planning-secondary');existing.href=fragment('project',projectId,'connect-chats');
   const list=node('div',undefined,'list-section');append(section,top,list,existing);mount.append(section);let inFlight=null;
-  const current=()=>signedIn&&version===routeVersion&&section.isConnected;
+  const current=()=>version===routeVersion&&section.isConnected;
   async function refresh(){if(!current()||!workspaceIsVisible())return;if(inFlight)return inFlight;
     inFlight=(async()=>{const result=await api('/projects/'+encodeURIComponent(projectId)+'/huddles');if(!current())return;
       workspaceReconcileRows(list,result.items,item=>(item.huddle||item).huddleId,()=>{const row=node('section',undefined,'planning-project-row'),link=node('a',undefined,'conversation-row'),text=node('div');append(text,node('h3'),node('small',undefined,'meta'));append(link,text,node('span',undefined,'tag'));append(row,link);return row},
@@ -999,7 +999,7 @@ async function planningHuddlePage(projectId,huddleId,version,openedRevision=null
   append(rail,approvalRoutes,reviewNote,reviewRevision,approve,feedbackDetails);append(tools,destinationBox,budgetDetails,stop);planBox.append(tools);
   let decisionBusy=false;
   let current=snapshot,reviewedRevision=snapshot.huddle.revision,stopped=false,timer=null,lastRendered='';
-  const stillCurrent=()=>!stopped&&signedIn&&version===routeVersion&&layout.isConnected;
+  const stillCurrent=()=>!stopped&&version===routeVersion&&layout.isConnected;
   let destinationSignature='',currentDestinations=destinations.items;
   const recordContext=()=>({current:stillCurrent(),snapshot:current,destinations:currentDestinations});
   function showDestinations(items){

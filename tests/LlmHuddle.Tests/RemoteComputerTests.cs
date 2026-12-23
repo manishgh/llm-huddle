@@ -291,7 +291,7 @@ public sealed class RemoteComputerTests : IDisposable
             _port = ((IPEndPoint)probe.LocalEndpoint).Port;
         }
         await using var app = HuddleServer.BuildWebApplication(new WorkspaceConfig { ResolvedWorkspaceRoot = workspace, Profiles = [], KeepTerminalsRunning = false }, "http://127.0.0.1:0",
-            securityOptions: new("fixture-signing") { DashboardPassword = new(workspace, credentialDirectory: Path.Combine(_root, "credentials")), AllowLocalDesktop = true }, agentPort: _port);
+            securityOptions: new("fixture-signing"), agentPort: _port);
         var remote = app.Services.GetRequiredService<RemoteComputers>();
         remote.Ssh = remote.Kubectl = _ssh;
         await app.StartAsync();
@@ -335,7 +335,7 @@ public sealed class RemoteComputerTests : IDisposable
         // The address for other computers leads to the agents' tools and nothing else.
         using var agents = new HttpClient { BaseAddress = new($"http://127.0.0.1:{_port}") };
         agents.DefaultRequestHeaders.Add("X-Huddle-Desktop", "1");
-        foreach (var path in new[] { "/", "/status", "/api/operator/computers", "/api/dashboard/session", "/assets/pages.js" }) Assert.Equal(HttpStatusCode.NotFound, (await agents.GetAsync(path)).StatusCode);
+        foreach (var path in new[] { "/", "/status", "/api/operator/computers", "/assets/pages.js" }) Assert.Equal(HttpStatusCode.NotFound, (await agents.GetAsync(path)).StatusCode);
         Assert.Equal(HttpStatusCode.Unauthorized, (await agents.PostAsJsonAsync("/mcp", new { })).StatusCode);
         await app.StopAsync();
     }

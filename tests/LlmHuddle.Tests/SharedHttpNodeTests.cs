@@ -112,8 +112,8 @@ public sealed class SharedHttpNodeTests
         await app.StartAsync();
         using var http = new HttpClient { BaseAddress = new Uri(app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.Single()) };
         Assert.Equal(HttpStatusCode.Unauthorized, (await http.PostAsync("/mcp", new StringContent("{}"))).StatusCode);
-        Assert.Equal(HttpStatusCode.Unauthorized, (await http.GetAsync("/api/operator/status")).StatusCode);
-        Assert.Equal(HttpStatusCode.OK, (await http.GetAsync("/api/dashboard/setup")).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await http.GetAsync("/api/operator/status")).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await http.GetAsync("/")).StatusCode);
     }
 
     [Fact]
@@ -128,17 +128,17 @@ public sealed class SharedHttpNodeTests
         using var http = new HttpClient { BaseAddress = new Uri(address) };
         Assert.Equal(HttpStatusCode.OK, (await http.GetAsync("/")).StatusCode);
         var denied = await http.GetAsync("/api/operator/security-probe?private=never-log-this");
-        Assert.Equal(HttpStatusCode.Unauthorized, denied.StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
         var deniedBody = await denied.Content.ReadAsStringAsync();
         Assert.DoesNotContain(HumanKey, deniedBody);
         using (var metadata = System.Text.Json.JsonDocument.Parse(deniedBody))
             Assert.False(string.IsNullOrWhiteSpace(metadata.RootElement.GetProperty("traceId").GetString()));
         http.DefaultRequestHeaders.Authorization = new("Bearer", HumanKey);
         Assert.Equal(HttpStatusCode.Unauthorized, (await http.PostAsync("/mcp", new StringContent("{}"))).StatusCode);
-        Assert.Equal(HttpStatusCode.OK, (await http.GetAsync("/api/operator/security-probe")).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await http.GetAsync("/api/operator/security-probe")).StatusCode);
         var scoped = CollaborationActor.IssueAgentToken("agent-one", HumanKey);
         http.DefaultRequestHeaders.Authorization = new("Bearer", scoped);
-        Assert.Equal(HttpStatusCode.Unauthorized, (await http.GetAsync("/api/operator/security-probe")).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await http.GetAsync("/api/operator/security-probe")).StatusCode);
         using (var wrongHost = new HttpRequestMessage(HttpMethod.Get, "/"))
         {
             wrongHost.Headers.Host = "rebinding.invalid";
@@ -166,6 +166,50 @@ public sealed class SharedHttpNodeTests
         Assert.DoesNotContain(HumanKey, logs);
         Assert.DoesNotContain(scoped, logs);
         Assert.DoesNotContain("never-log-this", logs);
+    }
+
+    [Fact]
+    public async Task TheOwnerIsWhoeverUsesThisComputerWithoutSigningIn()
+    {
+        await using var app = HuddleServer.BuildWebApplication(new(), "http://127.0.0.1:0", securityOptions: new(HumanKey));
+        app.MapMethods("/api/operator/security-probe", ["GET", "POST"], () => Results.Ok());
+        await app.StartAsync();
+        var address = app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.Single();
+        using var owner = new HttpClient { BaseAddress = new Uri(address) };
+        async Task<HttpStatusCode> Send(string method, params (string Name, string Value)[] headers)
+        {
+            using var request = new HttpRequestMessage(new(method), "/api/operator/security-probe");
+            foreach (var (name, value) in headers) request.Headers.Add(name, value);
+            using var response = await owner.SendAsync(request);
+            return response.StatusCode;
+        }
+        var desktop = ("X-Huddle-Desktop", "1");
+        Assert.Equal(HttpStatusCode.OK, await Send("GET", desktop));
+        Assert.Equal(HttpStatusCode.OK, await Send("POST", desktop, ("Origin", address)));
+        Assert.Equal(HttpStatusCode.Forbidden, await Send("GET"));
+        Assert.Equal(HttpStatusCode.Forbidden, await Send("POST", desktop));
+        Assert.Equal(HttpStatusCode.Forbidden, await Send("GET", desktop, ("Origin", "https://attacker.invalid")));
+        Assert.Equal(HttpStatusCode.Forbidden, await Send("GET", desktop, ("Sec-Fetch-Site", "cross-site")));
+        Assert.Equal(HttpStatusCode.Forbidden, await Send("GET", desktop, ("X-Forwarded-For", "192.0.2.1")));
+        Assert.Equal(HttpStatusCode.Forbidden, await Send("GET", desktop, ("Forwarded", "for=192.0.2.1")));
+        Assert.Equal(HttpStatusCode.Forbidden, await Send("GET", desktop, ("Authorization", "Bearer " + HumanKey)));
+        await app.StopAsync();
+    }
+
+    [Theory]
+    [InlineData("https://192.0.2.10:5180", "192.0.2.10", "192.0.2.10", true)]
+    [InlineData("https://192.0.2.10:5180", "192.0.2.10", "192.0.2.77", false)]
+    [InlineData("https://192.0.2.10:5180", "attacker.invalid", "192.0.2.10", false)]
+    [InlineData("http://127.0.0.1:5180", "localhost", "127.0.0.1", true)]
+    [InlineData("http://127.0.0.1:5180", "localhost", "::ffff:127.0.0.1", true)]
+    [InlineData("http://127.0.0.1:5180", "192.0.2.10", "127.0.0.1", false)]
+    public void OnlyThisComputerIsTheOwnerOnANetworkAddress(string listener, string host, string peer, bool owner)
+    {
+        var context = new DefaultHttpContext();
+        context.Request.Scheme = new Uri(listener).Scheme; context.Request.Host = new(host, 5180);
+        context.Request.Headers["X-Huddle-Desktop"] = "1";
+        context.Connection.RemoteIpAddress = IPAddress.Parse(peer); context.Connection.LocalIpAddress = IPAddress.Parse(new Uri(listener).Host); context.Connection.LocalPort = 5180;
+        Assert.Equal(owner, HubSecurityOptions.IsOwner(context, new(listener)));
     }
 
     private sealed class CapturedLogs : ILoggerProvider

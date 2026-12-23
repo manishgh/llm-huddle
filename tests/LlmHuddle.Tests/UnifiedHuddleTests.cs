@@ -105,7 +105,7 @@ public sealed class UnifiedHuddleTests : IDisposable
         {
             var origin = new Uri(app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.Single());
             using var owner = new HttpClient { BaseAddress = origin };
-            owner.DefaultRequestHeaders.Authorization = new("Bearer", ownerKey);
+            owner.AsOwner();
 
             // Register 4 native agents across Claude, OpenAI/Codex, and Gemini/Antigravity.
             var bus = app.Services.GetRequiredService<AgentRegistry>();

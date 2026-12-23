@@ -27,10 +27,8 @@ public sealed class CollaborationDashboardTests
         try
         {
             var workspace = Directory.CreateDirectory(Path.Combine(root, "checkout")).FullName;
-            var password = new LocalDashboardPassword(workspace, credentialDirectory: Path.Combine(root, "credentials"));
-            password.SetPassword("disposable trash test password");
             await using var app = HuddleServer.BuildWebApplication(new WorkspaceConfig { ResolvedWorkspaceRoot = workspace }, "http://127.0.0.1:0",
-                securityOptions: new("test-operator-secret-67890") { DashboardPassword = password });
+                securityOptions: new("test-operator-secret-67890"));
             await app.StartAsync();
             var address = app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.Single();
             using var http = new HttpClient { BaseAddress = new(address) };
@@ -46,8 +44,8 @@ public sealed class CollaborationDashboardTests
             var move = "/api/operator/trash/move/" + project.ProjectId;
             var restore = "/api/operator/trash/restore/" + project.ProjectId;
             var child = "/" + thread.HuddleId;
-            Assert.Equal(HttpStatusCode.Unauthorized, (await http.PostAsync(move, null)).StatusCode);
-            (await http.PostAsJsonAsync("/api/dashboard/login", new { password = "disposable trash test password" })).EnsureSuccessStatusCode();
+            Assert.Equal(HttpStatusCode.Forbidden, (await http.PostAsync(move, null)).StatusCode);
+            http.DefaultRequestHeaders.Add("X-Huddle-Desktop", "1");
             Assert.Equal(HttpStatusCode.NotFound, (await http.PostAsync("/api/operator/trash/move/" + foreign.ProjectId, null)).StatusCode);
             (await http.PostAsync(move + child, null)).EnsureSuccessStatusCode();
             Assert.Equal(HttpStatusCode.NotFound, (await http.GetAsync(projectUrl + "/huddles" + child)).StatusCode);
@@ -68,41 +66,29 @@ public sealed class CollaborationDashboardTests
     [InlineData("carbon", "codex")]
     [InlineData("codex", "claude")]
     [InlineData("claude", "carbon")]
-    public async Task ApprovalInbox_RequiresPasswordCookie_AndMatchesActualConsentAndPeerStates(string inviter, string invitee)
+    public async Task ApprovalInbox_IsOpenOnlyToTheOwner_AndMatchesActualConsentAndPeerStates(string inviter, string invitee)
     {
         var directory = Path.Combine(Path.GetTempPath(), "huddle-dashboard-inbox-" + Guid.NewGuid().ToString("N"));
         var workspace = Path.Combine(directory, "workspace");
         Directory.CreateDirectory(workspace);
         try
         {
-            var password = new LocalDashboardPassword(workspace, credentialDirectory: Path.Combine(directory, "credentials"));
-            password.SetPassword("test-only dashboard password 9473");
             await using var app = HuddleServer.BuildWebApplication(new WorkspaceConfig { ResolvedWorkspaceRoot = workspace }, "http://127.0.0.1:0",
-                securityOptions: new("test-operator-secret-67890") { DashboardPassword = password });
+                securityOptions: new("test-operator-secret-67890"));
             await app.StartAsync();
             var address = app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.Single();
-            using var http = new HttpClient(new HttpClientHandler { CookieContainer = new CookieContainer() }) { BaseAddress = new(address) };
-            Assert.Equal(HttpStatusCode.Unauthorized, (await http.GetAsync("/api/operator/approval-inbox")).StatusCode);
-            Assert.Equal(HttpStatusCode.Unauthorized, (await http.GetAsync("/api/operator/sessions")).StatusCode);
+            using var http = new HttpClient { BaseAddress = new(address) };
+            Assert.Equal(HttpStatusCode.Forbidden, (await http.GetAsync("/api/operator/approval-inbox")).StatusCode);
+            Assert.Equal(HttpStatusCode.Forbidden, (await http.GetAsync("/api/operator/sessions")).StatusCode);
             foreach (var credential in new[] { "test-agent-secret-12345", "test-operator-secret-67890" })
             {
                 http.DefaultRequestHeaders.Authorization = new("Bearer", credential);
-                Assert.Equal(HttpStatusCode.Unauthorized, (await http.GetAsync("/api/operator/approval-inbox")).StatusCode);
-                Assert.Equal(HttpStatusCode.Unauthorized, (await http.GetAsync("/api/operator/sessions")).StatusCode);
+                Assert.Equal(HttpStatusCode.Forbidden, (await http.GetAsync("/api/operator/approval-inbox")).StatusCode);
+                Assert.Equal(HttpStatusCode.Forbidden, (await http.GetAsync("/api/operator/sessions")).StatusCode);
             }
             http.DefaultRequestHeaders.Authorization = null;
             http.DefaultRequestHeaders.Add("Origin", address);
-            var login = await http.PostAsJsonAsync("/api/dashboard/login", new { password = "test-only dashboard password 9473", rememberMe = false });
-            Assert.Equal(HttpStatusCode.OK, login.StatusCode);
-            using (var loginBody = JsonDocument.Parse(await login.Content.ReadAsStringAsync()))
-            {
-                Assert.True(loginBody.RootElement.GetProperty("authenticated").GetBoolean());
-                Assert.False(loginBody.RootElement.TryGetProperty("token", out _));
-            }
-            var cookie = string.Join(' ', login.Headers.GetValues("Set-Cookie"));
-            Assert.Contains("httponly", cookie, StringComparison.OrdinalIgnoreCase);
-            Assert.Contains("samesite=strict", cookie, StringComparison.OrdinalIgnoreCase);
-            Assert.DoesNotContain("max-age", cookie, StringComparison.OrdinalIgnoreCase);
+            http.DefaultRequestHeaders.Add("X-Huddle-Desktop", "1");
             Assert.Equal(HttpStatusCode.OK, (await http.GetAsync("/api/operator/sessions")).StatusCode);
             Assert.Equal(HttpStatusCode.NotFound, (await http.GetAsync("/api/operator/workspace-chats")).StatusCode);
             Assert.Equal(HttpStatusCode.NotFound, (await http.GetAsync("/api/operator/workspace-chats/first-huddle/messages")).StatusCode);
@@ -145,8 +131,6 @@ public sealed class CollaborationDashboardTests
             Assert.Equal(2, revised.Revision);
             await AssertStatus(first.InvitationId, "Needs human approval", true, CollaborationState.Pending);
             Assert.Equal(HttpStatusCode.Conflict, (await Decide(first.InvitationId, HumanDecision.Approve, ConsentScope.Once, revision: 1)).StatusCode);
-            Assert.Equal(HttpStatusCode.OK, (await http.PostAsync("/api/dashboard/logout", null)).StatusCode);
-            Assert.Equal(HttpStatusCode.Unauthorized, (await http.GetAsync("/api/operator/approval-inbox")).StatusCode);
             await app.StopAsync();
         }
         finally
@@ -243,24 +227,12 @@ public sealed class CollaborationDashboardTests
         Assert.Contains("script-src 'self';", policy);
         Assert.DoesNotContain("<script>", page);
         // The shell's behavior lives in same-origin scripts; check the page and those scripts together.
-        var html = page + await http.GetStringAsync("/assets/dashboard-boot.js") + await http.GetStringAsync("/assets/dashboard.js");
-        Assert.Contains("type=\"password\"", html);
-        Assert.Contains("Dashboard password", html);
-        Assert.Contains("dotnet run --project src/LlmHuddle.Cli -- set-dashboard-password --workspace .", html);
-        Assert.Contains("dotnet run --project src/LlmHuddle.Cli -- set-dashboard-password --generate --workspace .", html);
-        Assert.Contains("same workspace folder", html);
-        Assert.Contains("Set up dashboard", html);
-        Assert.Contains("/api/dashboard/setup/open", html);
-        Assert.Contains("/api/dashboard/setup/complete", html);
-        Assert.Contains("history.replaceState(null,'',location.pathname+location.search)", html);
-        Assert.Contains("Save your generated password", html);
+        var html = page + await http.GetStringAsync("/assets/dashboard.js");
+        foreach (var word in new[] { "password", "sign in", "sign out", "/api/dashboard/" })
+            Assert.DoesNotContain(word, html, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("Read a shared transcript", html);
         Assert.Contains("Approve once for the displayed revision", html);
         Assert.Contains("Deny applies to one invitation", html);
-        Assert.Contains("Remember this browser", html);
-        Assert.DoesNotContain("id=\"remember-browser\" type=\"checkbox\" checked", html);
-        Assert.Contains("fetch('/api/dashboard/login'", html);
-        Assert.Contains("rememberMe:$('remember-browser').checked", html);
         Assert.Contains("credentials:'same-origin'", html);
         Assert.DoesNotContain("'Authorization':'Bearer '", html);
         Assert.DoesNotContain("Dashboard access key", html);

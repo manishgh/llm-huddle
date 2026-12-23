@@ -1,22 +1,16 @@
-"""Credential and session formats shared with LocalDashboardPassword and CollaborationActor."""
+"""Credential formats shared with LocalHubCredentials and CollaborationActor."""
 
-import base64
 import hashlib
 import hmac
-import json
 import os
 from pathlib import Path
 import re
 import secrets
-import sqlite3
 import sys
 import tempfile
-import threading
 import time
-from contextlib import closing
 
 AGENT = re.compile(r"[a-z0-9_-]{1,64}\Z")
-COOKIE = "llm_huddle_dashboard"
 
 
 def credential_dir(workspace):
@@ -67,17 +61,14 @@ def private_write(path, data, *, create=False):
 class Credentials:
     def __init__(self, workspace):
         self.directory = credential_dir(workspace)
-        self.password = self.directory / "dashboard-password.json"
         key_file = self.directory / "operator.key"
         if not key_file.exists():
             private_write(key_file, secrets.token_hex(32), create=True)
-        if key_file.is_symlink() or self.password.is_symlink():
+        if key_file.is_symlink():
             raise ValueError("Invalid credential file")
         self.key = key_file.read_text().strip().encode()
         if len(self.key) < 32:
             raise ValueError("Invalid operator key")
-        self.lock = threading.Lock()
-        self.failures = []
 
     def issue(self, agent, seconds=30 * 86400):
         agent = agent.strip().lower()
@@ -111,82 +102,3 @@ class Credentials:
             return None
         expected = hmac.digest(self.key, token.rsplit(".", 1)[0].encode(), "sha256").hex()
         return agent if hmac.compare_digest(signature.lower(), expected) else None
-
-    def sessions(self):
-        path = self.directory / "dashboard-sessions.db"
-        if path.is_symlink():
-            raise ValueError("Invalid session store")
-        db = sqlite3.connect(path)
-        if os.name != "nt":
-            path.chmod(0o600)
-        db.execute(
-            "CREATE TABLE IF NOT EXISTS dashboard_sessions(token_hash TEXT PRIMARY KEY,password_version TEXT NOT NULL,expires_at INTEGER NOT NULL)"
-        )
-        return db
-
-    def set_password(self, value, generated=False, first=False):
-        if not 12 <= len(value) <= 256:
-            raise ValueError("Use a password of 12 to 256 characters")
-        salt = secrets.token_bytes(32)
-        digest = hashlib.pbkdf2_hmac("sha256", value.encode(), salt, 600000)
-        record = dict(
-            Format=1,
-            Iterations=600000,
-            Salt=base64.b64encode(salt).decode(),
-            Hash=base64.b64encode(digest).decode(),
-            Version=secrets.token_hex(32),
-        )
-        generated_file = self.directory / "dashboard-generated-password.txt"
-        with closing(self.sessions()) as db, db:
-            db.execute("BEGIN IMMEDIATE")
-            if first and self.password.exists():
-                raise FileExistsError("Dashboard already configured.")
-            private_write(self.password, json.dumps(record))
-            if generated:
-                private_write(generated_file, value)
-            else:
-                generated_file.unlink(missing_ok=True)
-            db.execute("DELETE FROM dashboard_sessions")
-        return generated_file
-
-    def login(self, value, remember=False):
-        with self.lock:
-            now = int(time.time())
-            self.failures = [t for t in self.failures if now - t < 60]
-            if len(self.failures) >= 5:
-                raise TimeoutError("Try again in one minute")
-            if not self.password.exists() or not isinstance(value, str) or not 12 <= len(value) <= 256:
-                return None
-            record = json.loads(self.password.read_text())
-            if record["Format"] != 1 or not 600000 <= record["Iterations"] <= 2000000:
-                return None
-            digest = hashlib.pbkdf2_hmac(
-                "sha256", value.encode(), base64.b64decode(record["Salt"]), record["Iterations"]
-            )
-            if not hmac.compare_digest(digest, base64.b64decode(record["Hash"])):
-                self.failures.append(now)
-                return None
-            self.failures.clear()
-            token = secrets.token_hex(32)
-            expiry = now + (30 * 86400 if remember else 8 * 3600)
-            with closing(self.sessions()) as db, db:
-                db.execute("DELETE FROM dashboard_sessions WHERE expires_at<=?", (now,))
-                db.execute(
-                    "INSERT INTO dashboard_sessions VALUES(?,?,?)",
-                    (hashlib.sha256(token.encode()).hexdigest(), record["Version"], expiry),
-                )
-            return token, expiry
-
-    def session(self, token, revoke=False):
-        if not token or len(token) != 64 or not self.password.exists():
-            return None
-        version = json.loads(self.password.read_text())["Version"]
-        hashed = hashlib.sha256(token.encode()).hexdigest()
-        with closing(self.sessions()) as db, db:
-            row = db.execute(
-                "SELECT expires_at FROM dashboard_sessions WHERE token_hash=? AND password_version=? AND expires_at>?",
-                (hashed, version, int(time.time())),
-            ).fetchone()
-            if revoke:
-                db.execute("DELETE FROM dashboard_sessions WHERE token_hash=?", (hashed,))
-        return row[0] if row and json.loads(self.password.read_text())["Version"] == version else None

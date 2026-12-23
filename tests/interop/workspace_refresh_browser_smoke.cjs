@@ -9,7 +9,6 @@ const server=http.createServer((request,response)=>{
  const json=body=>{response.writeHead(200,{'Content-Type':'application/json','Cache-Control':'no-store'});response.end(JSON.stringify(body))};
  if(url.pathname==='/'){response.writeHead(200,{'Content-Type':'text/html'});return response.end(html)}
  if(url.pathname.startsWith('/assets/')){const file=path.join(assets,path.basename(url.pathname));if(fs.existsSync(file)){response.writeHead(200,{'Content-Type':file.endsWith('.css')?'text/css':'application/javascript'});return fs.createReadStream(file).pipe(response)}}
- if(url.pathname==='/api/dashboard/status')return json({authenticated:true});
  if(url.pathname==='/api/operator/status')return json({operatorUserId:'fixture'});
  if(url.pathname==='/api/operator/projects'){const offset=Number(url.searchParams.get('offset')||0),limit=Number(url.searchParams.get('limit')||30);return json({items:projects.slice(offset,offset+limit),nextOffset:offset+limit<projects.length?offset+limit:null})}
  if(/^\/api\/operator\/projects\/[^/]+$/.test(url.pathname))return json(projects.find(p=>p.projectId===url.pathname.split('/').at(-1)));

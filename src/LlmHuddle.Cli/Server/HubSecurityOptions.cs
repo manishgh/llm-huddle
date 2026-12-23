@@ -5,22 +5,25 @@ namespace LlmHuddle.Cli.Server;
 
 public sealed record HubSecurityOptions(string OperatorKey)
 {
-    public LocalDashboardPassword? DashboardPassword { get; init; }
-    public bool AllowLocalDesktop { get; init; }
+    /// <summary>There is no sign-in: whoever uses this computer is the owner, and nobody else is.</summary>
+    internal static bool IsOwner(HttpContext context, Uri listener) => IsFromThisComputer(context, listener)
+        && context.Request.Headers["X-Huddle-Desktop"] == "1"
+        && !context.Request.Headers.ContainsKey("Authorization");
 
-    internal bool AcceptsLocalDesktop(HttpContext context, Uri listener)
+    internal static bool IsFromThisComputer(HttpContext context, Uri listener)
     {
         var request = context.Request;
-        var peer = context.Connection.RemoteIpAddress;
-        if (peer?.IsIPv4MappedToIPv6 == true) peer = peer.MapToIPv4();
-        return AllowLocalDesktop && DashboardPassword is not null && IsLoopbackHost(listener.Host)
-            && peer is not null && IPAddress.IsLoopback(peer) && IsLoopbackHost(request.Host.Host)
+        var peer = Plain(context.Connection.RemoteIpAddress);
+        var host = request.Host.Host;
+        return peer is not null && (IPAddress.IsLoopback(peer) || peer.Equals(Plain(context.Connection.LocalIpAddress)))
+            && (IsLoopbackHost(listener.Host) ? IsLoopbackHost(host) : host.Trim('[', ']').Equals(listener.Host.Trim('[', ']'), StringComparison.OrdinalIgnoreCase))
             && (request.Host.Port ?? (request.IsHttps ? 443 : 80)) == context.Connection.LocalPort
-            && request.Headers["X-Huddle-Desktop"] == "1"
-            && !request.Headers.ContainsKey("Authorization")
             && !request.Headers.Keys.Any(k => k.Equals("Forwarded", StringComparison.OrdinalIgnoreCase)
                 || k.StartsWith("X-Forwarded-", StringComparison.OrdinalIgnoreCase));
+
+        static IPAddress? Plain(IPAddress? address) => address?.IsIPv4MappedToIPv6 == true ? address.MapToIPv4() : address;
     }
+
     public IReadOnlySet<string> AllowedHosts { get; init; } = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
     public IReadOnlySet<string> AllowedOrigins { get; init; } = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
     public override string ToString() => "Hub security options (credentials redacted)";

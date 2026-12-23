@@ -1,7 +1,5 @@
-"""Interactive owner commands using the same login and revision guards as the dashboard."""
+"""Interactive owner commands using the same revision guards as the dashboard."""
 
-from contextlib import suppress
-from getpass import getpass
 import json
 import sys
 from urllib.parse import quote
@@ -123,12 +121,6 @@ def shell(mode, url):
         def call(path, body=None):
             return request("/api/operator" + path, body)
 
-        setup = request("/api/dashboard/setup")
-        local_desktop = setup.get("localDesktop", False)
-        if not local_desktop:
-            if not setup["configured"]:
-                raise SystemExit("Set the dashboard password first.")
-            request("/api/dashboard/login", dict(password=getpass("Dashboard password: "), rememberMe=False))
         try:
             project = None
             if mode == "sessions":
@@ -164,7 +156,3 @@ def shell(mode, url):
                     print(str(err), file=sys.stderr)
         except (EOFError, KeyboardInterrupt):
             pass
-        finally:
-            if not local_desktop:
-                with suppress(httpx.HTTPError):
-                    request("/api/dashboard/logout", {})

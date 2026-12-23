@@ -188,7 +188,7 @@ async function newNativeProjectPage(version) {
   const continueSetup=node('button','Continue after reviewing host setup');
   continueSetup.type='button';continueSetup.hidden=true;
   let project=null,createRequestId=crypto.randomUUID(),busy=false,folderSaved=false,threadRequest=null,teamRequest=null,reviewedSetup=false;
-  const current=()=>signedIn&&version===routeVersion&&form.isConnected;
+  const current=()=>version===routeVersion&&form.isConnected;
   const selectedHosts=()=>choices.filter(item=>item.check.checked);
   const mappedHosts=()=>selectedHosts().filter(item=>item.participants.length);
   const chosenParticipant=choice=>choice.participants.find(item=>item.agentId===choice.participant.value);
@@ -390,7 +390,7 @@ async function newNativeProjectPage(version) {
 async function linkSessionsPage(projectId,version) {
   const [found,projects]=await Promise.all([api('/existing-sessions'),projectId?api('/projects/'+encodeURIComponent(projectId)):null]);
   if(version!==routeVersion)return;
-  const current=()=>signedIn&&version===routeVersion&&form.isConnected;
+  const current=()=>version===routeVersion&&form.isConnected;
   append(view,heading(projectId?'Link chats to '+projects.name:'Link existing chats','Bring chats you already have into one project. Each agent continues from a copy, so your original chats stay as they are, even while they are open.'));
   const form=node('form',undefined,'link-sessions'),search=node('input'),list=node('div',undefined,'session-list'),empty=node('p',undefined,'help');
   const field=(text,input)=>append(node('div',undefined,'guided-field'),append(node('label',text),input));
@@ -459,7 +459,7 @@ function projectTeamOptions() {
 /** The project's agents, their status, and one prompt box for all of them or for one. */
 async function renderProjectTeam(project,version,mount) {
   const section=node('section',undefined,'project-team'),base='/projects/'+encodeURIComponent(project.projectId);
-  const current=()=>signedIn&&version===routeVersion&&section.isConnected;
+  const current=()=>version===routeVersion&&section.isConnected;
   mount.append(section);
   async function show(message=''){
     const [team,hosts]=await Promise.all([api(base+'/team'),api('/native-project-hosts').catch(()=>({items:[]}))]);
@@ -570,7 +570,7 @@ async function renderProjectHostWorkspace(project,version,section,refreshProject
 }
 
 async function renderNativeProjectChatPicker(project,binding,version,mount) {
-  const panel=node('section',undefined,'native-chat-picker'),status=node('p','Loading host chat metadata…','help');panel.append(status);mount.append(panel);const current=()=>version===routeVersion&&signedIn&&panel.isConnected,base='/projects/'+encodeURIComponent(project.projectId)+'/host-projects/'+encodeURIComponent(binding.host)+'/chats';
+  const panel=node('section',undefined,'native-chat-picker'),status=node('p','Loading host chat metadata…','help');panel.append(status);mount.append(panel);const current=()=>version===routeVersion&&panel.isConnected,base='/projects/'+encodeURIComponent(project.projectId)+'/host-projects/'+encodeURIComponent(binding.host)+'/chats';
   const result=await api(base);if(!current())return;const items=result.items||[];
   if(!items.length&&!result.canStartNew){
     status.textContent=binding.host==='antigravity'&&binding.kind==='native'&&binding.status==='opened'&&!binding.defaultThreadId

@@ -2,8 +2,8 @@
 const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm'),assert=require('node:assert/strict');
 const source=fs.readFileSync(path.join(__dirname,'../../src/LlmHuddle.Cli/Server/DashboardAssets/index.html'),'utf8');
 const html=source;
-// The page shell loads its boot and main scripts from DashboardAssets; evaluate them in the same order as the browser.
-const inline=['dashboard-boot.js','dashboard.js'].map(name=>fs.readFileSync(path.join(__dirname,'../../src/LlmHuddle.Cli/Server/DashboardAssets',name),'utf8'));
+// The page shell loads its scripts from DashboardAssets; evaluate them in the same order as the browser.
+const mainScript=fs.readFileSync(path.join(__dirname,'../../src/LlmHuddle.Cli/Server/DashboardAssets/dashboard.js'),'utf8');
 const sharedPages=['frame.js','pages.js'].map(name=>fs.readFileSync(path.join(__dirname,'../../src/LlmHuddle.Cli/Server/DashboardAssets',name),'utf8'));
 const sessions=fs.readFileSync(path.join(__dirname,'../../src/LlmHuddle.Cli/Server/DashboardAssets/managed-sessions.js'),'utf8');
 const connectedChats=fs.readFileSync(path.join(__dirname,'../../src/LlmHuddle.Cli/Server/DashboardAssets/connected-chats.js'),'utf8');
@@ -27,7 +27,7 @@ class Element{
  querySelectorAll(){return this.descendants().filter(child=>['button','input','textarea'].includes(child.tagName))}
  focus(){} scrollIntoView(){} remove(){if(this.parentElement){const siblings=this.parentElement.children;siblings.splice(siblings.indexOf(this),1);this.parentElement=null}this.isConnected=false}
 }
-async function scenario(hash,authenticated,fixture={}){
+async function scenario(hash,fixture={}){
  const elements=new Map(),calls=[],terminals=[],timers=[];
  const get=id=>{if(!elements.has(id))elements.set(id,new Element());return elements.get(id)};
  for(const match of html.matchAll(/<([a-z-]+)[^>]*\bid="([^"]+)"[^>]*>/g)){const el=new Element(match[1]);el.hidden=/\bhidden\b/.test(match[0]);elements.set(match[2],el)}
@@ -39,9 +39,8 @@ async function scenario(hash,authenticated,fixture={}){
   Terminal:class{constructor(options){this.options=options;this.writes=[];terminals.push(this)}open(){}onData(fn){this.data=fn;return{dispose(){}}}write(text){this.writes.push(text)}reset(){}resize(){}focus(){}dispose(){}},
   fetch:async(url,options={})=>{calls.push({url,options});let body;
    if(url.startsWith('/api/operator/live?')&&fixture.live){const parts=[...fixture.live].map(part=>new TextEncoder().encode(part));return{ok:true,status:200,body:{getReader:()=>({read:()=>parts.length?Promise.resolve({value:parts.shift()}):new Promise(()=>{})})}}}
-   if(url==='/api/dashboard/status')body={authenticated};
-   else if(url==='/api/dashboard/setup')body={configured:false};
-   else if(url==='/api/operator/status')body={operatorUserId:'test-user'};
+   if(url==='/api/operator/status'&&fixture.refuseOwner)return{ok:false,status:403,json:async()=>({error:'Open Huddle on the computer it runs on.'})};
+   if(url==='/api/operator/status')body={operatorUserId:'test-user'};
    else if(url==='/api/operator/workspace-project'&&options.method==='POST')body=fixture.project||{projectId:'workspace-project',name:'Workspace project'};
    else if(url==='/api/operator/planning-participants')body=fixture.participantCatalog||{items:[]};
    else if(url==='/api/operator/native-hosts')body=fixture.nativeHosts||{items:[]};
@@ -160,37 +159,35 @@ async function scenario(hash,authenticated,fixture={}){
    else body={opened:true};
    return{ok:true,status:200,json:async()=>JSON.parse(JSON.stringify(body))};}
  };
- vm.createContext(context);vm.runInContext(inline[0],context);for(const script of sharedPages)vm.runInContext(script,context);vm.runInContext(sessions,context);vm.runInContext(connectedChats,context);vm.runInContext(planningHuddles,context);vm.runInContext(workspaceRefresh,context);vm.runInContext(nativeProjects,context);vm.runInContext(projectFolder,context);vm.runInContext(projectAccess,context);vm.runInContext(inline[1],context);
+ vm.createContext(context);for(const script of sharedPages)vm.runInContext(script,context);vm.runInContext(sessions,context);vm.runInContext(connectedChats,context);vm.runInContext(planningHuddles,context);vm.runInContext(workspaceRefresh,context);vm.runInContext(nativeProjects,context);vm.runInContext(projectFolder,context);vm.runInContext(projectAccess,context);vm.runInContext(mainScript,context);
  for(let n=0;n<30;n++)await new Promise(resolve=>setImmediate(resolve));
  return{elements,calls,terminals,location,context,timers};
 }
 module.exports={scenario};
 if(require.main===module)(async()=>{
- const unpaired=await scenario('',false);assert.equal(unpaired.elements.get('password-setup').hidden,false);assert.equal(unpaired.elements.get('unlock-form').hidden,true);
- assert(!unpaired.calls.some(call=>call.url.endsWith('/setup/open')),'Pairing must require an explicit click');
- const paired=await scenario('#setup='+'a'.repeat(40),false);assert.equal(paired.location.hash,'');assert.equal(paired.elements.get('owner-password-setup').hidden,false);
- assert(!paired.calls.some(call=>call.url.endsWith('/setup/complete')),'Password setup must not submit automatically');
- const dual=await scenario('#sessions/one/compare/two',true);assert.equal(dual.terminals.length,2);assert(dual.terminals.every(terminal=>terminal.writes[0].includes('\x1b[2J')),'VT output reaches each isolated renderer');
+ const refused=await scenario('',{refuseOwner:true});assert.equal(refused.elements.get('workspace').hidden,true);assert.equal(refused.elements.get('notice').textContent,'Open Huddle on the computer it runs on.');
+ const opened=await scenario('');assert.equal(opened.elements.get('workspace').hidden,false,'The page opens at once, without a sign-in');assert(opened.calls.every(call=>call.url.startsWith('/api/operator/')&&call.options.headers['X-Huddle-Desktop']==='1'));
+ const dual=await scenario('#sessions/one/compare/two');assert.equal(dual.terminals.length,2);assert(dual.terminals.every(terminal=>terminal.writes[0].includes('\x1b[2J')),'VT output reaches each isolated renderer');
  assert(!dual.calls.some(call=>call.options.method==='POST'),'Opening terminals must not launch, send input or stop anything');
  assert(dual.calls.some(call=>call.url.endsWith('/output?afterCursor=0&maxCharacters=32768')),'A server without a live connection is read step by step');
  vm.runInContext('managedPaneCleanup()',dual.context);
  const streamed=JSON.stringify({type:'terminal',sessionId:'two',text:'grün ✓',nextCursor:6,truncated:false,state:'Running'})+'\n';
- const all=await scenario('#sessions/all',true,{live:[JSON.stringify({type:'start'})+'\n'+streamed.slice(0,40),streamed.slice(40)]});
+ const all=await scenario('#sessions/all',{live:[JSON.stringify({type:'start'})+'\n'+streamed.slice(0,40),streamed.slice(40)]});
  assert.equal(all.terminals.length,2,'Every running terminal is shown side by side');assert.deepEqual(all.terminals.map(terminal=>terminal.writes),[[],['grün ✓']]);
  assert.deepEqual(all.calls.filter(call=>call.url.includes('/live?')).map(call=>call.url),['/api/operator/live?terminals=one:0,two:0'],'All terminals share one connection');
  assert(!all.calls.some(call=>call.url.includes('/output?')||call.options.method==='POST'));
  vm.runInContext('managedPaneCleanup()',all.context);
- const home=await scenario('',true),homeNodes=home.elements.get('view').descendants();
+ const home=await scenario(''),homeNodes=home.elements.get('view').descendants();
  assert(homeNodes.some(el=>el.tagName==='h2'&&el.textContent==='Workspace overview'));
  assert(!homeNodes.some(el=>el.textContent==='Invitations awaiting your decision'));
- const conversation=await scenario('#project/one/conversation/test',true);
+ const conversation=await scenario('#project/one/conversation/test');
  const nodes=conversation.elements.get('view').descendants();
  assert(nodes.some(el=>el.textContent==='Ready to start'));
  const manage=nodes.find(el=>el.tagName==='details'&&el.children[0]?.textContent==='Manage permission');
  assert.equal(manage?.open,false);
  assert(nodes.some(el=>el.textContent==='I accept this assignment.'));
  assert(!conversation.calls.some(call=>call.options.method==='POST'));
- console.log('Passed 5 dashboard workflows: workspace overview, approved conversation, unpaired setup, private paired setup, authenticated two-terminal view. Terminal rendering is mocked; no CLI was launched.');
+ console.log('Passed 5 dashboard workflows: workspace overview, approved conversation, no sign-in, refusal from elsewhere, two-terminal view. Terminal rendering is mocked; no CLI was launched.');
 })().catch(error=>{console.error(error);process.exitCode=1});
 
 

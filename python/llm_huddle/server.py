@@ -1,14 +1,9 @@
 import asyncio
 from collections import Counter
 from contextlib import asynccontextmanager
-from datetime import datetime, timezone
 import hashlib
-import hmac
 import json
-import secrets
-import webbrowser
 from pathlib import Path
-import time
 from uuid import UUID
 
 from starlette.applications import Starlette
@@ -28,7 +23,6 @@ from .access import defaults, get_policy, materialize, policy_json
 from .antigravity import host_info, presence
 from .native import NativeProjects, executable, folder, public
 from .planning import Plans, ensure_planning_calls, work_thread
-from .security import COOKIE
 from .sessions import Sessions, view
 from . import worktrees
 from .storage import Conflict, OWNER, Storage, bounded
@@ -62,7 +56,7 @@ def page(items, req):
     )
 
 
-def create_app(workspace, credentials, port, bind="127.0.0.1", scheme="http", *, require_dashboard_password=False):
+def create_app(workspace, credentials, port, bind="127.0.0.1", scheme="http"):
     from ipaddress import ip_address
 
     loopback = bind == "localhost" or ip_address(bind).is_loopback
@@ -72,16 +66,24 @@ def create_app(workspace, credentials, port, bind="127.0.0.1", scheme="http", *,
     if port == (443 if scheme == "https" else 80):
         hosts.update(names)
 
-    def local_desktop(req):
-        if (not loopback or require_dashboard_password or not req.client
-                or req.headers.get("x-huddle-desktop") != "1" or "authorization" in req.headers
-                or any(k == "forwarded" or k.startswith("x-forwarded-") for k in req.headers)):
+    def from_this_computer(req):
+        if not req.client or any(k == "forwarded" or k.startswith("x-forwarded-") for k in req.headers):
             return False
         try:
             peer = ip_address(req.client.host)
-            return (getattr(peer, "ipv4_mapped", None) or peer).is_loopback
         except ValueError:
             return False
+        peer = getattr(peer, "ipv4_mapped", None) or peer
+        return peer.is_loopback or not loopback and peer == ip_address(bind)
+
+    def is_owner(req):
+        """There is no sign-in: whoever uses this computer is the owner, and nobody else is."""
+        return (
+            from_this_computer(req)
+            and req.headers.get("x-huddle-desktop") == "1"
+            and "authorization" not in req.headers
+        )
+
     store = Storage(workspace)
     plans = Plans(store)
     models = ModelPlanning(store, plans)
@@ -97,8 +99,6 @@ def create_app(workspace, credentials, port, bind="127.0.0.1", scheme="http", *,
     collaboration = Collaboration(store)
     collaboration_tools(mcp, collaboration, principal)
     assets = Path(__file__).parent / "dashboard"
-    setup_ticket = None
-    valid_until = next_open = 0
     if not assets.is_dir():
         assets = Path(__file__).resolve().parents[2] / "src/LlmHuddle.Cli/Server/DashboardAssets"
 
@@ -176,112 +176,6 @@ def create_app(workspace, credentials, port, bind="127.0.0.1", scheme="http", *,
                 "Cache-Control": "no-store",
             },
         )
-
-    async def dashboard(req):
-        nonlocal setup_ticket, valid_until, next_open
-        endpoint = req.path_params["endpoint"]
-        session = req.cookies.get(COOKIE)
-        if endpoint in ("setup/open", "setup/complete") and req.method == "POST":
-            if not loopback:
-                return error("Configure the dashboard on the local node.", 403)
-            from .security import private_write
-
-            if credentials.password.exists():
-                return error("Dashboard already configured.", 409)
-            if endpoint == "setup/open":
-                if time.monotonic() < next_open:
-                    return error("Setup opened recently.", 429)
-                next_open = time.monotonic() + 60
-                ticket = secrets.token_hex(32)
-                launcher = credentials.directory / "dashboard-setup.html"
-                private_write(
-                    launcher,
-                    f'<meta name="referrer" content="no-referrer"><meta http-equiv="refresh" content="0;url={scheme}://{authority}:{port}/#setup={ticket}">',
-                )
-                setup_ticket = hashlib.sha256(ticket.encode()).digest()
-                valid_until = time.monotonic() + 600
-                if not webbrowser.open(launcher.as_uri()):
-                    setup_ticket = None
-                    return error("No desktop browser available.", 503)
-                return JSONResponse(dict(opened=True))
-            b = await json_body(req)
-            ticket = b.get("ticket")
-            if (
-                not isinstance(ticket, str)
-                or len(ticket) != 64
-                or not setup_ticket
-                or time.monotonic() >= valid_until
-                or not hmac.compare_digest(hashlib.sha256(ticket.encode()).digest(), setup_ticket)
-            ):
-                return error("Invalid setup ticket.", 403)
-            generated = b.get("generate") is True
-            if generated and b.get("password") is not None:
-                raise ValueError("Choose one password method.")
-            value = secrets.token_hex(24) if generated else b["password"]
-            try:
-                credentials.set_password(value, generated, first=True)
-            except FileExistsError:
-                return error("Already configured.", 409)
-            setup_ticket = None
-            result = credentials.login(value, b.get("rememberMe") is True)
-            response = JSONResponse(
-                dict(authenticated=bool(result), generatedPassword=value if generated else None)
-            )
-            if result:
-                token, expiry = result
-                response.set_cookie(
-                    COOKIE,
-                    token,
-                    path="/api",
-                    httponly=True,
-                    secure=scheme == "https",
-                    samesite="strict",
-                    max_age=expiry - int(time.time()) if b.get("rememberMe") is True else None,
-                )
-            return response
-        if endpoint == "login" and req.method == "POST":
-            body = await json_body(req)
-            result = credentials.login(body.get("password"), body.get("rememberMe") is True)
-            if not result:
-                return error("Invalid credentials.", 401)
-            token, expires = result
-            response = JSONResponse(
-                dict(
-                    authenticated=True,
-                    expiresAtUtc=datetime.fromtimestamp(expires, timezone.utc).isoformat(),
-                )
-            )
-            response.set_cookie(
-                COOKIE,
-                token,
-                path="/api",
-                httponly=True,
-                secure=scheme == "https",
-                samesite="strict",
-                max_age=max(0, expires - int(time.time())) if body.get("rememberMe") is True else None,
-            )
-            return response
-        if endpoint == "logout" and req.method == "POST":
-            if not credentials.session(session, revoke=True):
-                return error("Sign in required.", 401)
-            response = JSONResponse(dict(authenticated=False))
-            response.delete_cookie(COOKIE, path="/api")
-            return response
-        if endpoint == "status" and req.method == "GET":
-            if local_desktop(req):
-                return JSONResponse(dict(authenticated=True, localDesktop=True, expiresAtUtc=None))
-            expiry = credentials.session(session)
-            return JSONResponse(
-                dict(
-                    authenticated=bool(expiry),
-                    expiresAtUtc=datetime.fromtimestamp(expiry, timezone.utc).isoformat()
-                    if expiry
-                    else None,
-                )
-            )
-        if endpoint == "setup" and req.method == "GET":
-            return JSONResponse(dict(configured=credentials.password.exists(), localDesktop=local_desktop(req)))
-        return error("Endpoint unavailable.", 404)
 
     async def operator(req):
         path = req.path_params["route"].split("/")
@@ -978,7 +872,6 @@ def create_app(workspace, credentials, port, bind="127.0.0.1", scheme="http", *,
         Route("/", index),
         Mount("/assets", app=StaticFiles(directory=assets)),
         Route("/api/chat-endpoints/enroll", enroll, methods=["POST"]),
-        Route("/api/dashboard/{endpoint:path}", dashboard, methods=["GET", "POST"]),
         Route("/api/operator/{route:path}", owner_route, methods=["GET", "POST", "PUT", "DELETE"]),
         *mcp.streamable_http_app().routes,
     ]
@@ -1027,15 +920,10 @@ def create_app(workspace, credentials, port, bind="127.0.0.1", scheme="http", *,
             identity = credentials.verify_agent(value) if auth_scheme.lower() == "bearer" else None
             if not identity:
                 problem = error("Valid agent credential required.", 401)
-        elif req.url.path.startswith("/api/"):
-            if req.headers.get("authorization"):
-                problem = error("Dashboard login required.", 403)
-            elif req.url.path.startswith("/api/operator/") and not local_desktop(req) and not credentials.session(
-                req.cookies.get(COOKIE)
-            ):
-                problem = error("Dashboard login required.", 401)
-            elif req.method not in ("GET", "HEAD", "OPTIONS") and not origin:
-                problem = error("Same-origin request required.", 403)
+        elif req.url.path.startswith("/api/") and not is_owner(req) or req.url.path == "/" and not from_this_computer(req):
+            problem = error("Open Huddle on the computer it runs on.", 403)
+        elif req.url.path.startswith("/api/") and req.method not in ("GET", "HEAD", "OPTIONS") and not origin:
+            problem = error("Same-origin request required.", 403)
         if problem:
             return await problem(scope, receive, send)
         token = principal.set(identity)

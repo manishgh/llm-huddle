@@ -9,7 +9,7 @@ const fixture=()=>({participantCatalog:{items:[{agentId:'codex',displayName:'Cod
 const named=(result,text)=>all(result).find(n=>n.textContent===text);
 const poll=result=>result.timers.filter(fn=>fn.toString().includes('!stillCurrent()')).at(-1)();
 (async()=>{
- const data=fixture(),result=await scenario('#project/one/huddle/plan',true,data),panel=rail(result);
+ const data=fixture(),result=await scenario('#project/one/huddle/plan',data),panel=rail(result);
  const summary=page=>all(page).find(n=>n.className==='plan-decision-summary').textContent;
  assert.equal(summary(result),'Waiting for Carbon to agree.');
  assert(all(result).some(n=>n.tagName==='h3'&&n.textContent==='Conversation'));
@@ -25,7 +25,7 @@ const poll=result=>result.timers.filter(fn=>fn.toString().includes('!stillCurren
    {kind:'work.progress',revision:1,actorKind:'Agent',actorId:'codex',message:'Checked the preview.'},
    {kind:'planning.expired',revision:2,actorKind:'System',message:'Internal timer fired'}
  ];
- const expiredPage=await scenario('#project/one/huddle/plan',true,expired);
+ const expiredPage=await scenario('#project/one/huddle/plan',expired);
  assert.equal(summary(expiredPage),'Planning expired.');
  const chat=all(expiredPage).find(n=>n.getAttribute('aria-label')==='Conversation');
  assert(chat.descendants().some(n=>n.textContent==='Checked the preview.'));
@@ -38,7 +38,7 @@ const poll=result=>result.timers.filter(fn=>fn.toString().includes('!stillCurren
    const approved=fixture();Object.assign(approved.planning.huddle,{state:'Approved',workAuthorized:true});
    approved.planning.huddle.participants.forEach(p=>p.acceptedRevision=2);
    approved.planning.events=[{kind:'work.approved',revision:2,actorKind:'Owner',dataJson:JSON.stringify({approvalSource:source})}];
-   assert.equal(summary(await scenario('#project/one/huddle/plan',true,approved)),expected);
+   assert.equal(summary(await scenario('#project/one/huddle/plan',approved)),expected);
  }
  assert(all(result).some(n=>n.tagName==='h3'&&n.textContent==='Plan'));
  const approve=named(result,'Approve revision 2'),review=named(result,'I reviewed revision 2');
@@ -64,10 +64,10 @@ const poll=result=>result.timers.filter(fn=>fn.toString().includes('!stillCurren
  assert.equal(all(result).filter(n=>n.tagName==='summary'&&n.textContent.endsWith(' · 0 progress updates')).length,1,'The prominent work link is not repeated in the rail');
  assert(!approvalHistory.hidden);
  assert.equal(panel.getAttribute('aria-busy'),'false');assert.equal(all(result).find(n=>n.className==='plan-decision-summary').getAttribute('role'),'status');
- const closedData=fixture();closedData.planning.huddle.state='Stopped';const closed=await scenario('#project/one/huddle/plan',true,closedData);
+ const closedData=fixture();closedData.planning.huddle.state='Stopped';const closed=await scenario('#project/one/huddle/plan',closedData);
  assert(summary(closed).includes('Thread stopped.'));assert.equal(rail(closed).hidden,true);assert.equal(named(closed,'Stop thread').hidden,true);assert.equal(named(closed,'Request changes').parentElement.hidden,true);
  await named(closed,'Stop thread').onclick();assert.equal(posts(closed).length,0);
- const paidData=fixture();paidData.planning.budget={limitUsd:1,reservedUsd:.25,calls:2,maxCalls:12,outputCap:512,notices:['The configured planner needs attention.']};const paid=await scenario('#project/one/huddle/plan',true,paidData);
+ const paidData=fixture();paidData.planning.budget={limitUsd:1,reservedUsd:.25,calls:2,maxCalls:12,outputCap:512,notices:['The configured planner needs attention.']};const paid=await scenario('#project/one/huddle/plan',paidData);
  const paidBudget=named(paid,'API budget · 1 alert').parentElement;assert.equal(paidBudget.hidden,false);assert.equal(Boolean(paidBudget.open),false);assert(named(paid,'The configured planner needs attention.'));
  console.log('Passed scoped decision rail: state-first actions, stable feedback/focus, exact changed-revision review, no duplicate work link, disclosed stop and meaningful API alerts. No live decision or host call.');
 })().catch(error=>{console.error(error);process.exitCode=1});

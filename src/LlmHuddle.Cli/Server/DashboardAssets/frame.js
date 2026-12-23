@@ -5,7 +5,7 @@ const framePaths={
   search:'M18 10a8 8 0 1 1-16 0 8 8 0 0 1 16 0M16 16l6 6',
   settings:'M3 7h3m5 0h10M3 17h10m5 0h3M6 4h5v6H6zM13 14h5v6h-5z',
   plus:'M5 12h14M12 5v14',menu:'M3 5h18M3 12h18M3 19h18',
-  folder:'M2 5h8l2 3h10v12H2z',exit:'M10 4H3v16h7m5-13 5 5-5 5M8 12h12',
+  folder:'M2 5h8l2 3h10v12H2z',
   plug:'M6 8h12v3a6 6 0 0 1-12 0zM9 8V3m6 5V3m-3 14v5',
   send:'M12 20V4m-7 7 7-7 7 7',chat:'M3 4h18v13H9l-6 4z',
   flow:'M3 3h6v6H3zM15 15h6v6h-6zM6 9v9h9M9 6h9v4',
@@ -58,7 +58,6 @@ function createRail(openMenu=()=>{}){
   const link=(href,cls,key,title)=>{const a=node('a',null,cls);a.href=href;return append(a,frameIcon(key),label(title,'grow'))};
   const search=el('.search input'),matches=el('.matches');
   root.querySelectorAll('[data-icon]').forEach(n=>n.append(frameIcon(n.dataset.icon)));
-  el('.logout').hidden=localDesktop;el('.logout').onclick=()=>$('lock').click();
   el('.identity').textContent=studioOwner;el('.portrait').textContent=studioOwner.slice(0,1).toUpperCase();
   function searchRooms(){
     const index=frameData.index;if(!index)return;
@@ -163,13 +162,8 @@ function frameOpen(thread){
   frameRender();frameRefresh().catch(error=>notice(error.message));
 }
 const frameTick=()=>Date.now()-frameAt<3000?Promise.resolve():frameRefresh();
-function frameClose(){
-  document.body.classList.remove('framed');
-  if(frameRail){frameRail.dispose();for(const selector of ['.railhost','.framebar','.framecover'])$('workspace').querySelector(selector)?.remove()}
-  frameRail=null;frameShown='';Object.assign(frameData,{index:null,links:[],catalog:[],team:{}});
-}
 function frameRefresh(){
-  if(!frameRail||!signedIn||document.getElementById('studio'))return Promise.resolve();
+  if(!frameRail||!workspaceOpen||document.getElementById('studio'))return Promise.resolve();
   return frameFlight??=(async()=>{
     const [area,projectId]=frameRoute(),people=!frameData.catalog.length||Date.now()-frameCatalogAt>30000;
     const [index,links,catalog,team]=await Promise.all([api('/studio'),api('/links').catch(()=>null),people?api('/planning-participants'):null,

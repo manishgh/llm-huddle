@@ -191,16 +191,16 @@ public sealed class ProjectApprovalPolicyTests:IDisposable
     [Fact]
     public async Task OwnerEndpointRequiresExplicitConsentAndCurrentVersion()
     {
-        var node=Path.Combine(_root,"node");Directory.CreateDirectory(node);var password=new LocalDashboardPassword(node,credentialDirectory:Path.Combine(_root,"credentials"));password.SetPassword("fixture approval policy password 592");
-        await using var app=HuddleServer.BuildWebApplication(new WorkspaceConfig{ResolvedWorkspaceRoot=node},"http://127.0.0.1:0",securityOptions: new("fixture-node-signing"){DashboardPassword=password});await app.StartAsync();
+        var node=Path.Combine(_root,"node");Directory.CreateDirectory(node);
+        await using var app=HuddleServer.BuildWebApplication(new WorkspaceConfig{ResolvedWorkspaceRoot=node},"http://127.0.0.1:0",securityOptions: new("fixture-node-signing"));await app.StartAsync();
         try
         {
             await app.Services.GetServices<IHostedService>().OfType<ProjectApprovalPolicyRunner>().Single().StopAsync(CancellationToken.None);
             var projects=app.Services.GetRequiredService<ICollaborationService>();var project=await projects.CreateProjectAsync(new("Policy",CollaborationProjectKind.Research,"Fixture",Environment.UserName,Key(),"codex"));var foreign=await projects.CreateProjectAsync(new("Foreign",CollaborationProjectKind.Research,"Fixture","someone-else",Key(),"codex"));
             var bus=app.Services.GetRequiredService<LlmHuddle.Infrastructure.Collaboration.AgentRegistry>();foreach(var(agent,family)in new[]{("codex",ModelFamily.CodexGpt),("claude",ModelFamily.Claude)})await bus.UpsertAgentAsync(new(agent,agent,family,"fixture",BillingMode.SubscriptionCli,node,DateTimeOffset.UtcNow,DateTimeOffset.UtcNow));
             var scopes=Scopes().Select(p=>p with{WorkspacePath=node}).ToArray();var routing=app.Services.GetRequiredService<NativeDestinationStore>();foreach(var s in scopes)routing.SetProjectDestination(project.ProjectId,new(s.AgentId,s.Host,s.Mode,s.NativeId,s.WorkspacePath,"project-default",""),Key());
-            var address=app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.Single();using var http=new HttpClient(new HttpClientHandler{CookieContainer=new CookieContainer()}){BaseAddress=new(address)};http.DefaultRequestHeaders.Add("Origin",address);var route="/api/operator/projects/"+project.ProjectId+"/auto-approval-policy";
-            Assert.Equal(HttpStatusCode.Unauthorized,(await http.GetAsync(route)).StatusCode);Assert.Equal(HttpStatusCode.OK,(await http.PostAsJsonAsync("/api/dashboard/login",new{password="fixture approval policy password 592"})).StatusCode);
+            var address=app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.Single();using var http=new HttpClient{BaseAddress=new(address)};http.DefaultRequestHeaders.Add("Origin",address);var route="/api/operator/projects/"+project.ProjectId+"/auto-approval-policy";
+            Assert.Equal(HttpStatusCode.Forbidden,(await http.GetAsync(route)).StatusCode);http.DefaultRequestHeaders.Add("X-Huddle-Desktop","1");
             Assert.Equal(HttpStatusCode.BadRequest,(await http.PutAsJsonAsync(route,new{enabled=true,expectedVersion=0,participants=scopes,requestId=Key()})).StatusCode);
             var request=Key();var payload=new{enabled=true,expectedVersion=0,participants=scopes,acknowledgeAutomaticApproval=true,requestId=request};Assert.Equal(HttpStatusCode.OK,(await http.PutAsJsonAsync(route,payload)).StatusCode);Assert.Equal(HttpStatusCode.OK,(await http.PutAsJsonAsync(route,payload)).StatusCode);
             Assert.Equal(HttpStatusCode.Conflict,(await http.PutAsJsonAsync(route,new{enabled=false,expectedVersion=0,requestId=Key()})).StatusCode);

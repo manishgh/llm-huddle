@@ -1,6 +1,6 @@
 'use strict';
 let workspaceProjectItems=[],workspaceProjectsReady=false,workspaceProjectsWanted=30,workspaceProjectNext=null;
-let workspaceProjectFlight=null,workspaceProjectEpoch=0,workspaceProjectLastAttempt=0,workspaceRefreshTimer=null,workspaceProjectListUpdater=null;
+let workspaceProjectFlight=null,workspaceProjectLastAttempt=0,workspaceRefreshTimer=null,workspaceProjectListUpdater=null;
 const workspaceProjectSubscribers=new Set();
 const workspaceIsVisible=()=>document.visibilityState!=='hidden';
 
@@ -29,7 +29,7 @@ function workspaceThreadHeading(thread) {
   return (prefix.replace(/\s+\S*$/, '') || prefix) + '…';
 }
 function workspaceUpdateThreadRows(id,mount){const state=workspaceThreadState(id);workspaceReconcileRows(mount,state.items,item=>(item.huddle||item).huddleId,()=>node('a',undefined,'nav-link project-thread'),(link,item)=>{const h=item.huddle||item;link.href=fragment('project',id,'huddle',h.huddleId);link.textContent=workspaceThreadHeading(h);link.title=link.textContent;const parts=location.hash.slice(1).split('/').map(decodeURIComponent);if(parts[0]==='project'&&parts[1]===id&&parts[2]==='huddle'&&parts[3]===h.huddleId)link.setAttribute('aria-current','page');else link.removeAttribute('aria-current')},state.ready?'No threads yet.':'Loading threads…')}
-async function workspaceRefreshThreads(id){if(!signedIn||!workspaceIsVisible())return;const state=workspaceThreadState(id);if(state.flight)return state.flight;const epoch=workspaceProjectEpoch;state.flight=(async()=>{try{const result=await api('/projects/'+encodeURIComponent(id)+'/huddles');if(!signedIn||epoch!==workspaceProjectEpoch)return;state.items=result.items||[];state.ready=true;workspaceUpdateSidebar()}catch{/* Retain rows and retry next refresh. */}})().finally(()=>state.flight=null);return state.flight}
+async function workspaceRefreshThreads(id){if(!workspaceOpen||!workspaceIsVisible())return;const state=workspaceThreadState(id);if(state.flight)return state.flight;state.flight=(async()=>{try{const result=await api('/projects/'+encodeURIComponent(id)+'/huddles');state.items=result.items||[];state.ready=true;workspaceUpdateSidebar()}catch{/* Retain rows and retry next refresh. */}})().finally(()=>state.flight=null);return state.flight}
 function workspaceUpdateSidebar(){
 workspaceReconcileRows($('projects'),workspaceProjectItems,item=>item.projectId,
 ()=>{const row=node('div',undefined,'project-nav-row'),head=node('div',undefined,'project-nav-head'),toggle=node('button',undefined,'project-disclosure'),link=node('a',undefined,'nav-link'),panel=node('div',undefined,'project-thread-panel'),label=node('h3','Threads','project-thread-heading'),start=node('a','+ New thread','nav-link project-new-thread'),list=node('div'),settings=node('a','⚙','project-settings');toggle.type='button';link.append(node('strong'));append(head,toggle,link,settings);append(panel,label,start,list);append(row,head,panel);return row},
@@ -40,27 +40,25 @@ async function workspaceRefreshVisibleThreads(){const ids=new Set(workspaceExpan
 function workspaceOverviewProjects(){return {items:workspaceProjectItems.slice(0,8),nextOffset:workspaceProjectItems.length>8||workspaceProjectNext!==null?8:null}}
 function workspaceSubscribeProjects(listener){workspaceProjectSubscribers.add(listener);return()=>workspaceProjectSubscribers.delete(listener)}
 function workspaceRefreshProjects(force=false) {
-  if(!signedIn||!workspaceIsVisible())return Promise.resolve();
-  if(workspaceProjectFlight?.epoch===workspaceProjectEpoch)return workspaceProjectFlight.promise;
+  if(!workspaceOpen||!workspaceIsVisible())return Promise.resolve();
+  if(workspaceProjectFlight)return workspaceProjectFlight.promise;
   if(!force&&Date.now()-workspaceProjectLastAttempt<1500)return Promise.resolve();
-  const flight={epoch:workspaceProjectEpoch,promise:null};workspaceProjectFlight=flight;
+  const flight={promise:null};workspaceProjectFlight=flight;
   flight.promise=(async()=>{
     let target;
     do {
       target=workspaceProjectsWanted;workspaceProjectLastAttempt=Date.now();const items=[];let offset=0,next=null;
-      do {const count=Math.min(100,target-offset),page=await api('/projects?offset='+offset+'&limit='+count);if(!signedIn||flight.epoch!==workspaceProjectEpoch)return;items.push(...page.items);next=page.nextOffset??null;offset=next===null?target:next} while(next!==null&&items.length<target);
-      if(!signedIn||flight.epoch!==workspaceProjectEpoch)return;
+      do {const count=Math.min(100,target-offset),page=await api('/projects?offset='+offset+'&limit='+count);items.push(...page.items);next=page.nextOffset??null;offset=next===null?target:next} while(next!==null&&items.length<target);
       workspaceProjectItems=Array.from(new Map(items.map(item=>[item.projectId,item])).values());workspaceProjectNext=next;workspaceProjectsReady=true;workspaceUpdateSidebar();
-    } while(workspaceProjectsWanted>target&&signedIn&&workspaceIsVisible());
+    } while(workspaceProjectsWanted>target&&workspaceIsVisible());
   })().finally(()=>{if(workspaceProjectFlight===flight)workspaceProjectFlight=null});
   return flight.promise;
 }
 async function workspaceLoadProjects(offset){workspaceProjectsWanted=offset===0?30:Math.max(workspaceProjectsWanted,(offset||0)+30);await workspaceRefreshProjects(true)}
 function workspaceSetProjectListUpdater(updater){workspaceProjectListUpdater=updater;return()=>{if(workspaceProjectListUpdater===updater)workspaceProjectListUpdater=null}}
 function workspaceClearProjectListUpdater(){workspaceProjectListUpdater=null}
-async function workspaceRefreshTick(){if(!signedIn||!workspaceIsVisible())return;try{await workspaceRefreshProjects();await workspaceRefreshVisibleThreads();if(signedIn&&workspaceIsVisible()&&workspaceProjectListUpdater)await workspaceProjectListUpdater();if(studioEnabled)await frameTick()}catch{/* Keep existing content on transient failures. Authentication errors use api()'s sign-out path. */}finally{workspaceScheduleRefresh()}}
-function workspaceScheduleRefresh(){if(workspaceRefreshTimer)clearTimeout(workspaceRefreshTimer);workspaceRefreshTimer=null;if(signedIn&&workspaceIsVisible())workspaceRefreshTimer=setTimeout(workspaceRefreshTick,5000)}
+async function workspaceRefreshTick(){if(!workspaceOpen||!workspaceIsVisible())return;try{await workspaceRefreshProjects();await workspaceRefreshVisibleThreads();if(workspaceIsVisible()&&workspaceProjectListUpdater)await workspaceProjectListUpdater();if(studioEnabled)await frameTick()}catch{/* Keep existing content on transient failures. */}finally{workspaceScheduleRefresh()}}
+function workspaceScheduleRefresh(){if(workspaceRefreshTimer)clearTimeout(workspaceRefreshTimer);workspaceRefreshTimer=null;if(workspaceOpen&&workspaceIsVisible())workspaceRefreshTimer=setTimeout(workspaceRefreshTick,5000)}
 function workspaceStartRefresh(){workspaceScheduleRefresh()}
-function workspaceStopRefresh(){if(workspaceRefreshTimer)clearTimeout(workspaceRefreshTimer);workspaceRefreshTimer=null;workspaceProjectEpoch++;workspaceProjectFlight=null;workspaceProjectItems=[];workspaceProjectsReady=false;workspaceProjectsWanted=30;workspaceProjectNext=null;workspaceProjectSubscribers.clear();workspaceThreadLists.clear();workspaceExpandedProjects.clear();workspaceClearProjectListUpdater()}
-document.addEventListener?.('visibilitychange',()=>{if(!workspaceIsVisible()){if(workspaceRefreshTimer)clearTimeout(workspaceRefreshTimer);workspaceRefreshTimer=null}else if(signedIn)workspaceRefreshTick()});
-window.addEventListener('focus',()=>{if(signedIn&&workspaceIsVisible())workspaceRefreshTick()});
+document.addEventListener?.('visibilitychange',()=>{if(!workspaceIsVisible()){if(workspaceRefreshTimer)clearTimeout(workspaceRefreshTimer);workspaceRefreshTimer=null}else if(workspaceOpen)workspaceRefreshTick()});
+window.addEventListener('focus',()=>{if(workspaceOpen&&workspaceIsVisible())workspaceRefreshTick()});

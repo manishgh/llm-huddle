@@ -31,8 +31,8 @@ public sealed class PlanningOwnerHttpTests
             await app.StartAsync();
             var origin = new Uri(app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.Single());
             using var owner = new HttpClient { BaseAddress = origin };
-            Assert.Equal(HttpStatusCode.Unauthorized, (await owner.PostAsJsonAsync("/api/operator/workspace-project", new {})).StatusCode);
-            owner.DefaultRequestHeaders.Authorization = new("Bearer", ownerKey);
+            Assert.Equal(HttpStatusCode.Forbidden, (await owner.PostAsJsonAsync("/api/operator/workspace-project", new {})).StatusCode);
+            owner.AsOwner();
 
             async Task<JsonObject> Post(string url, object body)
             {

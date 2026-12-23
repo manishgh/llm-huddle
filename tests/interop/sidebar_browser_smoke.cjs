@@ -6,7 +6,7 @@ const id='12345678123442348234123456789abc',project={projectId:id,name:'News',ki
 const server=http.createServer((request,response)=>{if(request.method!=='GET')writes++;const url=new URL(request.url,'http://fixture'),json=body=>{response.writeHead(200,{'Content-Type':'application/json'});response.end(JSON.stringify(body))};
  if(url.pathname==='/'){response.writeHead(200,{'Content-Type':'text/html'});return response.end(html)}
  if(url.pathname.startsWith('/assets/')){const file=path.join(assets,path.basename(url.pathname));if(fs.existsSync(file)){response.writeHead(200,{'Content-Type':file.endsWith('.css')?'text/css':'application/javascript'});return fs.createReadStream(file).pipe(response)}}
- if(url.pathname==='/api/dashboard/status')return json({authenticated:true});if(url.pathname==='/api/operator/status')return json({operatorUserId:'fixture'});
+ if(url.pathname==='/api/operator/status')return json({operatorUserId:'fixture'});
  if(url.pathname==='/api/operator/projects')return json({items:[project,other],nextOffset:null});if(url.pathname==='/api/operator/projects/'+id)return json(project);
  if(url.pathname.endsWith('/huddles'))return json({items:[{huddleId:'planning',goal:'News project planning request. Ask everyone to identify who should check the calendar before approving the plan.',revision:1,state:'Planning',participants:[]}]});if(url.pathname.endsWith('/huddles/planning'))return json({workThreads:[]});return json({items:[]});
 });

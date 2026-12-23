@@ -2,7 +2,7 @@
 const {scenario}=require('./dashboard_ui_smoke.cjs'),assert=require('node:assert/strict'),vm=require('node:vm');
 (async()=>{
  const fixture={projects:[{projectId:'one',name:'Influence'},{projectId:'two',name:'News'}],huddles:[{huddleId:'first',goal:'Design a readable plan'}]};
- const app=await scenario('',true,fixture),run=code=>vm.runInContext(code,app.context),rows=app.elements.get('projects').children;
+ const app=await scenario('',fixture),run=code=>vm.runInContext(code,app.context),rows=app.elements.get('projects').children;
  const list=id=>app.calls.filter(c=>c.url==='/api/operator/projects/'+id+'/huddles').length;
  assert.equal(list('one')+list('two'),0,'Project list loads lazily');
  assert.equal(rows[0].children[0].children[1].href,'#project/one');
@@ -21,6 +21,5 @@ const {scenario}=require('./dashboard_ui_smoke.cjs'),assert=require('node:assert
  app.location.hash='#project/one/start-huddle';await run('renderRoute()');assert.equal(toggle['aria-expanded'],'true');assert.equal(first.children[1].children[1]['aria-current'],'page');
  await toggle.onclick();await run('workspaceLoadProjects(30)');assert.equal(first.children[1].hidden,true);assert.equal(rows[1].children[1].hidden,false);
  assert(!app.calls.some(c=>c.options.method&&c.options.method!=='GET'));assert(!app.calls.some(c=>c.url.includes('/workspace-chats')));
- await run('showSignedOut()');assert.equal(run('workspaceThreadLists.size+workspaceExpandedProjects.size'),0);
  console.log('Verified two independent project disclosures, lazy reads, scoped new thread, live goals, retained focus/expansion, and read-only navigation.');
 })().catch(error=>{console.error(error);process.exitCode=1});

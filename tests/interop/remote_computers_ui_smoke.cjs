@@ -3,7 +3,7 @@ const vm=require('node:vm'),assert=require('node:assert/strict');
 const {scenario}=require('./dashboard_ui_smoke.cjs');
 const settle=async()=>{for(let n=0;n<20;n++)await new Promise(resolve=>setImmediate(resolve))};
 (async()=>{
- const {context}=await scenario('',true);
+ const {context}=await scenario('');
  context.document.createElementNS=(space,tag)=>context.document.createElement(tag);
  const sent=[],plain=context.fetch;let computers=[],agents=[{agentId:'codex',displayName:'Codex',host:'codex',status:'ready',detail:'Ready.'}],refuse='Huddle could not connect to "devbox". Connection refused.';
  context.fetch=async(url,options={})=>{

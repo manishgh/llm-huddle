@@ -48,8 +48,8 @@ public sealed class ProjectPlanningConnectionTests:IDisposable
     [Fact]
     public async Task OwnerConnectionEndpointChecksIdentityScopeAndExposesManagedReadinessWithoutNativeWait()
     {
-        var node=Path.Combine(_root,"node");Directory.CreateDirectory(node);var password=new LocalDashboardPassword(node,credentialDirectory:Path.Combine(_root,"credentials"));password.SetPassword("fixture planning connection password 327");
-        await using var app=HuddleServer.BuildWebApplication(new WorkspaceConfig{ResolvedWorkspaceRoot=node},"http://127.0.0.1:0",securityOptions: new("fixture-node-signing"){DashboardPassword=password});
+        var node=Path.Combine(_root,"node");Directory.CreateDirectory(node);
+        await using var app=HuddleServer.BuildWebApplication(new WorkspaceConfig{ResolvedWorkspaceRoot=node},"http://127.0.0.1:0",securityOptions: new("fixture-node-signing"));
         await app.StartAsync();
         try
         {
@@ -62,11 +62,11 @@ public sealed class ProjectPlanningConnectionTests:IDisposable
             var own=await projects.CreateProjectAsync(new("Owner",CollaborationProjectKind.Research,"Fixture",Environment.UserName,Key(),"codex"));
             var foreign=await projects.CreateProjectAsync(new("Foreign",CollaborationProjectKind.Research,"Fixture","another-user",Key(),"codex"));
             var address=app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.Single();
-            using var http=new HttpClient(new HttpClientHandler{CookieContainer=new CookieContainer()}){BaseAddress=new(address)};http.DefaultRequestHeaders.Add("Origin",address);
+            using var http=new HttpClient{BaseAddress=new(address)};http.DefaultRequestHeaders.Add("Origin",address);
             var route="/api/operator/projects/"+own.ProjectId+"/planning-connections";
-            Assert.Equal(HttpStatusCode.Unauthorized,(await http.GetAsync(route)).StatusCode);
-            Assert.Equal(HttpStatusCode.Unauthorized,(await http.PutAsJsonAsync(route+"/codex",new{enabled=true})).StatusCode);
-            Assert.Equal(HttpStatusCode.OK,(await http.PostAsJsonAsync("/api/dashboard/login",new{password="fixture planning connection password 327"})).StatusCode);
+            Assert.Equal(HttpStatusCode.Forbidden,(await http.GetAsync(route)).StatusCode);
+            Assert.Equal(HttpStatusCode.Forbidden,(await http.PutAsJsonAsync(route+"/codex",new{enabled=true})).StatusCode);
+            http.DefaultRequestHeaders.Add("X-Huddle-Desktop","1");
             Assert.Equal(HttpStatusCode.Forbidden,(await http.GetAsync("/api/operator/projects/"+foreign.ProjectId+"/planning-connections")).StatusCode);
             Assert.Equal(HttpStatusCode.Forbidden,(await http.PutAsJsonAsync("/api/operator/projects/"+foreign.ProjectId+"/planning-connections/codex",new{enabled=true})).StatusCode);
             foreach(var bad in new[]{"unknown","api-model","foreign-codex","local-ollama"})Assert.Equal(HttpStatusCode.BadRequest,(await http.PutAsJsonAsync(route+"/"+bad,new{enabled=true})).StatusCode);

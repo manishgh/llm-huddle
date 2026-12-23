@@ -91,8 +91,8 @@ public sealed class NativeProjectChatTests
             var nativeId=Guid.NewGuid().ToString("D");var nativeSessions=Directory.CreateDirectory(Path.Combine(root,"native-codex","sessions")).FullName;
             File.WriteAllText(Path.Combine(nativeSessions,nativeId+".jsonl"),JsonSerializer.Serialize(new{type="session_meta",payload=new{id=nativeId,cwd=folder,title="Verified existing chat"}})+"\n");
             var route=$"/api/operator/projects/{project.ProjectId}/host-projects/codex/chats";
-            Assert.Equal(HttpStatusCode.Unauthorized,(await client.GetAsync(route)).StatusCode);
-            client.DefaultRequestHeaders.Authorization=new("Bearer","owner");
+            Assert.Equal(HttpStatusCode.Forbidden,(await client.GetAsync(route)).StatusCode);
+            client.AsOwner();
             using var listed=JsonDocument.Parse(await client.GetStringAsync(route));Assert.True(listed.RootElement.GetProperty("canStartNew").GetBoolean());
             Assert.Equal(HttpStatusCode.Forbidden,(await client.GetAsync($"/api/operator/projects/{foreign.ProjectId}/host-projects/codex/chats")).StatusCode);
             Assert.Equal(HttpStatusCode.Conflict,(await client.PostAsJsonAsync(route,new{mode="existing",nativeId=Guid.NewGuid().ToString("D"),requestId=Id()})).StatusCode);

@@ -20,10 +20,8 @@ def workflow(node):
         node.env[name] = str(node.workspace.parent / name.lower())
     (node.workspace / ".fixture-host").touch()
     node.edition = "dotnet"
-    password = Path(node.cli("set-dashboard-password", "--generate")).read_text().strip()
     token = node.cli("agent-token", "--agent", "codex")
     node.start("dotnet")
-    node.request("/api/dashboard/login", {"password": password})
     p = node.request("/api/operator/projects", dict(name="Chat fixture", requestId=key()))
     project = "/api/operator/projects/" + p["projectId"]
 

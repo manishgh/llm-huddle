@@ -84,11 +84,11 @@ public sealed class LiveViewTests : IDisposable
         var dotnet = PtyManagedSessionManager.ResolveExecutable("dotnet")!;
         await using var app = HuddleServer.BuildWebApplication(new WorkspaceConfig { ResolvedWorkspaceRoot = workspace, Profiles = [], KeepTerminalsRunning = false,
                 ManagedCliProviders = [new("fixture", "Fixture", dotnet, [typeof(FixtureAnchor).Assembly.Location])] }, "http://127.0.0.1:0",
-            securityOptions: new("fixture-signing") { DashboardPassword = new(workspace, credentialDirectory: Path.Combine(_root, "credentials")), AllowLocalDesktop = true });
+            securityOptions: new("fixture-signing"));
         await app.StartAsync();
         var address = app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.Single();
         using var http = new HttpClient { BaseAddress = new(address), Timeout = TimeSpan.FromSeconds(30) };
-        Assert.Equal(HttpStatusCode.Unauthorized, (await http.GetAsync("/api/operator/live")).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await http.GetAsync("/api/operator/live")).StatusCode);
         http.DefaultRequestHeaders.Add("X-Huddle-Desktop", "1");
         Assert.Equal(HttpStatusCode.BadRequest, (await http.GetAsync("/api/operator/live?terminals=nonsense")).StatusCode);
 

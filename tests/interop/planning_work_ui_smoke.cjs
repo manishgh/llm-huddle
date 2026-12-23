@@ -7,9 +7,9 @@ const fixture={participantCatalog:{items:[{agentId:'codex',displayName:'Codex'},
 (async()=>{
  const has=(root,text)=>root.descendants().some(n=>n.textContent===text);
  const opened=page=>nodes(page).find(n=>n.className==='thread-work-record');
- const project=await scenario('#project/one',true,fixture);
+ const project=await scenario('#project/one',fixture);
  assert(!nodes(project).some(n=>n.textContent==='Open work thread'));
- const planning=await scenario('#project/one/huddle/plan',true,fixture);
+ const planning=await scenario('#project/one/huddle/plan',fixture);
  const record=opened(planning),log=record.parentElement.parentElement;
  assert.equal(log.children[0].textContent,'Approval history');
  assert(!log.open&&!record.open);
@@ -36,7 +36,7 @@ const fixture={participantCatalog:{items:[{agentId:'codex',displayName:'Codex'},
  const before=planning.calls.length;
  log.open=false;await record.refreshRecord();
  assert.equal(planning.calls.length,before);
- const bookmarked=await scenario('#project/one/huddle/plan/work/2',true,fixture);
+ const bookmarked=await scenario('#project/one/huddle/plan/work/2',fixture);
  assert(opened(bookmarked).open&&opened(bookmarked).parentElement.parentElement.open);
  assert(has(opened(bookmarked),'Approved reviewer · Check the actual work.'));
  assert(!bookmarked.calls.some(c=>c.options.method==='POST'));

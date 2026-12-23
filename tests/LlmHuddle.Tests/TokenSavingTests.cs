@@ -200,7 +200,7 @@ public sealed class TokenSavingTests : IDisposable
     public async Task ATurnListsOnlyTheToolsItCanUseAndTheOwnerCanReadUsage()
     {
         await using var app = HuddleServer.BuildWebApplication(new WorkspaceConfig { ResolvedWorkspaceRoot = Workspace, Profiles = [] }, "http://127.0.0.1:0",
-            securityOptions: new("fixture-signing") { DashboardPassword = new(Workspace, credentialDirectory: Path.Combine(_root, "credentials")), AllowLocalDesktop = true });
+            securityOptions: new("fixture-signing"));
         await app.StartAsync();
         var address = app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.Single();
         var credentials = app.Services.GetRequiredService<AgentLaunchCredentials>();

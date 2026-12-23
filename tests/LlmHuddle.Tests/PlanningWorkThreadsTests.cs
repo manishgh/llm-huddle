@@ -35,10 +35,10 @@ public sealed class PlanningWorkThreadsTests
             store.CompleteWake("a",plan.HuddleId,plan.Revision,receipt.Receipt.RequestId,"antigravity",receipt.Lease,"accepted");
             plan=store.Approve(project.ProjectId,plan.HuddleId,plan.Revision,Id());
             var route=$"/api/operator/projects/{project.ProjectId}/huddles/{plan.HuddleId}";
-            Assert.Equal(HttpStatusCode.Unauthorized,(await client.GetAsync(route+"/work/"+plan.Revision)).StatusCode);
+            Assert.Equal(HttpStatusCode.Forbidden,(await client.GetAsync(route+"/work/"+plan.Revision)).StatusCode);
             client.DefaultRequestHeaders.Authorization=new AuthenticationHeaderValue("Bearer","bus-test");
-            Assert.Equal(HttpStatusCode.Unauthorized,(await client.GetAsync(route+"/work/"+plan.Revision)).StatusCode);
-            client.DefaultRequestHeaders.Authorization=new AuthenticationHeaderValue("Bearer","owner-test");
+            Assert.Equal(HttpStatusCode.Forbidden,(await client.GetAsync(route+"/work/"+plan.Revision)).StatusCode);
+            client.DefaultRequestHeaders.Authorization=null;client.AsOwner();
             using var thread=JsonDocument.Parse(await client.GetStringAsync(route+"/work/"+plan.Revision));
             Assert.Equal(plan.Revision,thread.RootElement.GetProperty("revision").GetInt32());
             using var detail=JsonDocument.Parse(await client.GetStringAsync(route));

@@ -1,9 +1,7 @@
 import argparse
 from contextlib import closing
-import getpass
 import os
 from pathlib import Path
-import secrets
 import sqlite3
 
 from .security import Credentials
@@ -15,7 +13,6 @@ def main():
     sub = parser.add_subparsers(dest="command", required=True)
     for name in (
         "init",
-        "set-dashboard-password",
         "agent-token",
         "serve",
         "connect",
@@ -46,8 +43,6 @@ def main():
             cmd.add_argument("--native-workspace")
             cmd.add_argument("--allow-new-chats", action="store_true")
             cmd.add_argument("--wake-on-approval", action="store_true")
-        if name == "set-dashboard-password":
-            cmd.add_argument("--generate", action="store_true")
         if name == "agent-token":
             cmd.add_argument("--agent", required=True)
             cmd.add_argument("--out", type=Path)
@@ -63,7 +58,6 @@ def main():
                 default=os.environ.get("LLM_HUDDLE_CHAT_HOOK") == "antigravity",
             )
         if name == "serve":
-            cmd.add_argument("--require-dashboard-password", action="store_true")
             cmd.add_argument("--port", type=int, default=5180)
             cmd.add_argument("--bind", default="127.0.0.1")
             cmd.add_argument("--url")
@@ -110,15 +104,8 @@ def main():
     if args.command == "status":
         store = Storage(root)
         print(f"Workspace: {root}")
-        print(f"Dashboard password configured: {credentials.password.exists()}")
         for agent in store.agents():
             print(f"{agent['agentId']} [{agent['family']} / {agent['modelId']}]")
-    elif args.command == "set-dashboard-password":
-        password = secrets.token_urlsafe(32) if args.generate else getpass.getpass("Dashboard password: ")
-        if not args.generate and password != getpass.getpass("Confirm password: "):
-            parser.error("Passwords differ.")
-        path = credentials.set_password(password, args.generate)
-        print(path if args.generate else "Dashboard password saved.")
     elif args.command == "agent-token":
         token = credentials.issue(args.agent)
         if args.out:
@@ -172,7 +159,7 @@ def main():
                     raise
                 parser.exit(1, "A Huddle server is already running in this workspace.\n")
             uvicorn.run(
-                create_app(root, credentials, args.port, bind, scheme, require_dashboard_password=args.require_dashboard_password),
+                create_app(root, credentials, args.port, bind, scheme),
                 host=str(ip),
                 port=args.port,
                 ssl_certfile=args.tls_cert,

@@ -79,10 +79,8 @@ def workflow(n, first, second, provider):
     ]
     config_file.write_text(json.dumps(cfg))
     n.env["HUDDLE_FIXTURE_KEY"] = "fixture-only"
-    password = Path(n.cli("set-dashboard-password", "--generate")).read_text().strip()
     token = n.cli("agent-token", "--agent", "neon")
     n.start(first)
-    n.request("/api/dashboard/login", {"password": password})
     n.tool(token, "huddle_register", modelFamily="Gemini", modelId="fixture")
     p = n.request("/api/operator/projects", dict(name="Metered fixture", requestId=key()))
     base = "/api/operator/projects/" + p["projectId"] + "/huddles"

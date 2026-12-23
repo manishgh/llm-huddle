@@ -247,8 +247,7 @@ public sealed class NativeDestinationTests:IDisposable
     public async Task PrivateDestinationReadsRequireCookieAndRequestingProjectOwner()
     {
         Directory.CreateDirectory(_root);var workspace=Path.Combine(_root,"workspace");Directory.CreateDirectory(workspace);
-        var password=new LocalDashboardPassword(workspace,credentialDirectory:Path.Combine(_root,"credentials"));password.SetPassword("fixture-only password 9173");
-        await using var app=HuddleServer.BuildWebApplication(new WorkspaceConfig{ResolvedWorkspaceRoot=workspace},"http://127.0.0.1:0",securityOptions: new("fixture-signing"){DashboardPassword=password});
+        await using var app=HuddleServer.BuildWebApplication(new WorkspaceConfig{ResolvedWorkspaceRoot=workspace},"http://127.0.0.1:0",securityOptions: new("fixture-signing"));
         await app.StartAsync();
         try
         {
@@ -256,11 +255,11 @@ public sealed class NativeDestinationTests:IDisposable
             var projects=app.Services.GetRequiredService<ICollaborationService>();
             var foreign=await projects.CreateProjectAsync(new("Foreign",CollaborationProjectKind.Research,"Fixture","another-local-user",Key(),"codex"));
             var plan=app.Services.GetRequiredService<PlanningHuddleStore>().Create(foreign.ProjectId,"Private",["codex","claude"],Key());
-            using var http=new HttpClient(new HttpClientHandler{CookieContainer=new CookieContainer()}){BaseAddress=new(address)};
+            using var http=new HttpClient{BaseAddress=new(address)};
             var route="/api/operator/projects/"+foreign.ProjectId+"/huddles/"+plan.HuddleId;
-            Assert.Equal(HttpStatusCode.Unauthorized,(await http.GetAsync(route+"/destinations")).StatusCode);
+            Assert.Equal(HttpStatusCode.Forbidden,(await http.GetAsync(route+"/destinations")).StatusCode);
             http.DefaultRequestHeaders.Add("Origin",address);
-            Assert.Equal(HttpStatusCode.OK,(await http.PostAsJsonAsync("/api/dashboard/login",new{password="fixture-only password 9173"})).StatusCode);
+            http.DefaultRequestHeaders.Add("X-Huddle-Desktop","1");
             Assert.Equal(HttpStatusCode.Forbidden,(await http.GetAsync(route+"/destinations")).StatusCode);
             Assert.Equal(HttpStatusCode.Forbidden,(await http.GetAsync(route+"/native-chats/codex?host=codex&workspacePath="+Uri.EscapeDataString(workspace))).StatusCode);
         }

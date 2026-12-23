@@ -374,7 +374,6 @@ Set `OPENAI_API_KEY`, `ANTHROPIC_API_KEY` or `GEMINI_API_KEY` and restart Huddle
 | `llm-huddle status` | Show the workspace and the registered agents |
 | `llm-huddle agent-token --agent NAME` | Create a token for an agent. `--out FILE` writes it to a new file. |
 | `llm-huddle stop-terminals` | End the agent terminals that stayed open |
-| `llm-huddle set-dashboard-password` | Choose a password |
 | `llm-huddle huddles` | Work with threads in the terminal |
 | `llm-huddle sessions` | Work with agent terminals in the terminal |
 | `llm-huddle chats` | Manage connected chats in the terminal |
@@ -391,20 +390,9 @@ Settings are in `.llm-huddle/config.json`. All are optional. If the file does no
 | `planningApiProfiles`, `profiles` | Models and prices for agents that use an API key |
 | `codexProgressGrants` | Set for you by **Project settings → Codex progress** |
 
-### Use a password
-
-On your own computer you don't need one. Use it on a shared computer, or before you make the port reachable from elsewhere:
-
-```sh
-llm-huddle set-dashboard-password
-llm-huddle serve --require-dashboard-password
-```
-
-Forgot it? Run the first command again.
-
 ### Run a second workspace
 
-Start Huddle in another folder with another port: `llm-huddle serve --port 5181`. Each workspace has its own projects, tokens and password.
+Start Huddle in another folder with another port: `llm-huddle serve --port 5181`. Each workspace has its own projects and tokens.
 
 ### Back up or reset
 
@@ -446,7 +434,7 @@ On macOS and Linux: `sh ./add-to-path.sh --add-to-path`.
 | "Huddle could not connect to …" | Run the same `ssh` or `kubectl exec` in a terminal. It must connect without a question or password. Then choose **Check** under **Other computers**. |
 | "… is not installed on …" | Install the agent's tool on that computer and sign in there. |
 | Huddle says the port is in use | It is already running. Stop it, or use `--port 5181`. |
-| The page shows error 403 | Open exactly `http://127.0.0.1:5180/`, not another name for your computer. |
+| "Open Huddle on the computer it runs on" or error 403 | Open exactly `http://127.0.0.1:5180/` in a browser on that computer. |
 | "Credential is invalid or expired" | [Create a new token](#connect-an-agent-yourself). |
 | An agent does not answer in a Work thread | Choose **Connect for planning** next to its name. For Antigravity, check that the app is open. |
 | **Approve revision** is not available | Not every agent has agreed to the current plan yet. |

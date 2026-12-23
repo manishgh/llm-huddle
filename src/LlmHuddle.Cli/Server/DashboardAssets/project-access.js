@@ -1,6 +1,6 @@
 'use strict';
 async function renderProjectAccess(project,version,mount,refreshProjectLinks) {
-  const section=node('section',undefined,'project-access'),status=node('p','Loading project permissions…','help');append(section,node('h3','Project settings'),status);mount.append(section);const base='/projects/'+encodeURIComponent(project.projectId),current=()=>signedIn&&version===routeVersion&&section.isConnected;
+  const section=node('section',undefined,'project-access'),status=node('p','Loading project permissions…','help');append(section,node('h3','Project settings'),status);mount.append(section);const base='/projects/'+encodeURIComponent(project.projectId),current=()=>version===routeVersion&&section.isConnected;
   try{const [initial,catalog,hosts,folder,initialPolicy]=await Promise.all([api(base+'/work-destinations'),api('/planning-participants'),api('/native-hosts'),api(base+'/working-folder'),api(base+'/auto-approval-policy')]);if(!current())return;status.textContent='';let destinations=initial.items||[],policy=initialPolicy.policy||null;
     const progressSettings = node('details', undefined, 'project-access-section');
     const progressHeading = node('summary', undefined, 'settings-row');

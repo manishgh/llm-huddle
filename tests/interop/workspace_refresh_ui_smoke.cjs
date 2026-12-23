@@ -3,7 +3,7 @@ const {scenario}=require('./dashboard_ui_smoke.cjs'),vm=require('node:vm'),asser
 const text=element=>[element.textContent,...element.children.map(text)].join(' ');
 (async()=>{
  const fixture={projects:Array.from({length:65},(_,n)=>({projectId:'p'+n,name:'Project '+n,kind:'Implementation'})),huddles:[]};
- const app=await scenario('',true,fixture),run=code=>vm.runInContext(code,app.context);
+ const app=await scenario('',fixture),run=code=>vm.runInContext(code,app.context);
  await run('workspaceLoadProjects(30)');assert.equal(app.elements.get('projects').children.length,60);
  fixture.projects.unshift({projectId:'news',name:'News',kind:'Implementation'});
  const projectReads=()=>app.calls.filter(call=>call.url.startsWith('/api/operator/projects?')).length,readsBefore=projectReads();
@@ -15,6 +15,5 @@ const text=element=>[element.textContent,...element.children.map(text)].join(' '
  fixture.huddles.push({huddleId:'remote',goal:'Remotely created huddle',revision:1,state:'Planning',participants:[]});
  await run('workspaceProjectLastAttempt=0;workspaceRefreshTick()');assert(text(app.elements.get('view')).includes('Remotely created huddle'));assert.equal(app.location.hash,'#project/p0');
  assert(!app.calls.some(call=>call.options.method==='POST'));
- await run('showSignedOut()');const signedOutCount=app.calls.length;await run('workspaceRefreshTick()');assert.equal(app.calls.length,signedOutCount);
  console.log('Passed workspace refresh: remote project in sidebar + overview, retained pagination, coalesced reads, visibility/auth gating, remote project huddle without navigation or writes.');
 })().catch(error=>{console.error(error);process.exitCode=1});

@@ -44,17 +44,17 @@ public sealed class ProjectAccessTests:IDisposable
     [Fact]
     public async Task OwnerCookieOnly_ExplicitScope_ForeignProjectAndInvalidUpdatesRetainCurrentDefault()
     {
-        var workspace=Path.Combine(_root,"node");Directory.CreateDirectory(workspace);var password=new LocalDashboardPassword(workspace,credentialDirectory:Path.Combine(_root,"credentials"));password.SetPassword("fixture private password 84739");
-        await using var app=HuddleServer.BuildWebApplication(new WorkspaceConfig{ResolvedWorkspaceRoot=workspace},"http://127.0.0.1:0",securityOptions: new("fixture-node"){DashboardPassword=password});await app.StartAsync();
+        var workspace=Path.Combine(_root,"node");Directory.CreateDirectory(workspace);
+        await using var app=HuddleServer.BuildWebApplication(new WorkspaceConfig{ResolvedWorkspaceRoot=workspace},"http://127.0.0.1:0",securityOptions: new("fixture-node"));await app.StartAsync();
         try{var projects=app.Services.GetRequiredService<ICollaborationService>();var owner=await projects.CreateProjectAsync(new("Owner",CollaborationProjectKind.Implementation,"Fixture",Environment.UserName,Key(),"codex"));var foreign=await projects.CreateProjectAsync(new("Foreign",CollaborationProjectKind.Implementation,"Fixture","someone-else",Key(),"codex"));var store=app.Services.GetRequiredService<NativeDestinationStore>();store.SetProjectDestination(owner.ProjectId,new("codex","codex","new",null,_root,"project-default","Fixture"),Key());
-            var address=app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.Single();using var http=new HttpClient(new HttpClientHandler{CookieContainer=new CookieContainer()}){BaseAddress=new(address)};var route="/api/operator/projects/"+owner.ProjectId+"/work-destinations";
-            Assert.Contains("renderProjectAccess",await http.GetStringAsync("/assets/project-access.js"));Assert.Equal(HttpStatusCode.Unauthorized,(await http.GetAsync(route)).StatusCode);http.DefaultRequestHeaders.Authorization=new("Bearer","fixture-agent");Assert.Equal(HttpStatusCode.Unauthorized,(await http.GetAsync(route)).StatusCode);http.DefaultRequestHeaders.Authorization=null;http.DefaultRequestHeaders.Add("Origin",address);Assert.Equal(HttpStatusCode.OK,(await http.PostAsJsonAsync("/api/dashboard/login",new{password="fixture private password 84739"})).StatusCode);
+            var address=app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.Single();using var http=new HttpClient{BaseAddress=new(address)};var route="/api/operator/projects/"+owner.ProjectId+"/work-destinations";
+            Assert.Contains("renderProjectAccess",await http.GetStringAsync("/assets/project-access.js"));Assert.Equal(HttpStatusCode.Forbidden,(await http.GetAsync(route)).StatusCode);http.DefaultRequestHeaders.Authorization=new("Bearer","fixture-agent");Assert.Equal(HttpStatusCode.Forbidden,(await http.GetAsync(route)).StatusCode);http.DefaultRequestHeaders.Authorization=null;http.DefaultRequestHeaders.Add("Origin",address);http.DefaultRequestHeaders.Add("X-Huddle-Desktop","1");
             var progressRoute=route+"/progress/codex";
             var progress=new {agentId="codex",workspacePath=_root,enabled=true};
             using(var anonymous=new HttpClient{BaseAddress=new(address)})
             {
                 anonymous.DefaultRequestHeaders.Add("Origin",address);
-                Assert.Equal(HttpStatusCode.Unauthorized,(await anonymous.PutAsJsonAsync(progressRoute,progress)).StatusCode);
+                Assert.Equal(HttpStatusCode.Forbidden,(await anonymous.PutAsJsonAsync(progressRoute,progress)).StatusCode);
             }
             Assert.Equal(HttpStatusCode.Forbidden,(await http.PutAsJsonAsync(progressRoute.Replace(owner.ProjectId,foreign.ProjectId),progress)).StatusCode);
             Assert.False(Assert.Single((await http.GetFromJsonAsync<DestinationPage>(route))!.ProgressPermissions).Enabled);

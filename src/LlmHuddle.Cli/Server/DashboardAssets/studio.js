@@ -17,7 +17,7 @@ async function studioPage(version, projectId, huddleId) {
   const link=(title,href,cls='link')=>{const a=node('a',title,cls);a.href=href;return a};
   const icon=frameIcon;
   el('.main').querySelectorAll('[data-icon]').forEach(n=>n.append(icon(n.dataset.icon)));
-  const current=()=>version===routeVersion&&signedIn&&root.isConnected;
+  const current=()=>version===routeVersion&&root.isConnected;
   const roomPath=(p,id)=>'/projects/'+encodeURIComponent(p)+'/huddles/'+encodeURIComponent(id);
   const roomLink=t=>fragment('project',t.projectId,'huddle',t.huddleId);
   const post=(path,data)=>api(path,{method:'POST',body:JSON.stringify(data)});

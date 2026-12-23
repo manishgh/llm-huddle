@@ -199,7 +199,7 @@ public sealed class ChatThreadTests : IDisposable
     {
         var folder = Directory.CreateDirectory(Path.Combine(_root, "node")).FullName;
         await using var app = HuddleServer.BuildWebApplication(new WorkspaceConfig { ResolvedWorkspaceRoot = folder, Profiles = [] }, "http://127.0.0.1:0", 
-            securityOptions: new("fixture-signing") { DashboardPassword = new(folder, credentialDirectory: Path.Combine(_root, "credentials")), AllowLocalDesktop = true });
+            securityOptions: new("fixture-signing"));
         await app.StartAsync();
         var address = app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.Single();
         using var http = new HttpClient { BaseAddress = new(address) };

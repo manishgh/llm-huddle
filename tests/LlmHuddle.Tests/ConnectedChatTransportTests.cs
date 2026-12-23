@@ -48,7 +48,7 @@ public sealed class ConnectedChatTransportTests
         var project = await collaboration.CreateProjectAsync(new("Transport test",CollaborationProjectKind.Research,"Compare findings",Environment.UserName,"project1","codex"));
         using var client = new HttpClient { BaseAddress=origin };
         using var owner = new HttpClient { BaseAddress=origin };
-        owner.DefaultRequestHeaders.Authorization = new("Bearer",ownerKey);
+        owner.AsOwner();
         var codex = CollaborationActor.IssueAgentToken("codex",ownerKey);
         var carbon = CollaborationActor.IssueAgentToken("carbon",ownerKey);
         var bridgeKey = RandomNumberGenerator.GetBytes(32);
@@ -81,7 +81,7 @@ public sealed class ConnectedChatTransportTests
         var other=await Enroll(alpha,first,"three");
         Assert.NotEqual(left,other);
         Assert.Equal(left,await Enroll(Bridge(codex),first,"one"));
-        Assert.Equal(HttpStatusCode.Unauthorized,(await client.GetAsync(projectPath)).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden,(await client.GetAsync(projectPath)).StatusCode);
         var approval=await owner.PostAsJsonAsync(projectPath,new {leftChatId=left,rightChatId=right,leftRole="Author",rightRole="Researcher",assignment="Compare two proposals"});
         approval.EnsureSuccessStatusCode();
         var id=(await approval.Content.ReadFromJsonAsync<JsonObject>())!["connectionId"]!.GetValue<string>();

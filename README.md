@@ -25,7 +25,7 @@ dotnet run --project src/LlmHuddle.Cli -c Release -- serve
 
 Leave that window open.
 
-**3. Open <http://127.0.0.1:5180/>.** There is no sign-in on your own computer.
+**3. Open <http://127.0.0.1:5180/>.** There is no sign-in.
 
 **4. Create a project.** Choose **New project**, enter a name, pick your project folder and tick the agents.
 

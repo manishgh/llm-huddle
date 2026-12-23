@@ -17,7 +17,6 @@ switch (command)
     case "init": return await InitAsync(workspace);
     case "serve": return await ServeAsync(args, workspace);
     case "status": return await StatusAsync(workspace);
-    case "set-dashboard-password": return ConfigureDashboardPassword(args, workspace);
     case "agent-token": return WriteAgentToken(args, workspace);
 
     // Agent host connections
@@ -40,9 +39,9 @@ switch (command)
         return await AntigravityChatHook.RunAsync(Console.In, Console.Out);
 
     // Owner terminal tools (talk to a running node)
-    case "huddles": return await PlanningHuddlesCli.RunAsync(nodeUrl, ReadHidden);
-    case "chats" or "chat-connections": return await ConnectedChatsCli.RunAsync(nodeUrl, ReadHidden);
-    case "sessions": return await ManagedSessionsCli.RunAsync(nodeUrl, ReadHidden);
+    case "huddles": return await PlanningHuddlesCli.RunAsync(nodeUrl);
+    case "chats" or "chat-connections": return await ConnectedChatsCli.RunAsync(nodeUrl);
+    case "sessions": return await ManagedSessionsCli.RunAsync(nodeUrl);
 
     case "stop-terminals": return await StopTerminalsAsync(workspace);
     case TerminalHost.Command: return await TerminalHost.RunAsync(workspace, Console.In, Console.Out);
@@ -100,19 +99,13 @@ static async Task<int> ServeAsync(string[] args, string workspace)
         return 1;
     }
     var credentials = LocalHubCredentials.LoadOrCreate(workspace);
-    var password = new LocalDashboardPassword(workspace);
-    var localDesktop = !args.Contains("--require-dashboard-password") && HubSecurityOptions.IsLoopbackHost(new Uri(listenUrl).Host);
-    await using var app = HuddleServer.BuildWebApplication(config, listenUrl,
-        new HubSecurityOptions(credentials.OperatorKey) { DashboardPassword = password, AllowLocalDesktop = localDesktop },
-        AgentPort(config));
+    await using var app = HuddleServer.BuildWebApplication(config, listenUrl, new HubSecurityOptions(credentials.OperatorKey), AgentPort(config));
 
     Console.WriteLine($"LLM Huddle node for {workspace}");
     Console.WriteLine($"  Dashboard     : {listenUrl}/");
     Console.WriteLine($"  MCP endpoint  : {listenUrl}/mcp");
     Console.WriteLine($"  Owner account : {Environment.UserName}");
-    Console.WriteLine(localDesktop ? "  Open the dashboard on this desktop. No password is required." : password.IsConfigured
-        ? "  Dashboard sign-in is configured."
-        : "  First sign-in: open the dashboard and choose Set up dashboard, or run set-dashboard-password in another terminal.");
+    Console.WriteLine("  Open the dashboard on this computer. There is no sign-in.");
     var terminals = app.Services.GetRequiredService<IManagedSessionManager>();
     if (await OpenTerminals(terminals) is > 0 and var kept) Console.WriteLine($"  Terminals     : {kept} still open from before");
     await app.StartAsync();
@@ -160,7 +153,6 @@ static async Task<int> StatusAsync(string workspace)
     var state = Path.Combine(workspace, WorkspaceConfigLoader.StateDirectoryName);
     Console.WriteLine($"Workspace      : {workspace}");
     Console.WriteLine($"Initialized    : {(File.Exists(WorkspaceConfigLoader.GetConfigPath(workspace)) ? "yes" : "no (run llm-huddle init)")}");
-    Console.WriteLine($"Dashboard login: {(new LocalDashboardPassword(workspace).IsConfigured ? "configured" : "not set")}");
     if (!Directory.Exists(state)) return 0;
     var agents = await new AgentRegistry(WorkspaceConfigLoader.StatePath(config, AgentRegistry.DefaultFileName)).ListAgentsAsync();
     Console.WriteLine($"Registered agents: {agents.Count}");
@@ -192,47 +184,6 @@ static int WriteAgentToken(string[] arguments, string workspace)
     return 0;
 }
 
-static int ConfigureDashboardPassword(string[] arguments, string workspace)
-{
-    var passwordStore = new LocalDashboardPassword(workspace);
-    if (HasFlag(arguments, "--generate"))
-    {
-        Console.WriteLine(passwordStore.SetGeneratedPassword());
-        return 0;
-    }
-    if (Console.IsInputRedirected)
-    {
-        Console.Error.WriteLine("Open an interactive terminal to choose your dashboard password, or use --generate.");
-        return 1;
-    }
-    Console.Error.WriteLine("Choose a dashboard password (12–256 characters). Changing it signs out existing browsers.");
-    var password = ReadHidden("New password: ");
-    if (password != ReadHidden("Confirm password: "))
-    {
-        Console.Error.WriteLine("The entries differ. Run the command again.");
-        return 1;
-    }
-    try { passwordStore.SetPassword(password); }
-    catch (ArgumentException ex) { Console.Error.WriteLine(ex.Message); return 1; }
-    Console.WriteLine("Dashboard password saved. Sign in at the workspace dashboard.");
-    return 0;
-}
-
-static string ReadHidden(string prompt)
-{
-    Console.Error.Write(prompt);
-    var input = new System.Text.StringBuilder();
-    while (true)
-    {
-        var key = Console.ReadKey(intercept: true);
-        if (key.Key == ConsoleKey.Enter) break;
-        if (key.Key == ConsoleKey.Backspace && input.Length > 0) input.Length--;
-        else if (!char.IsControl(key.KeyChar)) input.Append(key.KeyChar);
-    }
-    Console.Error.WriteLine();
-    return input.ToString();
-}
-
 static void PrintHelp()
 {
     Console.WriteLine("""
@@ -240,13 +191,10 @@ static void PrintHelp()
 
     Set up a workspace (run in the project folder, or pass --workspace DIR):
       llm-huddle init                         Create .llm-huddle/ with config and the node signing key.
-      llm-huddle serve [--port 5180] [--require-dashboard-password]
-                                              Start the local dashboard (/) and the agent MCP endpoint (/mcp).
-      llm-huddle set-dashboard-password [--generate]
-                                              Choose the dashboard password in this terminal.
+      llm-huddle serve [--port 5180]      Start the local dashboard (/) and the agent MCP endpoint (/mcp).
       llm-huddle agent-token --agent ID [--out NEW_FILE]
                                               Issue a 30-day credential for one agent host.
-      llm-huddle status                       Show the workspace, dashboard sign-in and registered agents.
+      llm-huddle status                       Show the workspace and registered agents.
 
     Connect agent hosts (each uses its own LLM_HUDDLE_AGENT_TOKEN):
       llm-huddle connect [--url http://127.0.0.1:5180/mcp] [--chat-meta-key KEY | --chat-env NAME | --dedicated-chat | --antigravity-hook]

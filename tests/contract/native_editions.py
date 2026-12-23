@@ -32,7 +32,6 @@ def workflow(node, first, second):
     node.env["CODEX_HOME"] = str(node.workspace.parent / "private-codex")
     (node.workspace / ".fixture-host").touch()
     node.edition = first
-    password = Path(node.cli("set-dashboard-password", "--generate")).read_text().strip()
     tokens = {a: node.cli("agent-token", "--agent", a) for a in ("codex", "neon")}
     node.start(first)
     node.edition = second
@@ -45,7 +44,6 @@ def workflow(node, first, second):
     )
     assert other.returncode and "already running" in other.stderr, other.stderr
     node.edition = first
-    node.request("/api/dashboard/login", {"password": password})
     for a, f in (("codex", "CodexGpt"), ("neon", "Gemini")):
         node.tool(tokens[a], "huddle_register", modelFamily=f, modelId="fixture")
     p = node.request("/api/operator/projects", dict(name="Native fixture", requestId=key()))

@@ -85,7 +85,6 @@ def workflow(node, first, second, provider):
     config_file.write_text(json.dumps(cfg))
     node.env["HUDDLE_CACHED_FIXTURE_KEY"] = "cached-fixture-secret"
 
-    password = Path(node.cli("set-dashboard-password", "--generate")).read_text().strip()
     roster = [
         ("carbon", "Claude"),
         ("astra", "CodexGpt"),
@@ -98,8 +97,7 @@ def workflow(node, first, second, provider):
     for extra in extra_agents:
         tokens[extra] = node.cli("agent-token", "--agent", extra)
 
-    node.start(first, "--require-dashboard-password")
-    node.request("/api/dashboard/login", {"password": password})
+    node.start(first)
 
     for agent, family in roster:
         node.tool(tokens[agent], "huddle_register", modelFamily=family, modelId="fixture")
@@ -380,8 +378,7 @@ def workflow(node, first, second, provider):
         assert acc["ok"] is True
 
     # 8. Switch server edition mid-test (first -> second) and verify full SQLite state & idempotency!
-    node.start(second, "--require-dashboard-password")
-    node.request("/api/dashboard/login", {"password": password})
+    node.start(second)
 
     assert node.request(hbase, create_req)["huddleId"] == hid
     snap_second = node.request(hurl)
@@ -485,8 +482,7 @@ def workflow(node, first, second, provider):
     )
 
     # 10. Switch back (second -> first) and verify work thread, progressCount, and multi-peer huddle_plan_invite!
-    node.start(first, "--require-dashboard-password")
-    node.request("/api/dashboard/login", {"password": password})
+    node.start(first)
 
     work = node.request(f"{hurl}/work/6")
     work_kinds = [e["kind"] for e in work["events"]]

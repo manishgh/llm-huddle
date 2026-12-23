@@ -10,7 +10,7 @@ internal static class ConnectedChatsCli
     private const string Projects = "/api/operator/projects";
     private const string Chats = "/api/operator/connected-chats";
 
-    public static async Task<int> RunAsync(string address, Func<string, string> readPassword)
+    public static async Task<int> RunAsync(string address)
     {
         if (!Uri.TryCreate(address, UriKind.Absolute, out var node) || !node.IsLoopback ||
             node.Scheme is not ("http" or "https") || node.UserInfo.Length > 0 || node.PathAndQuery != "/" || node.Fragment.Length > 0)
@@ -23,49 +23,27 @@ internal static class ConnectedChatsCli
             Console.Error.WriteLine("Open an interactive terminal to connect chats.");
             return 1;
         }
-        using var http = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false, UseProxy = false, CookieContainer = new() })
+        using var http = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false, UseProxy = false })
             { BaseAddress = node, Timeout = TimeSpan.FromSeconds(30) };
         http.DefaultRequestHeaders.Add("Origin", node.GetLeftPart(UriPartial.Authority));
-        return await RunSessionAsync(http, readPassword, Console.In, Console.Out, Console.Error);
+        return await RunSessionAsync(http, Console.In, Console.Out, Console.Error);
     }
 
-    internal static async Task<int> RunSessionAsync(HttpClient http, Func<string, string> readPassword,
-        TextReader input, TextWriter output, TextWriter error)
+    internal static async Task<int> RunSessionAsync(HttpClient http, TextReader input, TextWriter output, TextWriter error)
     {
-        var authenticated = false;
         try
         {
             http.DefaultRequestHeaders.Add("X-Huddle-Desktop", "1");
-            var setup = await Request(http, "/api/dashboard/setup");
-            var localDesktop = setup.TryGetProperty("localDesktop", out var local) && local.GetBoolean();
-            if (!localDesktop)
-            {
-                if (!setup.GetProperty("configured").GetBoolean())
-                {
-                    await output.WriteLineAsync("First open the local dashboard and choose your dashboard password.");
-                    return 1;
-                }
-                await Request(http, "/api/dashboard/login", new { password = readPassword("Dashboard password: "), rememberMe = false });
-                authenticated = true;
-            }
             await output.WriteLineAsync("Connect chats within an existing project. Commands: projects, use, connect, connections, messages [ID], revoke [ID], quit.");
             await Shell(http, input, output, error);
             return 0;
         }
         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or InvalidOperationException or JsonException)
         {
-            await error.WriteLineAsync(ex is HttpRequestException { StatusCode: HttpStatusCode.Unauthorized }
-                ? "Sign-in failed or your session expired."
+            await error.WriteLineAsync(ex is HttpRequestException { StatusCode: HttpStatusCode.Forbidden }
+                ? "Run this command on the computer where Huddle runs."
                 : "Could not complete the request. Check that your local node is running.");
             return 1;
-        }
-        finally
-        {
-            if (authenticated)
-            {
-                try { using var logout = await http.PostAsJsonAsync("/api/dashboard/logout", new { }); }
-                catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException) { }
-            }
         }
     }
 

@@ -27,7 +27,7 @@ const nineModelCatalog = {
 
 (async () => {
   // 1. 4+ models (up to 8) on start-huddle + workspaceMode & leader selection
-  const startDefault = await scenario('#project/one/start-huddle', true, {participantCatalog: nineModelCatalog});
+  const startDefault = await scenario('#project/one/start-huddle', {participantCatalog: nineModelCatalog});
   assert.equal(startDefault.calls.filter(c => c.options.method && c.options.method !== 'GET').length, 0, 'Zero automatic mutations on page open');
   assert(nodes(startDefault).some(n => n.tagName === 'legend' && n.textContent === 'Choose 2 to 8 participants'));
 
@@ -67,7 +67,7 @@ const nineModelCatalog = {
   assert(!('leaderAgentId' in defaultBody), 'Default auto leaderAgentId must not be added to POST body');
 
   // Explicit workspaceMode + leaderAgentId on start-huddle
-  const startCustom = await scenario('#project/one/start-huddle', true, {participantCatalog: nineModelCatalog});
+  const startCustom = await scenario('#project/one/start-huddle', {participantCatalog: nineModelCatalog});
   const customForm = nodes(startCustom).find(n => n.tagName === 'form');
   customForm.descendants().find(n => n.tagName === 'textarea').value = 'Build distributed rate limiter in parallel worktrees';
   const customChecks = customForm.descendants().filter(n => n.tagName === 'input' && n.type === 'checkbox');
@@ -246,7 +246,7 @@ const nineModelCatalog = {
     }
   };
 
-  const room = await scenario('#project/one/huddle/room-1', true, roomFixture);
+  const room = await scenario('#project/one/huddle/room-1', roomFixture);
   assert.equal(room.calls.filter(c => c.options.method && c.options.method !== 'GET').length, 0, 'Opening Unified Huddle Room must make zero automatic writes');
 
   // Verify Agent terminals shortcut link

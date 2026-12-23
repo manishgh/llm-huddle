@@ -14,7 +14,6 @@ const server=http.createServer(async(request,response)=>{
  if(url.pathname==='/'){response.writeHead(200,{'Content-Type':'text/html'});response.end(html);return}
  if(url.pathname==='/favicon.ico'){response.writeHead(204);response.end();return}
  if(url.pathname.startsWith('/assets/')){const name=path.basename(url.pathname),file=path.join(assets,name);if(fs.existsSync(file)){response.writeHead(200,{'Content-Type':name.endsWith('.css')?'text/css':'application/javascript'});fs.createReadStream(file).pipe(response);return}}
- if(url.pathname==='/api/dashboard/status')return json(response,{authenticated:true});
  if(url.pathname==='/api/operator/status')return json(response,{operatorUserId:'fixture-owner'});
  if(url.pathname==='/api/operator/projects'){const offset=Number(url.searchParams.get('offset')||0),limit=Number(url.searchParams.get('limit')||30);return json(response,{items:projects.slice(offset,offset+limit),nextOffset:offset+limit<projects.length?offset+limit:null})}
  if(/^\/api\/operator\/projects\/p\d+$/.test(url.pathname))return json(response,projects.find(project=>project.projectId===url.pathname.split('/').at(-1)));

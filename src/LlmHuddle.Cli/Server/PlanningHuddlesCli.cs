@@ -11,49 +11,32 @@ internal static class PlanningHuddlesCli
     private const string Projects = "/api/operator/projects";
     private const string Catalog = "/api/operator/planning-participants";
 
-    public static async Task<int> RunAsync(string address, Func<string, string> readPassword)
+    public static async Task<int> RunAsync(string address)
     {
         if (!Uri.TryCreate(address, UriKind.Absolute, out var node) || !node.IsLoopback || node.Scheme is not ("http" or "https") ||
             node.UserInfo.Length != 0 || node.PathAndQuery != "/" || node.Fragment.Length != 0)
         { Console.Error.WriteLine("Supply the local dashboard origin, for example http://127.0.0.1:5180."); return 1; }
         if (Console.IsInputRedirected || Console.IsOutputRedirected)
         { Console.Error.WriteLine("Open an interactive terminal to plan a huddle."); return 1; }
-        using var http = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false, UseProxy = false, CookieContainer = new() })
+        using var http = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false, UseProxy = false })
             { BaseAddress = node, Timeout = TimeSpan.FromSeconds(30) };
         http.DefaultRequestHeaders.Add("Origin", node.GetLeftPart(UriPartial.Authority));
-        return await RunSessionAsync(http, readPassword, Console.In, Console.Out, Console.Error);
+        return await RunSessionAsync(http, Console.In, Console.Out, Console.Error);
     }
 
-    internal static async Task<int> RunSessionAsync(HttpClient http, Func<string, string> readPassword,
-        TextReader input, TextWriter output, TextWriter error)
+    internal static async Task<int> RunSessionAsync(HttpClient http, TextReader input, TextWriter output, TextWriter error)
     {
-        var signedIn = false;
         try
         {
             http.DefaultRequestHeaders.Add("X-Huddle-Desktop", "1");
-            var setup = await Request(http, "/api/dashboard/setup");
-            var localDesktop = setup.TryGetProperty("localDesktop", out var local) && local.GetBoolean();
-            if (!localDesktop)
-            {
-                if (!Flag(setup, "configured"))
-                { await output.WriteLineAsync("Choose a dashboard password locally before signing in."); return 1; }
-                await Request(http, "/api/dashboard/login", new { password = readPassword("Dashboard password: "), rememberMe = false });
-                signedIn = true;
-            }
             await output.WriteLineAsync("Goal-first huddles: projects, use [PROJECT], participants, start, list, read [HUDDLE], approve [HUDDLE], request-changes [HUDDLE], stop [HUDDLE], quit.");
             await Shell(http, input, output, error); return 0;
         }
         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or InvalidOperationException or JsonException)
         {
-            await error.WriteLineAsync(ex is HttpRequestException { StatusCode: HttpStatusCode.Unauthorized }
-                ? "Sign-in failed or your session expired." : "Could not complete the request. Check the local node and refresh before retrying changes.");
+            await error.WriteLineAsync(ex is HttpRequestException { StatusCode: HttpStatusCode.Forbidden }
+                ? "Run this command on the computer where Huddle runs." : "Could not complete the request. Check the local node and refresh before retrying changes.");
             return 1;
-        }
-        finally
-        {
-            if (signedIn)
-                try { using var logout = await http.PostAsJsonAsync("/api/dashboard/logout", new { }); }
-                catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException) { }
         }
     }
 

@@ -15,9 +15,7 @@ internal static class CodexSessionUsage
     {
         try
         {
-            if (!Guid.TryParse(sessionId, out var id) || !Directory.Exists(sessionRoot)) return null;
-            var path = Directory.EnumerateFiles(sessionRoot, $"*{id:D}.jsonl", SearchOption.AllDirectories).FirstOrDefault();
-            if (path is null) return null;
+            if (Find(sessionRoot, sessionId) is not { } path) return null;
             using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
             // The last total is close to the end; older parts of a long chat are read only when it is not.
             for (long tail = 256 * 1024; ; tail *= 16)
@@ -29,6 +27,23 @@ internal static class CodexSessionUsage
             }
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return null; }
+    }
+
+    private static string? Find(string sessionRoot, string sessionId) => Guid.TryParse(sessionId, out var id) && Directory.Exists(sessionRoot)
+        ? Directory.EnumerateFiles(sessionRoot, $"*{id:D}.jsonl", SearchOption.AllDirectories).FirstOrDefault() : null;
+
+    /// <summary>True for a chat made by "codex exec". The Codex app never shows those, whatever project they are in.</summary>
+    internal static bool IsHidden(string sessionRoot, string sessionId)
+    {
+        try
+        {
+            if (Find(sessionRoot, sessionId) is not { } path) return false;
+            using var reader = new StreamReader(new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete));
+            using var first = JsonDocument.Parse(reader.ReadLine() ?? "{}");
+            return first.RootElement.TryGetProperty("payload", out var meta) && meta.ValueKind == JsonValueKind.Object &&
+                meta.TryGetProperty("source", out var source) && source.ValueKind == JsonValueKind.String && source.GetString() == "exec";
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException) { return false; }
     }
 
     private static TurnUsage? Last(FileStream file, long start)

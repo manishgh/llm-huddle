@@ -27,7 +27,9 @@ Find your task, follow the steps. New here? Do the [5-minute start](../README.md
 
 The project opens in its **General** thread. If an agent could not join, the page says why.
 
-Codex and Claude get the project too: Codex a project with a first chat, Claude a first chat in the project folder. If the Claude app is installed, the chat opens there. **Open Codex chat** and **Open Claude chat** on the project page take you to them.
+Codex and Claude get the project too: Codex a project with a default chat, Claude a first chat in the project folder. If the Claude app is installed, the chat opens there. **Open Codex chat** and **Open Claude chat** on the project page take you to them.
+
+In Codex, **General** continues in that default chat. Every other thread and every plan gets its own chat in the same Codex project. An empty chat shows up in the Codex app after its first message. If a chat is open in the Codex app while Huddle needs it, Huddle goes on in a copy called *General (continued)*, because Codex allows only one writer per chat.
 
 Two options are worth knowing:
 

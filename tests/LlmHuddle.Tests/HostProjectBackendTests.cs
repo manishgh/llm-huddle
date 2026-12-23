@@ -210,7 +210,7 @@ public sealed class HostProjectBackendTests:IDisposable
         }
         var input = string.Join("\n", responses.Select((result, index) => JsonSerializer.Serialize(new { id = index + 1, result })));
         using var sent = new StringWriter();
-        var receipt = await CodexHostProjectAdapter.ConfigureAsync(binding, "Example", new StringReader(input), sent, CancellationToken.None);
+        var receipt = await CodexHostProjectAdapter.ConfigureAsync(binding, "Example", new CodexConnection(new StringReader(input), sent, CancellationToken.None));
         Assert.Equal("confirmed", receipt.Status);
         Assert.Equal(thread, receipt.DefaultThreadId);
         Assert.Equal(mode == "existing" ? null : "native-project", receipt.NativeProjectId);

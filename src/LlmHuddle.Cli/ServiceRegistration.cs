@@ -73,7 +73,9 @@ public static class ServiceRegistration
         services.AddSingleton<INativeHostAdapter>(provider => new InstalledCliNativeAdapter("codex", InstalledCliNativeAdapter.ResolveInstalled("codex"),
             Path.Combine(ToolHome("CODEX_HOME", ".codex"), "sessions"),
             allowsProgress: provider.GetRequiredService<NativeDestinationStore>().AllowsCodexProgress, credentials: credentials,
-            activity: provider.GetRequiredService<AgentActivityLog>()));
+            activity: provider.GetRequiredService<AgentActivityLog>(),
+            projectChats: new CodexProjectChats(provider.GetRequiredService<HostProjectStore>(), provider.GetRequiredService<PlanningHuddleStore>(),
+                () => InstalledCliNativeAdapter.ResolveInstalled("codex"))));
         services.AddSingleton<INativeHostAdapter>(provider => new InstalledCliNativeAdapter("claude", InstalledCliNativeAdapter.ResolveInstalled("claude"),
             Path.Combine(ToolHome("CLAUDE_CONFIG_DIR", ".claude"), "projects"), credentials: credentials,
             activity: provider.GetRequiredService<AgentActivityLog>()));

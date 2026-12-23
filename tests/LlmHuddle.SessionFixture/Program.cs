@@ -90,6 +90,18 @@ if (args.FirstOrDefault() == "--wake-fixture")
     return 0;
 }
 
+// "codex exec" that keeps a log of its turns. Like the real one, it refuses a chat that another window has open.
+if (args.FirstOrDefault() == "--codex-chat-fixture")
+{
+    Console.InputEncoding = Encoding.UTF8;
+    var resumed = Array.IndexOf(args, "resume") is > 0 and var at ? args[at + 1] : null;
+    if (File.Exists("open-" + resumed)) { Console.Error.WriteLine($"Error: thread/resume failed: thread {resumed} already has an active writer (code -32600)"); return 1; }
+    File.AppendAllText(args[1], JsonSerializer.Serialize(new { resumed, prompt = args[^1] == "-" ? Console.In.ReadToEnd() : args[^1] }) + "\n");
+    Console.WriteLine(JsonSerializer.Serialize(new { type = "thread.started", thread_id = resumed ?? Guid.NewGuid().ToString("D") }));
+    Console.WriteLine("{\"type\":\"item.completed\",\"item\":{\"type\":\"agent_message\",\"text\":\"Fixture answer\"}}");
+    Console.WriteLine("{\"type\":\"turn.completed\"}");
+    return 0;
+}
 if (args.FirstOrDefault() == "--native-destination-fixture")
 {
     Console.InputEncoding = Encoding.UTF8;

@@ -54,6 +54,7 @@ Four rules explain most of the design:
 | The command line used for a tool | `Server/NativeDestinationService.cs`, `Server/CodexPlanningCaller.cs` |
 | How a tool's answer and tokens are read | `Server/NativeCliReplyCapture.cs`, `Server/CodexSessionUsage.cs` |
 | Agents on other computers | `Server/RemoteComputers.cs`, `Server/ComputerEndpoints.cs`, `Collaboration/RemoteComputers.cs` |
+| Which Codex chat a thread uses | `Server/CodexProjectChats.cs`, `Server/CodexConnection.cs` |
 | Creating the project in Codex, Claude and Antigravity | `Server/HostProjectService.cs`, `CodexHostProjectAdapter.cs`, `ClaudeHostProjectAdapter.cs` |
 | Finding chats that exist on the computer | `Server/ExistingSessions.cs` |
 | The rules of plans and approval | `Collaboration/PlanningHuddleStore.cs`, `PlanningHuddleCollaboration.cs` |

@@ -14,6 +14,8 @@ internal sealed record NativeDispatchScope(string ProjectId,string HuddleId,stri
     public (string Path,string Branch)? RemoteWorktree{get;init;}
     /// <summary>The thread whose Watch agents view shows this turn: for a plan, the thread it was made in.</summary>
     public string? ShownIn{get;init;}
+    /// <summary>An empty chat prepared for this turn. The turn is still the agent's first in this thread.</summary>
+    public string? StartIn{get;init;}
     /// <summary>The whole conversation or plan is in the prompt. It goes through standard input: command lines are visible to other processes and limited in length.</summary>
     internal bool ThroughInput=>Chat||ShownIn is not null;
 }
@@ -23,6 +25,10 @@ internal sealed record NativeDispatchResult(bool Success,string? NativeId,string
     /// <summary>Why the tool could not start on another computer, in words for the owner.</summary>
     public string? Problem{get;init;}
     public bool SessionLost{get;init;}
+    /// <summary>The chat is open in the tool's own app, which allows only one writer.</summary>
+    public bool InUse{get;init;}
+    /// <summary>The turn went on in a copy of the chat, so its ID is a new one.</summary>
+    public bool Copied{get;init;}
 }
 internal interface INativeHostAdapter
 {
@@ -33,6 +39,8 @@ internal interface INativeHostAdapter
     /// <summary>Whether the agent can call Huddle's tools during approved work.</summary>
     bool HasTools=>true;
     bool VerifyExisting(string nativeId,string workspace);
+    /// <summary>Prepares a chat that the tool's app shows in the right project. Null: the turn starts its own chat, or keeps the one it has.</summary>
+    Task<string?> PrepareChatAsync(NativeDispatchScope scope,NativeDestination destination,CancellationToken ct)=>Task.FromResult<string?>(null);
     Task<NativeDispatchResult> DispatchAsync(NativeDispatchScope scope,NativeDestination destination,string instruction,CancellationToken ct);
 }
 internal sealed partial class NativeDestinationService(NativeDestinationStore destinations,PlanningHuddleStore plans,AgentRegistry bus,
@@ -219,11 +227,13 @@ internal sealed partial class NativeDestinationService(NativeDestinationStore de
         try
         {
             var instruction=UsesTools(plan,adapter)?HandoffInstructions.Kickoff(plan,destination,approved,worktree,adapter.IsRemote):HandoffInstructions.WithPlan(plans.Get(project,huddle)!,destination,0,worktree,adapter.IsRemote);
+            var scope=Scope(plan,destination,modelId,adapter);
+            if(destination.NativeId is null)scope=scope with {StartIn=await adapter.PrepareChatAsync(scope,destination,ct)};
             var task=destinations.WithApprovalRouting(plan,(routing,currentDefaults)=>
             {
                 if(!routing.Any(d=>NativeDestinationStore.SameWorkDestination(d,destination)))throw new InvalidOperationException("The native destination changed before dispatch.");
                 return plans.WithAuthorizedWorkStart(project,huddle,plan.Revision,destination,
-                    ()=>adapter.DispatchAsync(Scope(plan,destination,modelId,adapter),destination,instruction,ct),currentDefaults);
+                    ()=>adapter.DispatchAsync(scope,destination,instruction,ct),currentDefaults);
             });
             var result=await task;
             if(result.NativeId is null&&destination.Mode=="new")result=new(false,null,result.Problem??"Native conversation ID was not confirmed; inspect native host. No further creation will be attempted."){Usage=result.Usage};
@@ -295,9 +305,9 @@ internal sealed partial class NativeDestinationService(NativeDestinationStore de
                     ()=>adapter.DispatchAsync(Scope(plan,destination,modelId,adapter),resumable,instruction,ct),currentDefaults);
             });
             var result=await task;
-            if(result.NativeId is not null&&(!Guid.TryParse(result.NativeId,out var returned)||!Guid.TryParse(destination.NativeId,out var requested)||returned!=requested))
+            if(!result.Copied&&result.NativeId is not null&&(!Guid.TryParse(result.NativeId,out var returned)||!Guid.TryParse(destination.NativeId,out var requested)||returned!=requested))
                 result=new(false,destination.NativeId,"Native host returned a different session ID on follow-up; retained bound session."){Usage=result.Usage};
-            destinations.CompleteFollowUp(project,huddle,destination.AgentId,plan.Revision,targetSequence,generation,result.Success?"completed":"failed",result.Detail,destination.NativeId,
+            destinations.CompleteFollowUp(project,huddle,destination.AgentId,plan.Revision,targetSequence,generation,result.Success?"completed":"failed",result.Detail,result.Copied?result.NativeId??destination.NativeId:destination.NativeId,
                 result.Success?result.Reply:null,result.ReplyTruncated,result.Usage);
             FlushReplies();
         }
@@ -322,7 +332,8 @@ internal sealed class NativeDestinationRunner(NativeDestinationService service):
 }
 /// <summary>Official persistent CLI turn interfaces. Does not open or impersonate a desktop window.</summary>
 internal sealed class InstalledCliNativeAdapter(string host,string? executable,string sessionRoot,IReadOnlyList<string>? prefixArguments=null,
-    Func<string,string,string,bool>? allowsProgress=null,LlmHuddle.Cli.Security.AgentLaunchCredentials? credentials=null,Func<string,string?>? sessionFile=null,AgentActivityLog? activity=null):INativeHostAdapter
+    Func<string,string,string,bool>? allowsProgress=null,LlmHuddle.Cli.Security.AgentLaunchCredentials? credentials=null,Func<string,string?>? sessionFile=null,AgentActivityLog? activity=null,
+    IProjectChats? projectChats=null):INativeHostAdapter
 {
     private RemotePlace? _place;
     private RemoteComputers? _remote;
@@ -444,8 +455,15 @@ internal sealed class InstalledCliNativeAdapter(string host,string? executable,s
         if(instruction is not null)claudeArgs.Add(instruction);
         return claudeArgs;
     }
+    public async Task<string?> PrepareChatAsync(NativeDispatchScope scope,NativeDestination d,CancellationToken ct)
+    {
+        // A copy of a linked chat keeps what it knows, so it is never replaced.
+        if(projectChats is null||IsRemote||d.ForkFrom is not null)return null;
+        return d.NativeId is null||CodexSessionUsage.IsHidden(sessionRoot,d.NativeId)?await projectChats.OpenAsync(scope,d,ct):null;
+    }
     public async Task<NativeDispatchResult> DispatchAsync(NativeDispatchScope scope,NativeDestination d,string instruction,CancellationToken ct)
     {
+        if(scope.StartIn is not null)d=d with {NativeId=scope.StartIn};
         using var timeout=CancellationTokenSource.CreateLinkedTokenSource(ct);timeout.CancelAfter(TimeSpan.FromMinutes(15));
         if(_place is null)
         {
@@ -453,6 +471,13 @@ internal sealed class InstalledCliNativeAdapter(string host,string? executable,s
             var used=d.NativeId??d.ForkFrom;
             var before=host!="codex"?null:used is null?new TurnUsage(0,0,0,0):CodexSessionUsage.Total(sessionRoot,used);
             var result=await RunAsync(process,arguments,scope,d,scope.ThroughInput?instruction:"",null,timeout.Token);
+            // The owner reads this chat in the Codex app. Only chats of threads are copied; a chat the owner chose for work stays the one that is used.
+            if(result.InUse&&scope.ThroughInput&&projectChats is not null&&await projectChats.CopyAsync(scope,d,timeout.Token) is {} copy)
+            {
+                d=d with {NativeId=copy};
+                (process,arguments)=Local(scope,d,instruction);
+                result=await RunAsync(process,arguments,scope,d,instruction,null,timeout.Token) with {Copied=true};
+            }
             return host=="codex"?result with {Usage=before is null?null:result.Usage?.Since(before)}:result;
         }
         return await RemoteAsync(scope,d,instruction,timeout.Token);
@@ -515,11 +540,23 @@ internal sealed class InstalledCliNativeAdapter(string host,string? executable,s
                 }
             if(!oversized&&line.Length>0)Observe(line.ToString());
         }
-        async Task DiscardError(){var buffer=new char[4096];while(await process.StandardError.ReadAsync(buffer,ct)!=0){ }}
+        // Errors may contain private text, so only the one Huddle can act on is recognized and nothing is kept.
+        var inUse=false;
+        async Task ReadError()
+        {
+            const string open="already has an active writer";var buffer=new char[4096];var end="";int count;
+            while((count=await process.StandardError.ReadAsync(buffer,ct))!=0)
+            {
+                var text=end+new string(buffer,0,count);
+                inUse|=host=="codex"&&text.Contains(open,StringComparison.Ordinal);
+                end=text.Length<open.Length?text:text[^open.Length..];
+            }
+        }
         try
         {
-            await Task.WhenAll(SendPrompt(),ReadOutput(),DiscardError(),process.WaitForExitAsync(ct));
+            await Task.WhenAll(SendPrompt(),ReadOutput(),ReadError(),process.WaitForExitAsync(ct));
             var result=capture.Complete(process.ExitCode);
+            if(inUse&&!result.Success)result=result with {InUse=true,Problem="This chat is open in the Codex app. Close it there, then send the message again."};
             steps.End(result.Success,result.Success?"Finished":progress?.Problem??"Ended without an answer");
             // Without a copy, the next turn would write into the owner's original chat.
             return d.NativeId is null&&d.ForkFrom is not null&&d.ForkFrom.Equals(result.NativeId,StringComparison.OrdinalIgnoreCase)

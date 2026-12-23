@@ -43,6 +43,8 @@ internal sealed class ExistingSessionCatalog(string codexHome, string claudeHome
         { return []; }
     }
 
+    private const string HuddleClient = "llm_huddle"; // The name CodexConnection gives when it creates a chat.
+
     private IEnumerable<ExistingSession> Codex()
     {
         var database = Directory.Exists(codexHome)
@@ -54,14 +56,14 @@ internal sealed class ExistingSessionCatalog(string codexHome, string claudeHome
     {
         using var db = OpenReadOnly(path);
         using var cmd = db.CreateCommand();
-        // Leaves out archived threads, sub-agents and scripted "codex exec" runs, which include Huddle's own turns.
+        // Leaves out archived threads, sub-agents, scripted "codex exec" runs and the chats of Huddle's own threads.
         cmd.CommandText = "SELECT * FROM threads WHERE archived=0 AND source NOT LIKE '{%' AND source<>'exec' ORDER BY updated_at DESC LIMIT " + PerHost;
         using var row = cmd.ExecuteReader();
         var columns = Enumerable.Range(0, row.FieldCount).ToDictionary(row.GetName, i => i, StringComparer.Ordinal);
         string? Value(string name) => columns.TryGetValue(name, out var i) && !row.IsDBNull(i) ? row.GetValue(i).ToString() : null;
         while (row.Read())
         {
-            if (!Guid.TryParse(Value("id"), out var id) || Folder(Value("cwd")) is not { } folder || Value("thread_source") is not (null or "" or "user")) continue;
+            if (!Guid.TryParse(Value("id"), out var id) || Folder(Value("cwd")) is not { } folder || Value("thread_source") is not (null or "" or "user") || Value("originator") == HuddleClient) continue;
             var seconds = long.TryParse(Value("updated_at"), out var at) ? at : 0;
             var active = seconds > 100_000_000_000 ? DateTimeOffset.FromUnixTimeMilliseconds(seconds) : DateTimeOffset.FromUnixTimeSeconds(seconds);
             yield return new("codex", id.ToString("D"), Title(Value("name"), Value("title"), Value("first_user_message")), folder, active, CodexStatus(Value("rollout_path"), active));
@@ -79,7 +81,8 @@ internal sealed class ExistingSessionCatalog(string codexHome, string claudeHome
                 {
                     if (Text(entry.RootElement, "type") != "session_meta" || !entry.RootElement.TryGetProperty("payload", out var meta)) continue;
                     if (Guid.TryParse(Text(meta, "id"), out var id) && Folder(Text(meta, "cwd")) is { } folder &&
-                        !(meta.TryGetProperty("source", out var source) && (source.ValueKind == JsonValueKind.Object || source.ToString() == "exec")))
+                        !(meta.TryGetProperty("source", out var source) && (source.ValueKind == JsonValueKind.Object || source.ToString() == "exec")) &&
+                        Text(meta, "originator") != HuddleClient)
                         yield return new("codex", id.ToString("D"), Title(Text(meta, "thread_name")), folder, file.LastWriteTimeUtc, CodexStatus(file.FullName, file.LastWriteTimeUtc));
                     break;
                 }

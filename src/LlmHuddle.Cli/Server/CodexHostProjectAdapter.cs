@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.Text.Json;
 using LlmHuddle.Infrastructure.Collaboration;
 
@@ -21,64 +20,17 @@ internal sealed class CodexHostProjectAdapter : IHostProjectAdapter
         }
     }
 
-    public async Task<NativeHostProjectResult> CreateNativeAsync(HostProjectBinding binding, string displayName, CancellationToken ct)
-    {
-        var start = new ProcessStartInfo(Executable ?? throw new InvalidOperationException("Install the Codex CLI."))
-        {
-            WorkingDirectory = binding.WorkspacePath, UseShellExecute = false, CreateNoWindow = true,
-            RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true
-        }.WithUtf8Streams();
-        start.ArgumentList.Add("app-server");
-        start.ArgumentList.Add("--stdio");
-        var allowed = new HashSet<string>(["PATH", "SystemRoot", "WINDIR", "COMSPEC", "PATHEXT", "TEMP", "TMP", "TMPDIR",
-            "HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME",
-            "LANG", "LC_ALL", "USER", "LOGNAME", "CODEX_HOME"], StringComparer.OrdinalIgnoreCase);
-        foreach (var key in start.Environment.Keys.Where(key => !allowed.Contains(key)).ToArray()) start.Environment.Remove(key);
-        using var process = Process.Start(start) ?? throw new IOException("Could not start Codex.");
-        var stderr = process.StandardError.BaseStream.CopyToAsync(Stream.Null);
-        try
-        {
-            return await ConfigureAsync(binding, displayName, process.StandardOutput, process.StandardInput, ct);
-        }
-        finally
-        {
-            process.StandardInput.Close();
-            try { if (!ct.IsCancellationRequested) await process.WaitForExitAsync(ct); }
-            catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
-            finally
-            {
-                if (!process.HasExited) process.Kill(entireProcessTree: true);
-                await stderr;
-            }
-        }
-    }
+    public Task<NativeHostProjectResult> CreateNativeAsync(HostProjectBinding binding, string displayName, CancellationToken ct) =>
+        CodexConnection.RunAsync(Executable ?? throw new InvalidOperationException("Install the Codex CLI."), binding.WorkspacePath,
+            connection => ConfigureAsync(binding, displayName, connection), ct);
 
-    internal static async Task<NativeHostProjectResult> ConfigureAsync(HostProjectBinding binding, string name,
-        TextReader output, TextWriter input, CancellationToken ct)
+    internal static async Task<NativeHostProjectResult> ConfigureAsync(HostProjectBinding binding, string name, CodexConnection connection)
     {
-        var sequence = 0;
-        async Task<JsonElement> Call(string method, object parameters)
-        {
-            var id = ++sequence;
-            await input.WriteLineAsync(JsonSerializer.Serialize(new { id, method, @params = parameters }).AsMemory(), ct);
-            await input.FlushAsync(ct);
-            while (await output.ReadLineAsync(ct) is {} line)
-            {
-                using var response = JsonDocument.Parse(line);
-                var root = response.RootElement;
-                if (!root.TryGetProperty("id", out var responseId) || !responseId.TryGetInt32(out var value) || value != id) continue;
-                if (root.TryGetProperty("error", out _))
-                    throw new InvalidOperationException($"Codex rejected {method}. Check the selected chat and CLI version.");
-                return root.GetProperty("result").Clone();
-            }
-            throw new IOException("Codex closed the project connection.");
-        }
-
+        Task<JsonElement> Call(string method, object parameters) => connection.CallAsync(method, parameters);
         string? projectId = null, threadId = null;
         try
         {
-            await Call("initialize", new { clientInfo = new { name = "llm_huddle", version = "1" }, capabilities = new { experimentalApi = true } });
-            await input.WriteLineAsync("""{"method":"initialized"}""".AsMemory(), ct);
+            await connection.InitializeAsync();
             if (binding.Kind == "desktop")
             {
                 var id = binding.DefaultThreadId;
@@ -122,13 +74,7 @@ internal sealed class CodexHostProjectAdapter : IHostProjectAdapter
             projectId = created.GetProperty("project").GetProperty("id").GetString();
             if (string.IsNullOrEmpty(projectId)) throw new InvalidOperationException("Codex did not return a project ID.");
             if (threadId is null)
-            {
-                var result = await Call("thread/start", new { cwd = binding.WorkspacePath, projectId, ephemeral = false });
-                var thread = result.GetProperty("thread");
-                if (thread.GetProperty("projectId").GetString() != projectId) throw new InvalidOperationException("Codex did not confirm the chat's project.");
-                threadId = thread.GetProperty("id").GetGuid().ToString();
-                await Call("thread/name/set", new { threadId, name });
-            }
+                threadId = await connection.StartChatAsync(projectId, binding.WorkspacePath, name);
             else
             {
                 var moved = (await Call("thread/metadata/update", new { threadId, projectId })).GetProperty("thread");

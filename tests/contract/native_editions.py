@@ -199,12 +199,11 @@ def workflow(node, first, second):
         sum(e["kind"] == "work.native_reply" for e in node.request(completed_url + "/work/3")["events"])
         == 1
     )
-    assert (node.workspace / "fixture-project.log").read_text().splitlines() == [
-        "initialize",
-        "project/create",
-        "thread/start",
-        "thread/name/set",
-    ]
+    calls = (node.workspace / "fixture-project.log").read_text().splitlines()
+    assert calls[:4] == ["initialize", "project/create", "thread/start", "thread/name/set"]
+    # The .NET edition gives each piece of approved work a chat of its own in that project. The project is never made twice.
+    opened = ["initialize", "thread/start", "thread/name/set"]
+    assert calls[4:] == opened * (len(calls[4:]) // 3), calls
     print(
         f"PASS {first} -> {second}: Codex default chat and work receipt, hard-kill recovery, Antigravity chat recovery, policy revocation on folder move and workspace exclusion"
     )

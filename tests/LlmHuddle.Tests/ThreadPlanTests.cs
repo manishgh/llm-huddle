@@ -20,12 +20,14 @@ public sealed class ThreadPlanTests : IDisposable
         public bool Installed { get; set; } = true;
         public NativeHostInfo Info => new(host, host, Installed, Installed, Installed, "Fixture", true);
         public ModelFamily Family => family;
+        public string? Prepared { get; set; }
         public bool VerifyExisting(string nativeId, string workspace) => true;
+        public Task<string?> PrepareChatAsync(NativeDispatchScope scope, NativeDestination destination, CancellationToken ct) => Task.FromResult(Prepared);
         public Task<NativeDispatchResult> DispatchAsync(NativeDispatchScope scope, NativeDestination destination, string instruction, CancellationToken ct)
         {
             var turn = new Turn(scope, destination, instruction);
             lock (Turns) Turns.Add(turn);
-            return Task.FromResult(new NativeDispatchResult(true, destination.NativeId ?? Id(), "Done", Answer(turn)));
+            return Task.FromResult(new NativeDispatchResult(true, scope.StartIn ?? destination.NativeId ?? Id(), "Done", Answer(turn)));
         }
     }
 
@@ -106,6 +108,19 @@ public sealed class ThreadPlanTests : IDisposable
         Assert.Single(_codex.Turns);
         // A thread can have several plans, one after another.
         Assert.Equal(2, (await Start("The next one") is { } next ? _plans.PlansOf("p", _chat.HuddleId) : []).Count);
+    }
+
+    [Fact]
+    public async Task ApprovedWorkStartsInTheChatPreparedForIt()
+    {
+        await Room();
+        _codex.Prepared = Id();
+        var plan = Agree(await Start());
+        _team.ApprovePlan("p", plan.HuddleId, new(plan.Revision, false, Id()));
+        await Settle();
+        Assert.Equal(_codex.Prepared, Assert.Single(_codex.Turns).Scope.StartIn);
+        Assert.Equal(("completed", _codex.Prepared), _destinations.History("p", plan.HuddleId).Where(t => t.AgentId == "codex").Select(t => (t.Status, t.NativeId)).Single());
+        Assert.Null(Assert.Single(_claude.Turns).Scope.StartIn);
     }
 
     [Fact]

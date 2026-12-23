@@ -144,15 +144,23 @@ internal sealed partial class NativeDestinationService
             // A chat never edits files, whatever the saved destination allows for approved work.
             var run = d with { AllowWorkspaceEdits = false, Mode = d.NativeId is null ? "new" : "existing" };
             var scope = new NativeDispatchScope(chat.ProjectId, chat.HuddleId, d.AgentId, chat.Revision, model, Chat: true);
-            var result = await adapter.DispatchAsync(scope, run, ChatPrompt(chat, d, turn), ct);
+            var prompt = ChatPrompt(chat, d, turn);
+            // An earlier chat that the tool's app hides is replaced once. The new one reads the whole thread, as when an agent joins.
+            var all = d.NativeId is null ? turn : PlanningHuddleStore.NextChatTurn(conversation, d.AgentId, turn.Target - 1, 0);
+            if (all is not null && await adapter.PrepareChatAsync(scope, d, ct) is { } prepared)
+            {
+                scope = scope with { StartIn = prepared };
+                prompt = ChatPrompt(chat, d with { NativeId = null }, all with { Through = turn.Through });
+            }
+            var result = await adapter.DispatchAsync(scope, run, prompt, ct);
             if (result.SessionLost && PlanningHuddleStore.NextChatTurn(conversation, d.AgentId, turn.Target - 1, 0) is { } again)
             {
                 // A rebuilt pod or workspace forgot the session. A new one reads the whole thread, as when an agent joins.
                 d = d with { NativeId = null };
                 result = await adapter.DispatchAsync(scope, run with { NativeId = null, Mode = "new" }, ChatPrompt(chat, d, again with { Through = turn.Through }), ct);
             }
-            if (result.NativeId is not null && d.NativeId is not null && !string.Equals(result.NativeId, d.NativeId, StringComparison.OrdinalIgnoreCase))
-                result = result with { Success = false, NativeId = d.NativeId };
+            if (!result.Copied && result.NativeId is not null && (scope.StartIn ?? d.NativeId) is { } expected && !string.Equals(result.NativeId, expected, StringComparison.OrdinalIgnoreCase))
+                result = result with { Success = false, NativeId = expected };
             if (result.Success && result.NativeId is not null)
             {
                 var (answer, goal) = ThreadPlans.TakeGoal(result.Reply);

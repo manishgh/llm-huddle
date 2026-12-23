@@ -240,7 +240,8 @@ def workflow(node, first, second, provider):
     )
     metered_snap = wait_until(
         lambda: node.request(murl),
-        lambda s: s["budget"]["calls"] >= 1 and any(p.get("role") for p in s["huddle"]["participants"]),
+        # The tokens are saved a moment after the role.
+        lambda s: s["telemetry"]["outputTokens"] > 0 and any(p.get("role") for p in s["huddle"]["participants"]),
     )
     tel = metered_snap["telemetry"]
     assert tel["cachedReadTokens"] == 80, tel

@@ -4,7 +4,9 @@ using System.Text.Json;
 // A stand-in for ssh and kubectl: the "other computer" is the folder next to this copy, with its own home and tools.
 if (Path.Combine(AppContext.BaseDirectory, "remote-home") is var home && Directory.Exists(home))
 {
-    File.AppendAllText(Path.Combine(AppContext.BaseDirectory, "connections.log"), JsonSerializer.Serialize(args) + "\n");
+    for (var attempt = 0; ; attempt++)
+        try { File.AppendAllText(Path.Combine(AppContext.BaseDirectory, "connections.log"), JsonSerializer.Serialize(args) + "\n"); break; }
+        catch (IOException) when (attempt < 100) { Thread.Sleep(20); } // Another connection writes at the same moment.
     if (File.Exists(Path.Combine(AppContext.BaseDirectory, "offline"))) { Console.Error.WriteLine("ssh: connect to host devbox port 22: Connection refused"); return 255; }
     if (args.Contains("-R") && File.Exists(Path.Combine(AppContext.BaseDirectory, "no-forwarding"))) return 255;
     var shell = new System.Diagnostics.ProcessStartInfo(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "shell"))) { UseShellExecute = false };

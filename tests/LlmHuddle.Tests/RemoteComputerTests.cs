@@ -38,7 +38,7 @@ public sealed class RemoteComputerTests : IDisposable
             #!/bin/sh
             tool=$(basename "$0")
             input=$(cat)
-            { echo "tool=$tool"; echo "cwd=$(pwd)"; echo "token=$LLM_HUDDLE_AGENT_TOKEN"; for a in "$@"; do echo "arg=$a"; done; echo "input=$input"; echo "files=$(ls | tr '\n' ' ')"; } >> "$HOME/calls.log"
+            { echo "tool=$tool"; echo "cwd=$(pwd)"; echo "token=$LLM_HUDDLE_AGENT_TOKEN"; for a in "$@"; do echo "arg=$a"; done; echo "input=$input"; echo "files=$(ls | tr '\n' ' ')"; } >> "$HOME/calls-$tool.log"
             """;
         Tool("codex", record + "\n" + """
             id=11111111-1111-4111-8111-111111111111
@@ -68,7 +68,8 @@ public sealed class RemoteComputerTests : IDisposable
         File.WriteAllText(path, script.ReplaceLineEndings("\n") + "\n");
         if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(path, (UnixFileMode)0b111_101_101);
     }
-    private string Calls { get { var path = Path.Combine(_home, "calls.log"); if (!File.Exists(path)) return ""; var text = File.ReadAllText(path); File.Delete(path); return text; } }
+    // One file per tool, because two tools can run at the same moment.
+    private string Calls => string.Concat(Directory.GetFiles(_home, "calls-*.log").Order(StringComparer.Ordinal).Select(path => { var text = File.ReadAllText(path); File.Delete(path); return text; }));
     private string Connections { get { var path = Path.Combine(_tools, "connections.log"); if (!File.Exists(path)) return ""; var text = File.ReadAllText(path); File.Delete(path); return text; } }
     private void Set(string flag, bool on) { if (on) File.WriteAllText(Path.Combine(_tools, flag), ""); else File.Delete(Path.Combine(_tools, flag)); }
     private RemoteComputers Remote(int? agentPort = 4321) => new(_store, agentPort) { Ssh = _ssh, Kubectl = _ssh };

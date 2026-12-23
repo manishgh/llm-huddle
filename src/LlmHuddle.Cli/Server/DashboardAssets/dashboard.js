@@ -246,20 +246,24 @@ async function refreshAfterTrash(project){
 function trashButton(project,thread,title){
   const kind=thread?'thread':'project',label='Move '+kind+' to Trash',button=node('button',label);button.type='button';
   button.title='Work on "'+title+'" stops. You can restore it from Trash. Files and original chats stay in place.';
-  // The second click confirms. The browser's own question does not appear in every app that can show this page.
-  let asked=false;
+  return twoClicks(button,'Click again to move to Trash',async()=>{
+    await api(trashPath('move',project,thread),{method:'POST'});location.hash=thread?fragment('project',project):'#trash';await refreshAfterTrash(project);
+  });
+}
+/** Does something after a second click. The browser's own question does not appear in every app that can show this page. */
+function twoClicks(button,question,action){
+  const label=button.textContent;let asked=false;
   button.onblur=()=>{asked=false;button.textContent=label};
   button.onclick=async()=>{
-    if(!asked){asked=true;button.textContent='Click again to move to Trash';return}
+    if(!asked){asked=true;button.textContent=question;return}
     button.disabled=true;
-    try{await api(trashPath('move',project,thread),{method:'POST'});location.hash=thread?fragment('project',project):'#trash';await refreshAfterTrash(project)}
-    catch(error){notice(error.message);button.disabled=false}
+    try{await action()}catch(error){notice(error.message);button.disabled=false}
   };return button;
 }
 async function trashPage(version){
   const result=await api('/trash');if(version!==routeVersion)return;
   view.append(heading('Trash','Projects and threads you moved here. Your files, Git branches and original chats are never deleted.'));
-  view.append(node('p','Restore a project to get all its threads back. Stopped work stays stopped until you start a new thread.','help'));
+  view.append(node('p','Restore a project to get all its threads back. Stopped work stays stopped until you start a new thread.'+(studioEnabled?' Delete forever erases it from Huddle and cannot be undone.':''),'help'));
   if(!result.items.length){empty(view,'Trash is empty.');return}
   for(const item of result.items){
     const row=node('section',undefined,'conversation-row'),label=node('div'),restore=node('button','Restore '+(item.threadId?'thread':'project'));
@@ -268,7 +272,17 @@ async function trashPage(version){
       await api(trashPath('restore',item.projectId,item.threadId),{method:'POST'});
       await refreshAfterTrash(item.projectId);await renderRoute(false);notice(item.threadId?'Thread restored.':'Project restored.')
     }catch(error){notice(error.message);restore.disabled=false}};
-    append(row,label,restore);view.append(row);
+    const actions=append(node('div',undefined,'trash-actions'),restore);
+    // The Python edition can restore but not delete.
+    if(studioEnabled){
+      const remove=node('button','Delete forever','danger');remove.type='button';
+      remove.title='Erases "'+item.title+'"'+(item.threadId?'':' and its threads')+' from Huddle. Files and original chats stay in place.';
+      actions.append(twoClicks(remove,'Click again. This cannot be undone.',async()=>{
+        await api(trashPath('delete',item.projectId,item.threadId),{method:'POST'});
+        await refreshAfterTrash(item.projectId);await renderRoute(false);notice(item.threadId?'Thread deleted.':'Project deleted.');
+      }));
+    }
+    append(row,label,actions);view.append(row);
   }
 }
 /** The project and thread that the thread page shows for this address, or null for every other page. */

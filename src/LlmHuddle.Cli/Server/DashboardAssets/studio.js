@@ -29,6 +29,9 @@ async function studioPage(version, projectId, huddleId) {
   let links=[], index, catalog=[], snapshot, deliveries=[], base, h, project, timer, tick=0, busy=false, again=false, loading=true, slow;
   let tab='Conversation', filter='', replyId=null, lastPane='', lastPlan='', lastInbox='', lastRail='';
   let startPanel, startProject;
+  // The address #studio/<project>/general asks for General, also in a project that has no such thread yet.
+  let askGeneral=huddleId==='general';if(askGeneral)huddleId=undefined;
+  const mainOf=(list,id)=>askGeneral?list.threads.find(t=>t.projectId===id&&t.isDefault):mainThread(list,id);
   let messageId=crypto.randomUUID(), sending=false, follow=true, chatStatus=[], editing=false, usage=null, live=null;
   const name=id=>catalog.find(a=>a.agentId===id)?.displayName||agentName(id);
   const projectName=id=>index.projects.find(p=>p.projectId===id)?.name||'Workspace';
@@ -75,7 +78,7 @@ async function studioPage(version, projectId, huddleId) {
     el('.where').href=project?projectHome(project.projectId):'#home';
     el('.rev').textContent=isChat()?'Chat':h?'Revision '+h.revision:'Overview';
     el('.new').href=project?fragment('project',project.projectId,'start-huddle'):'#new-project';
-    el('h1').textContent=h?h.title||threadExcerpt(h.goal,95)||'Project thread':huddleId?opening?.name||'':project?'Start a conversation':'Bring your agents together';
+    el('h1').textContent=h?h.title||threadExcerpt(h.goal,95)||'Project thread':huddleId?opening?.name||'':project?'General':'Bring your agents together';
     el('h1').title=h?.goal||'';
     const people=h?h.participants:opening?(opening.agentIds||[]).map(agentId=>({agentId})):catalog.filter(a=>!a.metered&&(a.registered||a.canLaunch)&&agentInProject(a,project?.projectId));
     rails.update({project,huddleId,at:'',settings:project?fragment('project',project.projectId):null,plugin:key=>{switchTab('Plugins');el('[data-provider="'+key+'"]')?.scrollIntoView({block:'nearest'})},
@@ -616,9 +619,10 @@ async function studioPage(version, projectId, huddleId) {
   }
   /** Goes to another thread, or to the main one of a project. Everything around the messages stays in place. */
   function open(nextProject,nextThread){
-    const main=index&&nextProject&&!nextThread?mainThread(index,nextProject):null;
+    askGeneral=nextThread==='general';if(askGeneral)nextThread=undefined;
+    const main=index&&nextProject&&!nextThread?mainOf(index,nextProject):null;
     if(main){nextThread=main.huddleId;history.replaceState(null,'',roomLink(main))}
-    if(nextThread&&nextProject===projectId&&nextThread===huddleId){if(!sending&&tab!=='Conversation')switchTab('Conversation');drawer();refresh(true);return}
+    if(nextProject&&nextProject===projectId&&nextThread===huddleId){if(!sending&&tab!=='Conversation')switchTab('Conversation');drawer();refresh(true);return}
     version=++routeVersion;projectId=nextProject;huddleId=nextThread;
     clearTimeout(timer);endLive();
     loading=true;busy=again=sending=editing=input.disabled=to.disabled=false;
@@ -648,7 +652,7 @@ async function studioPage(version, projectId, huddleId) {
       }
       if(projectId&&!huddleId){
         // A project opens in its General thread, otherwise in its latest open thread.
-        const t=mainThread(next,projectId);
+        const t=mainOf(next,projectId);
         if(t){huddleId=t.huddleId;history.replaceState(null,'',roomLink(t))}
         else if(!next.projects.some(p=>p.projectId===projectId)){location.replace('#home');return}
       }
@@ -694,9 +698,9 @@ async function studioPage(version, projectId, huddleId) {
   // The sidebar of another page can ask for the plugins.
   if(frameStartTab){tab=frameStartTab;frameStartTab=null}
   if(frameData.index){catalog=frameData.catalog;links=frameData.links;index=frameData.index;
-    const main=projectId&&!huddleId?mainThread(index,projectId):null;
+    const main=projectId&&!huddleId?mainOf(index,projectId):null;
     if(main){huddleId=main.huddleId;history.replaceState(null,'',roomLink(main))}
-    project=index.projects.find(p=>p.projectId===projectId);if(project&&huddleId)rail();
+    project=index.projects.find(p=>p.projectId===projectId);if(project)rail();
   }
   studioOpen=open;
   await refresh(true);

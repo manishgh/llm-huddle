@@ -57,6 +57,21 @@ public sealed class CollaborationDashboardTests
             (await http.PostAsync(restore + child, null)).EnsureSuccessStatusCode();
             Assert.Equal(PlanningHuddleState.Stopped, plans.Get(project.ProjectId, thread.HuddleId)!.Huddle.State);
             Assert.Equal("work product", await File.ReadAllTextAsync(file));
+
+            // Only something in Trash can be deleted for good.
+            var delete = "/api/operator/trash/delete/" + project.ProjectId;
+            Assert.Equal(HttpStatusCode.NotFound, (await http.PostAsync(delete, null)).StatusCode);
+            Assert.Equal(HttpStatusCode.NotFound, (await http.PostAsync(delete + child, null)).StatusCode);
+            (await http.PostAsync(move + child, null)).EnsureSuccessStatusCode();
+            (await http.PostAsync(delete + child, null)).EnsureSuccessStatusCode();
+            Assert.Equal(HttpStatusCode.NotFound, (await http.PostAsync(restore + child, null)).StatusCode);
+            Assert.Contains(project.ProjectId, await http.GetStringAsync("/api/operator/projects"));
+            (await http.PostAsync(move, null)).EnsureSuccessStatusCode();
+            (await http.PostAsync(delete, null)).EnsureSuccessStatusCode();
+            Assert.Equal(HttpStatusCode.NotFound, (await http.PostAsync(restore, null)).StatusCode);
+            Assert.DoesNotContain(project.ProjectId, await http.GetStringAsync("/api/operator/projects"));
+            Assert.DoesNotContain("Example", await http.GetStringAsync("/api/operator/trash"));
+            Assert.Equal("work product", await File.ReadAllTextAsync(file));
             await app.StopAsync();
         }
         finally { Directory.Delete(root, true); }

@@ -349,5 +349,18 @@ public sealed partial class NativeDestinationStore
     private static string Fingerprint(string p,string h,NativeDestination d,bool useForFutureHuddles=false)=>Convert.ToHexStringLower(SHA256.HashData(useForFutureHuddles?
         JsonSerializer.SerializeToUtf8Bytes(new{p,h,d.AgentId,d.Host,d.Mode,d.NativeId,d.WorkspacePath,d.AllowWorkspaceEdits,useForFutureHuddles}):
         JsonSerializer.SerializeToUtf8Bytes(new{p,h,d.AgentId,d.Host,d.Mode,d.NativeId,d.WorkspacePath,d.AllowWorkspaceEdits})));
+    /// <summary>Removes the remembered save requests of deleted threads. They name the project only through their fingerprint.</summary>
+    internal static void ForgetRequests(SqliteConnection db,SqliteTransaction tx,string project,IReadOnlyList<string> huddles,bool all)
+    {
+        var found=new List<string>();using var cmd=db.CreateCommand();cmd.Transaction=tx;
+        cmd.CommandText="SELECT request,fingerprint,value FROM native_destination_requests";
+        using(var r=cmd.ExecuteReader())while(r.Read())
+        {
+            var value=JsonSerializer.Deserialize<NativeDestination>(r.GetString(2))!;var mark=r.GetString(1);
+            if(huddles.Concat(all?[""]:Array.Empty<string>()).Any(h=>mark==Fingerprint(project,h,value)||mark==Fingerprint(project,h,value,true)))found.Add(r.GetString(0));
+        }
+        cmd.CommandText="DELETE FROM native_destination_requests WHERE request=$r";var request=cmd.Parameters.Add("$r",SqliteType.Text);
+        foreach(var id in found){request.Value=id;cmd.ExecuteNonQuery();}
+    }
     private SqliteConnection Open(){var db=new SqliteConnection(_connection);try{db.Open();return db;}catch{db.Dispose();throw;}}
 }

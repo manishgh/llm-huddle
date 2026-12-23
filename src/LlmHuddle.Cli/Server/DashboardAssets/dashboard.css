@@ -165,6 +165,7 @@ details[open] > summary { margin-bottom: 14px; }
 .list-section { background: var(--surface); border: 1px solid var(--line); border-radius: 9px; overflow: hidden; }
 .conversation-row, .session-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 20px; padding: 21px 24px; border-bottom: 1px solid var(--line); text-decoration: none; color: inherit; align-items: center; }
 .conversation-row:last-child, .session-row:last-child { border-bottom: 0; }
+.trash-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .conversation-row:hover, .session-row:hover { background: var(--surface-2); }
 .conversation-row h3, .session-row h3 { font-size: 14px; margin-bottom: 6px; }
 .conversation-row p { margin: 0 0 7px; color: var(--ink-2); font-size: 13px; max-width: 90ch; }

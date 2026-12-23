@@ -8,7 +8,7 @@ public sealed record PlanningWakeClaim(PlanningWakeReceipt Receipt,string Lease,
 
 public sealed partial class PlanningHuddleStore
 {
-    private static void WakeSchema(SqliteConnection db,SqliteTransaction tx)
+    internal static void WakeSchema(SqliteConnection db,SqliteTransaction tx)
     {
         using var cmd=Command(db,tx,"""
             CREATE TABLE IF NOT EXISTS planning_wake_receipts(huddle TEXT NOT NULL,agent TEXT NOT NULL,request TEXT NOT NULL,

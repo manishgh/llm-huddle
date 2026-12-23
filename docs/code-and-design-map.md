@@ -208,7 +208,7 @@ The web page uses these addresses, all under `/api/operator`. They are for the p
 | Automatic approval | `/projects/{id}/auto-approval-policy` |
 | Connected chats | `/connected-chats`, `/projects/{id}/chat-connections` |
 | Plugins | `/links`, `/projects/{id}/huddles/{huddleId}/plugins/{name}` |
-| Trash | `/trash` |
+| Trash | `/trash`, then `/move`, `/restore` or `/delete` + `/{projectId}/{threadId}` (without a thread: the whole project) |
 
 To approve a plan, send `{"decision":"Approve","expectedRevision":3,"requestId":"<UUID>"}` to `/decision`. The other decisions are `RequestChanges` and `Stop`.
 

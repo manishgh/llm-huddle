@@ -55,6 +55,6 @@ const settle=async()=>{for(let n=0;n<20;n++)await new Promise(resolve=>setImmedi
  const view=context.document.getElementById('view'),links=all(view).filter(el=>el.tagName==='a');
  assert(text(view).includes('Needs you'));assert(links.some(a=>a.textContent==='Review plan'&&a.href.includes('/huddle/w')));
  assert(text(view).includes('Booking <b>'),'Names are shown as text');assert(!text(view).includes('Old'));
- assert(text(view).includes('Choose agents and ask the first question'));
+ assert(text(view).includes('Ask the first question'));
  console.log('Passed Home and remote computers: agents side by side, add and remove a computer, add an agent there, project cards.');
 })().catch(error=>{console.error(error);process.exit(1)});

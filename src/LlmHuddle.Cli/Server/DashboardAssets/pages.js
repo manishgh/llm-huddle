@@ -50,7 +50,7 @@ async function homePage(version){
         card.append(append(hu.link('',fragment('project',t.projectId,'huddle',t.huddleId),'plug threadline'),frameIcon(t.kind==='chat'?'chat':'flow'),node('span',t.name,'grow'),hu.text(state,t.needsApproval||t.questions.length?'amber':'')));
       }
       if(threads.length>4)card.append(hu.link(threads.length-4+' more threads',projectHome(p.projectId),'link'));
-      if(!threads.length)card.append(hu.link('Choose agents and ask the first question →',projectHome(p.projectId),'link'));
+      if(!threads.length)card.append(append(hu.link('',projectHome(p.projectId),'plug threadline'),frameIcon('chat'),node('span','General','grow'),hu.text('Ask the first question')));
       return card;
     }));
     if(!index.projects.length)list.append(hu.box('info',node('h2','No projects yet'),node('p','Create a project for a folder on this computer, or link chats you already have in Codex, Claude or Gemini.')));

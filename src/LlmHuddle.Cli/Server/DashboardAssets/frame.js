@@ -100,6 +100,12 @@ function createRail(openMenu=()=>{}){
       if(t.huddleId===huddleId)a.setAttribute('aria-current','page');
       return append(a,small(t.kind==='chat'?'':planningStateLabel(t.state)));
     });
+    // General exists from the first question on. Until then its row opens the page that asks it.
+    if(project&&frameData.index&&!own.some(t=>t.isDefault)){
+      const a=link(fragment('studio',project.projectId,'general'),'plug thread','chat','General');
+      if(!huddleId&&page.at==='')a.setAttribute('aria-current','page');
+      rooms.unshift(a);
+    }
     // Every project is one click away. The open one shows its threads.
     const shown=index.projects.filter((p,i)=>i<8||p.projectId===project?.projectId),more=index.projects.length-shown.length;
     const projects=shown.flatMap(p=>{

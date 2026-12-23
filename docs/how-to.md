@@ -104,14 +104,15 @@ They appear as, for example, **Codex (devbox)**. Use them like any other agent: 
 
 Project settings → **Project folder** → **Save folder**. Threads that already exist keep their folder.
 
-### Move to Trash and restore
+### Move to Trash, restore or delete
 
 - **A thread:** open it → **Full request** → **Move thread to Trash**.
 - **A project:** project settings → **Move project to Trash**.
-- Both buttons ask for a second click.
-- **Restore:** open **Trash** in the sidebar.
+- **Restore:** open **Trash** in the sidebar → **Restore**.
+- **Delete for good:** open **Trash** → **Delete forever**. This erases the project or thread, with its messages and plans, from Huddle's databases. It cannot be undone.
+- Moving to Trash and deleting ask for a second click.
 
-Your files and the chats in the original tools are not touched. A restored thread keeps its history but stays stopped.
+Your files and the chats in the original tools are not touched, not even by **Delete forever**. A restored thread keeps its history but stays stopped.
 
 ## Threads
 

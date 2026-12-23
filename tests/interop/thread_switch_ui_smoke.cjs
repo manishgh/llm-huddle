@@ -41,7 +41,8 @@ const settle=async()=>{for(let n=0;n<30;n++)await new Promise(resolve=>setImmedi
  const threads=[thread('p','general','General',{isDefault:true}),thread('p','second','Second'),thread('q','other','General',{isDefault:true})],held=[];let hold=false;
  context.fetch=async url=>{
   const route=url.replace('/api/operator','');let body={items:[]};
-  if(route==='/studio')body={projects:[{projectId:'p',name:'Shop'},{projectId:'q',name:'Bakery'}],plugins:[],threads};
+  if(route==='/studio')body={projects:[{projectId:'p',name:'Shop'},{projectId:'q',name:'Bakery'},{projectId:'r',name:'Library'}],plugins:[],threads};
+  if(route==='/trash')body={items:[{projectId:'q',threadId:null,title:'Bakery',deletedAt:'2026-12-23T00:00:00Z'}]};
   const room=/^\/projects\/(\w+)\/huddles\/(\w+)$/.exec(route);
   if(room){
    if(hold)await new Promise(resolve=>held.push(resolve));
@@ -75,11 +76,21 @@ const settle=async()=>{for(let n=0;n<30;n++)await new Promise(resolve=>setImmedi
  await go('#project/p/huddle/general');assert(text(pane).includes('Hello from general'));
  held.forEach(resolve=>resolve());await settle();
  assert(text(pane).includes('Hello from general')&&!text(pane).includes('Hello from second'));assert.equal(title.textContent,'Room general');
+ // A project without threads shows General as well, and choosing it twice keeps the page.
+ const rows=()=>find(page,'.thread').map(a=>[a.children[1].textContent,a.getAttribute?.('aria-current')??a['aria-current']]);
+ await go('#studio/r');same();assert.equal(title.textContent,'General');assert.equal(rows().length,1);assert.equal(rows()[0][0],'General');
+ const start=pane.children.at(-1);await go('#studio/r/general');same();assert.equal(pane.children.at(-1),start,'The question page is not drawn again');
+ await go('#studio/p/general');assert.equal(context.location.hash,'#project/p/huddle/general');
  // Moving to Trash takes a second click on the page itself, not a browser dialog.
  const moved=[],plain=context.fetch;context.fetch=async(url,options={})=>{if(options.method==='POST')moved.push(url);return plain(url,options)};
  const trash=run("trashButton('q',null,'Bakery')");await trash.onclick();assert.equal(moved.length,0);assert.equal(trash.textContent,'Click again to move to Trash');
  trash.onblur();assert.equal(trash.textContent,'Move project to Trash');await trash.onclick();assert.equal(moved.length,0,'Leaving the button cancels');
  await trash.onclick();await settle();assert.deepEqual(moved,['/api/operator/trash/move/q']);
  assert.equal(document.getElementById('notice').textContent,'','Moving to Trash reports no error');
- console.log('Passed switching: the page and sidebar stay, drafts survive a repeated click, late answers are ignored, Trash takes two clicks.');
+ // So does deleting for good, which only the Trash page offers.
+ await go('#trash');const remove=view.descendants().find(el=>el.textContent==='Delete forever');moved.length=0;
+ await remove.onclick();assert.equal(moved.length,0);assert.equal(remove.textContent,'Click again. This cannot be undone.');
+ await remove.onclick();await settle();assert.deepEqual(moved,['/api/operator/trash/delete/q']);
+ run('studioEnabled=false');await go('#trash');assert(!view.descendants().some(el=>el.textContent==='Delete forever'),'The Python edition cannot delete');
+ console.log('Passed switching: the page and sidebar stay, drafts survive a repeated click, late answers are ignored, Trash and deleting take two clicks.');
 })().catch(error=>{console.error(error);process.exit(1)});

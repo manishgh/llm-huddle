@@ -33,6 +33,16 @@ def executable(name):
                     profile / ".codex/.sandbox-bin/codex.exe",
                 ]
             )
+        if name.lower() == "claude":
+            # The Claude app brings its own claude command: claude_ID/claude-code/VERSION/BUILD/claude.exe.
+            copies = local.glob("Claude-Data/*/claude-code/*/*/claude.exe")
+            candidates.extend(
+                sorted(
+                    (c for c in copies if re.fullmatch(r"\d+(\.\d+)+", c.parents[1].name)),
+                    key=lambda c: tuple(map(int, c.parents[1].name.split("."))),
+                    reverse=True,
+                )
+            )
         for c in candidates:
             if c.is_file():
                 return str(c.resolve())

@@ -45,7 +45,7 @@ public static class ServiceRegistration
         services.AddSingleton<IHostProjectAdapter, AntigravityHostProjectAdapter>();
         services.AddSingleton<IHostProjectAdapter>(_ => new FolderHostProjectAdapter("gemini", "Gemini CLI", "gemini", "Google"));
         services.AddSingleton<IHostProjectAdapter, CodexHostProjectAdapter>();
-        services.AddSingleton<IHostProjectAdapter>(_ => new FolderHostProjectAdapter("claude", "Claude / Claude CLI", "claude", "Anthropic"));
+        services.AddSingleton<IHostProjectAdapter>(_ => new ClaudeHostProjectAdapter());
         foreach (var extra in new[] { ("cursor", "Cursor", "cursor", "Cursor"), ("ollama", "Ollama", "ollama", "Local") })
         {
             var (hostId, hostLabel, cmd, vendor) = extra;

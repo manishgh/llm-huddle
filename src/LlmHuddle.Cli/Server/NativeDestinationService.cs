@@ -327,26 +327,7 @@ internal sealed class InstalledCliNativeAdapter(string host,string? executable,s
     {
         var path=PtyManagedSessionManager.ResolveExecutable(command);
         if(path is not null && (!OperatingSystem.IsWindows()||Path.GetExtension(path).Equals(".exe",StringComparison.OrdinalIgnoreCase)))return path;
-        if(OperatingSystem.IsWindows())
-        {
-            var profile=Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-            var local=Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-            var candidates=new List<string>();
-            if(!string.IsNullOrWhiteSpace(profile))
-            {
-                candidates.Add(Path.Combine(profile,".local","bin",command+".exe"));
-                if(command.Equals("codex",StringComparison.OrdinalIgnoreCase))
-                {
-                    candidates.Add(Path.Combine(profile,".codex","plugins",".plugin-appserver","codex.exe"));
-                    candidates.Add(Path.Combine(profile,".codex",".sandbox-bin","codex.exe"));
-                }
-            }
-            if(!string.IsNullOrWhiteSpace(local))
-                candidates.Add(Path.Combine(local,"Microsoft","WinGet","Links",command+".exe"));
-            foreach(var candidate in candidates)
-                if(File.Exists(candidate))return Path.GetFullPath(candidate);
-        }
-        return null;
+        return PtyManagedSessionManager.InstalledElsewhere(command);
     }
 
     internal static bool IsConcreteModelId(string? modelId) =>

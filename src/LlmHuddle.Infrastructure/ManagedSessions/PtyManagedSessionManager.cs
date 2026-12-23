@@ -503,17 +503,40 @@ public sealed class PtyManagedSessionManager : IManagedSessionManager
                 var candidate = Path.Combine(directory.Trim('"'), command + extension);
                 if (File.Exists(candidate)) return Path.GetFullPath(candidate);
             }
-        return null;
+        return InstalledElsewhere(command);
+    }
+    /// <summary>Finds a tool that its installer or its own app keeps outside PATH.</summary>
+    public static string? InstalledElsewhere(string command)
+    {
+        if (!OperatingSystem.IsWindows()) return null;
+        string Folder(string variable, Environment.SpecialFolder folder) => Environment.GetEnvironmentVariable(variable) is { Length: > 0 } set ? set : Environment.GetFolderPath(folder);
+        var profile = Folder("USERPROFILE", Environment.SpecialFolder.UserProfile);
+        var local = Folder("LOCALAPPDATA", Environment.SpecialFolder.LocalApplicationData);
+        var candidates = new List<string> { Path.Combine(profile, ".local", "bin", command + ".exe"), Path.Combine(local, "Microsoft", "WinGet", "Links", command + ".exe") };
+        if (command.Equals("codex", StringComparison.OrdinalIgnoreCase))
+            candidates.AddRange([Path.Combine(profile, ".codex", "plugins", ".plugin-appserver", "codex.exe"), Path.Combine(profile, ".codex", ".sandbox-bin", "codex.exe")]);
+        if (command.Equals("claude", StringComparison.OrdinalIgnoreCase)) candidates.AddRange(ClaudeAppCopies(Path.Combine(local, "Claude-Data")));
+        return candidates.FirstOrDefault(File.Exists) is { } found ? Path.GetFullPath(found) : null;
+    }
+    // The Claude app brings its own claude command: claude_ID/claude-code/VERSION/BUILD/claude.exe. The newest version wins.
+    internal static IEnumerable<string> ClaudeAppCopies(string root)
+    {
+        static string[] Folders(string parent)
+        {
+            try { return Directory.GetDirectories(parent); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return []; }
+        }
+        return Folders(root).SelectMany(account => Folders(Path.Combine(account, "claude-code")))
+            .Select(folder => (Folder: folder, Version: Version.TryParse(Path.GetFileName(folder), out var version) ? version : null))
+            .Where(copy => copy.Version is not null).OrderByDescending(copy => copy.Version)
+            .SelectMany(copy => Folders(copy.Folder)).Select(build => Path.Combine(build, "claude.exe"));
     }
     // The node's own secrets never reach a terminal. A chosen agent gets a credential issued for that agent only.
-    private static Dictionary<string, string> ChildEnvironment(IReadOnlyDictionary<string, string>? credentials)
+    internal static Dictionary<string, string> ChildEnvironment(IReadOnlyDictionary<string, string>? credentials)
     {
-        var allowed = new HashSet<string>(["PATH", "SystemRoot", "WINDIR", "COMSPEC", "PATHEXT", "TEMP", "TMP", "TMPDIR", "HOME", "USERPROFILE",
-            "APPDATA", "LOCALAPPDATA", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "LANG", "LC_ALL", "LC_CTYPE", "USER", "LOGNAME",
-            "CODEX_HOME", "CLAUDE_CONFIG_DIR", "GEMINI_CONFIG_DIR"], StringComparer.OrdinalIgnoreCase);
         var environment = new Dictionary<string, string>(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
         foreach (DictionaryEntry variable in Environment.GetEnvironmentVariables())
-            environment[(string)variable.Key] = allowed.Contains((string)variable.Key) ? variable.Value?.ToString() ?? "" : "";
+            environment[(string)variable.Key] = TerminalCommand.IsAllowed((string)variable.Key) ? variable.Value?.ToString() ?? "" : "";
         environment["TERM"] = "xterm-256color"; environment["COLORTERM"] = "truecolor";
         foreach (var (key, value) in credentials ?? new Dictionary<string, string>()) environment[key] = value;
         return environment;

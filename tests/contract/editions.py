@@ -25,6 +25,8 @@ class Node:
         self.workspace = directory / "workspace"
         self.workspace.mkdir()
         self.env = {**os.environ, "LLM_HUDDLE_CREDENTIALS_DIR": str(directory / "credentials")}
+        if os.name == "nt":
+            self.env["LOCALAPPDATA"] = str(directory / "local")  # Never start this computer's own Claude.
         self.client = urllib.request.build_opener(urllib.request.ProxyHandler({}))
         with socket.socket() as sock:
             sock.bind(("127.0.0.1", 0))

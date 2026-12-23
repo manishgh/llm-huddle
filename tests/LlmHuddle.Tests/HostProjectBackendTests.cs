@@ -52,6 +52,39 @@ public sealed class HostProjectBackendTests:IDisposable
         var unsupported=Path.Combine(_root,"must-not-create");await Assert.ThrowsAsync<InvalidOperationException>(()=>service.CreateAsync(Project(),"claude","native",unsupported,Key(),CancellationToken.None,true));Assert.False(Directory.Exists(unsupported));
         var automatic=await service.CreateAsync(Project(),"claude","folder",null,Key(),CancellationToken.None,true);Assert.Equal(_root,Path.GetDirectoryName(automatic.WorkspacePath));Assert.True(Directory.Exists(automatic.WorkspacePath));
     }
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ANewClaudeProjectIsAChatInItsFolderThatOpensInTheApp(bool desktop)
+    {
+        Directory.CreateDirectory(_root);
+        var service = Service(new ClaudeHostProjectAdapter(() => Fixture, () => desktop, ["--claude-project-fixture"]));
+        var binding = await service.CreateAsync(Project(), "claude", "native", _root, Key(), CancellationToken.None);
+        Assert.Equal("confirmed", binding.Status);
+        Assert.Equal(Guid.Parse(binding.BindingId).ToString("D"), binding.DefaultThreadId);
+        Assert.Equal(desktop, binding.Detail.Contains("open in the Claude app", StringComparison.Ordinal));
+        var calls = File.ReadAllLines(Path.Combine(_root, "claude-calls.log")).Select(line => JsonSerializer.Deserialize<string[]>(line)!).ToArray();
+        Assert.Equal(desktop ? 2 : 1, calls.Length);
+        Assert.Equal(["--print", "--session-id", binding.DefaultThreadId!, "--name", "Example project"], calls[0][..5]);
+        if (desktop) Assert.Equal(["--desktop", "--resume", binding.DefaultThreadId!], calls[1]);
+    }
+    [Fact]
+    public async Task AProjectStillGetsItsFolderWhenClaudeCannotStartAChat()
+    {
+        Directory.CreateDirectory(_root); File.WriteAllText(Path.Combine(_root, "claude-signed-out"), "");
+        var service = Service(new ClaudeHostProjectAdapter(() => Fixture, () => true, ["--claude-project-fixture"]));
+        var binding = await service.CreateAsync(Project(), "claude", "native", _root, Key(), CancellationToken.None);
+        Assert.Equal("folder-bound", binding.Status); Assert.Null(binding.DefaultThreadId); Assert.Contains("Run claude once", binding.Detail);
+        Assert.Single(File.ReadAllLines(Path.Combine(_root, "claude-calls.log")));
+    }
+    [Fact]
+    public void TheNewestClaudeCommandOfTheClaudeAppIsFound()
+    {
+        foreach (var version in new[] { "2.1.9", "2.1.10", "predownload-version" }) Directory.CreateDirectory(Path.Combine(_root, "claude_one", "claude-code", version, "build"));
+        Assert.Equal(Path.Combine(_root, "claude_one", "claude-code", "2.1.10", "build", "claude.exe"), PtyManagedSessionManager.ClaudeAppCopies(_root).First());
+        Assert.Empty(PtyManagedSessionManager.ClaudeAppCopies(Path.Combine(_root, "absent")));
+    }
+    private static string Fixture => Path.Combine(AppContext.BaseDirectory, "LlmHuddle.SessionFixture" + (OperatingSystem.IsWindows() ? ".exe" : ""));
     private sealed class Sessions:IManagedSessionManager
     {
         public int Starts;public NativeManagedLaunch? Purpose;public string? Workspace;public string? NativeId;

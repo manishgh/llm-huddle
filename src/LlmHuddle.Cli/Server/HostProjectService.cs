@@ -227,7 +227,7 @@ internal sealed class HostProjectService(HostProjectStore store,NativeDestinatio
     {
         try
         {
-            using var timeout=CancellationTokenSource.CreateLinkedTokenSource(ct);timeout.CancelAfter(TimeSpan.FromSeconds(20));
+            using var timeout=CancellationTokenSource.CreateLinkedTokenSource(ct);timeout.CancelAfter(TimeSpan.FromSeconds(60));
             var result=await adapter.CreateNativeAsync(claim.Binding,project.Name,timeout.Token);
             return store.Complete(claim,result.Status,result.Detail,result.NativeProjectId,result.ManagedSessionId,result.DefaultThreadId);
         }

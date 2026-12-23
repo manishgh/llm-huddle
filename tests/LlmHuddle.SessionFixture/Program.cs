@@ -26,6 +26,15 @@ if (args.FirstOrDefault() == "new-conversation" && File.Exists(".fixture-host"))
     // Simulate a host that accepted creation and later publishes the ID only in a sidecar event.
     return 0;
 }
+if (args.FirstOrDefault() == "--claude-project-fixture")
+{
+    File.AppendAllText("claude-calls.log", JsonSerializer.Serialize(args[1..]) + "\n");
+    // Like the real command, it opens the app only from a terminal.
+    if (args.Contains("--desktop")) return Console.IsOutputRedirected ? 1 : 0;
+    var signedOut = File.Exists("claude-signed-out");
+    Console.WriteLine(JsonSerializer.Serialize(new { type = "result", is_error = signedOut, session_id = args[Array.IndexOf(args, "--session-id") + 1], result = Console.In.ReadToEnd() }));
+    return signedOut ? 1 : 0;
+}
 if (args.FirstOrDefault() == "app-server" && File.Exists(".fixture-host"))
 {
     const string project = "fixture-native-project";

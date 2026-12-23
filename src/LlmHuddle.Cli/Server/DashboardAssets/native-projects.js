@@ -81,6 +81,12 @@ function nativeProjectTerminalLinks(binding,mount) {
       mount.append(access);
     }
   }
+  if(binding.host==='claude'&&binding.defaultThreadId){
+    const link=node('a','Open Claude chat','button-link');
+    link.href='claude://claude.ai/epitaxy/local_'+encodeURIComponent(binding.defaultThreadId);
+    link.title='Opens the chat in the Claude app';
+    mount.append(link);
+  }
   let terminalMount=mount;
   if(binding.host==='antigravity'&&binding.kind==='native'&&binding.status==='opened'&&!binding.defaultThreadId){
     const help=node('details'),open=node('a','Open in Antigravity Desktop','button-link');

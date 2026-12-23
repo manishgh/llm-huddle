@@ -27,6 +27,8 @@ Find your task, follow the steps. New here? Do the [5-minute start](../README.md
 
 The project opens in its **General** thread. If an agent could not join, the page says why.
 
+Codex and Claude get the project too: Codex a project with a first chat, Claude a first chat in the project folder. If the Claude app is installed, the chat opens there. **Open Codex chat** and **Open Claude chat** on the project page take you to them.
+
 Two options are worth knowing:
 
 - **Give each agent its own Git worktree**: every agent gets its own copy of the code, so they never overwrite each other. The folder must be a Git repository with at least one commit.

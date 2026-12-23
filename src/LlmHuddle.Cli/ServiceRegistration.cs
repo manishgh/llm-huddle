@@ -86,6 +86,7 @@ public static class ServiceRegistration
         services.AddSingleton<NativeDestinationService>();
         services.AddSingleton<ProjectApprovalPolicyService>();
         services.AddSingleton<ProjectTeam>();
+        services.AddSingleton<Func<ProjectTeam>>(provider => provider.GetRequiredService<ProjectTeam>);
         services.AddSingleton<McpTools.PlanningListenerPresence>();
         services.AddSingleton<PlanningParticipantCatalog>();
 

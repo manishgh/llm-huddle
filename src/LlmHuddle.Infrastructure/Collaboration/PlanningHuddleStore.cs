@@ -32,6 +32,9 @@ public sealed record PlanningHuddle(string HuddleId, string ProjectId, string Go
     /// <summary>The project's "General" thread.</summary>
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
     public bool IsDefault { get; init; }
+    /// <summary>The chat thread this plan was made in. The page shows the plan there, not as a thread of its own.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? ParentId { get; init; }
     public string WorkspaceMode
     {
         get => _workspaceMode;
@@ -103,7 +106,7 @@ public sealed partial class PlanningHuddleStore
     public PlanningHuddle Create(string projectId, string goal, IReadOnlyList<string> verifiedAgentIds, string requestId,
         decimal planningBudgetUsd = 0, IReadOnlyDictionary<string, string>? modelProfiles = null, string? initiatingAgentId = null,
         bool requireManualApproval = false, string? leaderAgentId = null, string? workspaceMode = null,
-        IReadOnlyDictionary<string, string[]>? pathLeases = null)
+        IReadOnlyDictionary<string, string[]>? pathLeases = null, string? parentId = null)
     {
         Text(projectId, 256); Text(goal, 20000); ArgumentNullException.ThrowIfNull(verifiedAgentIds);
         var agents = verifiedAgentIds.Select(Agent).Order(StringComparer.Ordinal).ToArray();
@@ -113,7 +116,7 @@ public sealed partial class PlanningHuddleStore
             if(!agents.Contains(initiatingAgentId,StringComparer.Ordinal) || planningBudgetUsd!=0 || modelProfiles?.Count>0)
                 throw new ArgumentException("Agent invitations require the initiator and native participants with no API budget.");
         }
-        if (agents.Length is < MinParticipants or > MaxParticipants || agents.Distinct(StringComparer.Ordinal).Count() != agents.Length)
+        if (agents.Length < (parentId is null ? MinParticipants : 1) || agents.Length > MaxParticipants || agents.Distinct(StringComparer.Ordinal).Count() != agents.Length)
             throw new ArgumentException("Select between two and eight distinct verified agent identities.");
         if (planningBudgetUsd < 0) throw new ArgumentException("Planning budget must be nonnegative.");
         var profiles = new SortedDictionary<string, string>(StringComparer.Ordinal);
@@ -142,11 +145,14 @@ public sealed partial class PlanningHuddleStore
         if (requireManualApproval) fingerprint = new { creation = fingerprint, requireManualApproval };
         if (explicitLeader is not null || normalizedMode != "auto" || normalizedLeases is not null)
             fingerprint = new { creation = fingerprint, leaderAgentId = explicitLeader, workspaceMode = normalizedMode, pathLeases = normalizedLeases };
+        if (parentId is not null) fingerprint = new { creation = fingerprint, parentId };
         return Change(initiatingAgentId is null?"owner.create":"agent.create", requestId, fingerprint, (db, tx) =>
         {
             RequireVisibleProject(db, tx, projectId);
             var existing = All(db, tx).Select(h => Expire(db, tx, h)).ToArray();
-            if (existing.Count(h => h.State is PlanningHuddleState.Planning or PlanningHuddleState.ChangesRequested or PlanningHuddleState.Approved) >= ActiveHuddleLimit)
+            var parent = parentId is null ? null : RequirePlanThread(Owner(db, tx, projectId, parentId), agents, existing);
+            // A thread collects many finished plans, so only the open ones count.
+            if (existing.Count(h => IsNegotiating(h) || h.State == PlanningHuddleState.Approved && h.ParentId is null) >= ActiveHuddleLimit)
                 throw new InvalidOperationException("Active planning huddle limit reached; stop an existing group first.");
             var now = _clock.GetUtcNow();
             var huddle = new PlanningHuddle(NewId(), projectId, goal, 1, PlanningHuddleState.Planning,
@@ -156,10 +162,13 @@ public sealed partial class PlanningHuddleStore
                     RequireManualApproval = requireManualApproval,
                     LeaderAgentId = electedLeader,
                     WorkspaceMode = normalizedMode,
-                    PathLeases = normalizedLeases
+                    PathLeases = normalizedLeases,
+                    ParentId = parentId
                 };
             Save(db, tx, huddle); huddle = Event(db, tx, huddle, initiatingAgentId is null?PlanningActorKind.Owner:PlanningActorKind.Agent,
                 initiatingAgentId??Environment.UserName, "huddle.created", null, PlanData(huddle));
+            if (parent is not null) Event(db, tx, parent with { UpdatedAtUtc = now }, initiatingAgentId is null ? PlanningActorKind.Owner : PlanningActorKind.Agent,
+                initiatingAgentId ?? Environment.UserName, "plan.started", goal, Json(new { planId = huddle.HuddleId }));
             return huddle;
         });
     }
@@ -449,13 +458,19 @@ public sealed partial class PlanningHuddleStore
         using var command = Command(db, tx, includeTrashed
             ? "SELECT payload_json FROM planning_huddles WHERE huddle_id=$id;"
             : "SELECT payload_json FROM visible_huddles WHERE huddle_id=$id;", ("$id", huddleId));
-        return command.ExecuteScalar() is string json ? HuddleJson.Deserialize<PlanningHuddle>(json) : null;
+        var huddle = command.ExecuteScalar() is string json ? HuddleJson.Deserialize<PlanningHuddle>(json) : null;
+        // A plan is in Trash together with its thread.
+        return !includeTrashed && huddle?.ParentId is { } parent && Find(db, tx, parent) is null ? null : huddle;
     }
     private static List<PlanningHuddle> All(SqliteConnection db, SqliteTransaction tx)
     {
         using var command = Command(db, tx, "SELECT payload_json FROM visible_huddles;");
         using var reader = command.ExecuteReader(); var result = new List<PlanningHuddle>();
-        while (reader.Read()) result.Add(HuddleJson.Deserialize<PlanningHuddle>(reader.GetString(0))); return result;
+        while (reader.Read()) result.Add(HuddleJson.Deserialize<PlanningHuddle>(reader.GetString(0)));
+        if (result.All(h => h.ParentId is null)) return result;
+        var known = result.Select(h => h.HuddleId).ToHashSet(StringComparer.Ordinal);
+        result.RemoveAll(h => h.ParentId is not null && !known.Contains(h.ParentId));
+        return result;
     }
     private static void Save(SqliteConnection db, SqliteTransaction tx, PlanningHuddle huddle)
     {

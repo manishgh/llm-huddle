@@ -2,13 +2,13 @@
 
 **Let Claude, Codex and Gemini work together on the same project, on your own computer.**
 
-You ask once. Every agent sees the question, reads your project, answers in one shared thread, and can ask the others. You watch them side by side, and nothing is edited before you approve the plan.
+You ask once. Every agent sees the question, reads your project, answers in one shared thread, and can ask the others. You watch them side by side, and nothing is edited before a plan is approved.
 
 ![Three agents working on the same question, side by side](docs/images/live-view.jpg)
 
 - **Use the subscriptions you already have.** Huddle runs the `claude`, `codex` and `gemini` tools you are signed in to. No API keys needed.
 - **One shared conversation.** No more copying answers from one window to another.
-- **You stay in control.** Chat answers only read files. Edits need your approval.
+- **You stay in control.** Answers only read files. Edits need an approved plan, and you choose who approves it.
 - **It stays on your computer.** Projects and history are saved in a `.llm-huddle` folder. Your agents still talk to their own providers, as they always do.
 
 ## Start in 5 minutes
@@ -38,7 +38,8 @@ Leave that window open.
 | Compare opinions | Ask everyone in the **General** thread |
 | Ask one agent | Type `@codex` or choose the agent below the message box |
 | Continue chats I already have | [Link existing chats](docs/how-to.md#link-chats-you-already-have) into one project |
-| Have agents build something together | [Start a Work thread](docs/how-to.md#let-agents-do-the-work): they agree on a plan, you approve, they do it |
+| Have agents build something together | [Ask for it in the thread](docs/how-to.md#let-agents-do-the-work): they agree on a plan, you approve, they do it |
+| Decide who approves | [The switch at the top of every project](docs/how-to.md#choose-who-approves): ask me first, or approve automatically |
 | See what each agent is doing | [Watch agents tab](docs/how-to.md#watch-every-agent-live), with steps or a real terminal for each agent |
 | Use a server, DevPod or Kubernetes | [Add another computer](docs/how-to.md#use-other-computers); its agents join the same threads |
 | Keep costs down | [Usage tab and tips](docs/how-to.md#use-fewer-tokens) |
@@ -50,7 +51,7 @@ Leave that window open.
 
 ## Python edition
 
-There is also a Python edition (3.11 or newer). It shows the same projects and runs Work threads, but it does not answer chats and has no Watch agents view. New features go into the .NET edition.
+There is also a Python edition (3.11 or newer). It shows the same projects and runs separate plans, but it does not answer in threads and has no Watch agents view. New features go into the .NET edition.
 
 ```sh
 python -m venv .venv

@@ -98,7 +98,8 @@ internal static class PlanningHuddleEndpoints
         project.MapGet("/{huddleId}/usage", (string projectId, string huddleId, PlanningHuddleStore plans, NativeDestinationStore store, ProjectPlanningConnectionStore planners) =>
             plans.Get(projectId, huddleId) is null ? Results.NotFound() : Results.Ok(new
             {
-                thread = AgentUsage.Merge(store.Usage(projectId, huddleId), planners.Usage(projectId, huddleId)),
+                thread = AgentUsage.Merge([.. plans.PlansOf(projectId, huddleId).Select(p => p.Huddle.HuddleId).Prepend(huddleId)
+                    .SelectMany(id => new IEnumerable<AgentUsage>[] { store.Usage(projectId, id), planners.Usage(projectId, id) })]),
                 project = AgentUsage.Merge(store.Usage(projectId, null), planners.Usage(projectId, null))
             }));
 
@@ -139,7 +140,7 @@ internal static class PlanningHuddleEndpoints
         });
 
         project.MapGet("/{huddleId}", async (string projectId, string huddleId, PlanningHuddleStore store, PlanningCallLedger ledger,
-            PlanningParticipantCatalog catalog, PlanningListenerPresence presence, ICollaborationService projects, CancellationToken ct) =>
+            PlanningParticipantCatalog catalog, PlanningListenerPresence presence, ICollaborationService projects, NativeDestinationService native, CancellationToken ct) =>
         {
             var target = (await projects.ListProjectsAsync(ct: ct)).FirstOrDefault(p => p.ProjectId == projectId);
             if (target?.RequestedByUserId != Environment.UserName)
@@ -186,7 +187,8 @@ internal static class PlanningHuddleEndpoints
                 listeningAgentIds,
                 budget = budget with { Notices = PlanningModelRunner.Notices(item, budget, catalog) },
                 blackboard,
-                telemetry
+                telemetry,
+                plans = await ThreadPlans.DescribeAsync(store, native, item.Huddle, id => managed.Contains(id) || presence.IsListening(id, projectId, huddleId), ct)
             });
         });
 

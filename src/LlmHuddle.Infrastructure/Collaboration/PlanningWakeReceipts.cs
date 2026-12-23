@@ -74,9 +74,11 @@ public sealed partial class PlanningHuddleStore
                 throw new InvalidOperationException("This revision was never approved.");
             // A peer named in a final answer is asked to act, exactly as if the agent had posted the message itself.
             var mentions=ExtractMentions(huddle,message).Where(m=>m!=agentId).ToArray();
-            return Event(db,tx,huddle,PlanningActorKind.Agent,agentId,"work.native_reply",message,
+            huddle=Event(db,tx,huddle,PlanningActorKind.Agent,agentId,"work.native_reply",message,
                 mentions.Length==0?Json(new {host,nativeId,replyTruncated=truncated,source="managed-cli"}):
                 Json(new {host,nativeId,replyTruncated=truncated,source="managed-cli",mentions}),approvedRevision);
+            PostResultInThread(db,tx,huddle,agentId,message);
+            return huddle;
         },includeTrashed:true);
     }
 }

@@ -47,7 +47,8 @@ Four rules explain most of the design:
 | Which page opens, Trash | `DashboardAssets/dashboard.js` |
 | Colours and layout of all pages | `DashboardAssets/studio.css`, `dashboard.css` |
 | New project, linking chats | `DashboardAssets/native-projects.js`, `Server/ProjectTeam.cs`, `Server/SessionLinks.cs` |
-| New Work thread, plan, approval page | `DashboardAssets/planning-huddles.js` |
+| The plan card in a thread, the approval button at the top | `DashboardAssets/plans.js`, `Server/ThreadPlans.cs`, `Collaboration/ThreadPlans.cs` |
+| New thread page, all details of a plan | `DashboardAssets/planning-huddles.js` |
 | Project settings page | `DashboardAssets/project-access.js`, `project-folder-settings.js` |
 | How chat answers are started | `Server/ChatTurns.cs`; its rules are in `Collaboration/ChatThreads.cs` |
 | The command line used for a tool | `Server/NativeDestinationService.cs`, `Server/CodexPlanningCaller.cs` |
@@ -102,7 +103,7 @@ sequenceDiagram
   Link->>Agent: Start in the project folder
   Huddle->>Agent: The rest of the input: the prompt
   Agent-->>Huddle: Steps and final answer
-  Agent-->>Huddle: Huddle tools, through the SSH connection (Work only)
+  Agent-->>Huddle: Huddle tools, through the SSH connection (separate plans only)
 ```
 
 - Nothing is installed there except the agent's tool. A small shell script goes through the connection, so the token is never on a command line.
@@ -110,7 +111,17 @@ sequenceDiagram
 - Kubernetes, Gemini and SSH servers that refuse forwarding have no way back. Those agents get the plan as text, and their final answer is saved in the thread.
 - The place of an agent never changes, and nothing falls back to this computer. The Python edition does not start these agents.
 
-## How a Work thread moves
+## How a plan moves
+
+A thread is a huddle of kind `chat`. A plan made in it is a huddle of its own, with the thread as its `parentId`:
+
+1. You press **Make a plan**, or an agent ends its answer to you with the line `HUDDLE_PLAN: <goal>`. Huddle removes that line and starts the plan. Only an answer to one of your messages can do this.
+2. The thread gets a `plan.started` event. The page shows the plan's card there.
+3. The agents agree. You approve on the card, or `ProjectApprovalPolicyRunner` approves when the project's switch is on **Approve automatically**.
+4. Each agent gets the whole plan in its prompt, so this works without Huddle's MCP tools. Its answer is saved in the plan and copied into the thread.
+
+Lists show only threads. A plan goes to Trash, and is deleted, together with its thread. A plan without a `parentId` is a separate plan: API models, Antigravity and older versions use it.
+
 
 ```mermaid
 stateDiagram-v2
@@ -124,9 +135,9 @@ stateDiagram-v2
   Planning --> Stopped: you stop it
 ```
 
-A plan has a **revision** number. Every change of a role makes a new revision, and everyone has to accept it again. You always approve one exact revision. Chat threads have only the state `Open`.
+A plan has a **revision** number. Every change of a role makes a new revision, and everyone has to accept it again. You always approve one exact revision. Threads have only the state `Open`.
 
-Limits: 2 to 8 agents, 20 messages and proposals per agent during planning, 128 active threads.
+Limits: up to 8 agents, 20 messages and proposals per agent during planning, 128 active plans. Approved plans in threads do not count.
 
 ## What runs in the background
 
@@ -200,12 +211,12 @@ The web page uses these addresses, all under `/api/operator`. They are for the p
 | --- | --- |
 | Projects | `/projects`, `/projects/{id}/working-folder`, `/projects/{id}/team` |
 | Threads | `/projects/{id}/huddles`, then `/{huddleId}` with `/messages`, `/decision`, `/title`, `/usage`, `/blackboard`, `/work/{revision}` |
-| Chats | `/projects/{id}/chats`, `/existing-sessions`, `/projects/{id}/sessions` |
+| Chats | `/projects/{id}/chats`, then `/{threadId}/plans` and `/{threadId}/plans/{planId}/approve`, `/existing-sessions`, `/projects/{id}/sessions` |
 | Other computers | `/computers`, `/computers/{name}/check` |
 | Live | `/live`: one open response, one JSON object per line |
 | Terminals | `/sessions`, then `/{sessionId}` with `/output`, `/input`, `/resize`, `/stop` |
 | Work chats | `/native-hosts`, `/projects/{id}/work-destinations`, `/projects/{id}/huddles/{huddleId}/destinations` |
-| Automatic approval | `/projects/{id}/auto-approval-policy` |
+| Who approves | `/projects/{id}/work-mode`; older form: `/projects/{id}/auto-approval-policy` |
 | Connected chats | `/connected-chats`, `/projects/{id}/chat-connections` |
 | Plugins | `/links`, `/projects/{id}/huddles/{huddleId}/plugins/{name}` |
 | Trash | `/trash`, then `/move`, `/restore` or `/delete` + `/{projectId}/{threadId}` (without a thread: the whole project) |

@@ -131,8 +131,10 @@ async function projectSettingsPage(project,version) {
   const start=node('a','+ New thread','button-link'),open=node('a','Open conversations','button-link primary-link');
   start.href=fragment('project',project.projectId,'start-huddle');open.href=projectHome(project.projectId);
   top.append(append(actions,start,open));
+  const approval=append(node('div',undefined,'hu'),append(node('section',undefined,'info'),node('h2','Who approves plans'))),mode=workModeControl({open:true,changed:refreshProjectLinks});
+  approval.children[0].append(mode.root);mode.load(project.projectId);
   const team=node('div'),left=node('div'),right=node('div'),computers=node('div',undefined,'hu'),threads=node('div'),settings=node('div'),hostLinks=node('div');
-  append(view,top,team,append(node('div',undefined,'settings-columns'),append(left,threads,settings,hostLinks),append(right,computers)));
+  append(view,top,team,append(node('div',undefined,'settings-columns'),append(left,approval,threads,settings,hostLinks),append(right,computers)));
   const chats=append(node('div',undefined,'hu'),append(node('section',undefined,'info'),node('h2','Existing chats'),node('p','Continue chats from Codex, Claude or Gemini in this project. The originals stay as they are.')));
   const linkChats=node('a','Link chats','log');linkChats.href=fragment('project',project.projectId,'link-sessions');chats.children[0].append(linkChats);
   const trash=append(node('div',undefined,'hu'),append(node('section',undefined,'info'),node('h2','Trash'),node('p','Moves the project and its threads to Trash. Your files and original chats stay where they are.')));

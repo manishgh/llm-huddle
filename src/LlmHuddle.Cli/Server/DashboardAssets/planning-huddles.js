@@ -174,28 +174,29 @@ async function renderProjectPlanningHuddles(projectId,version,mount) {
   const current=()=>version===routeVersion&&section.isConnected;
   async function refresh(){if(!current()||!workspaceIsVisible())return;if(inFlight)return inFlight;
     inFlight=(async()=>{const result=await api('/projects/'+encodeURIComponent(projectId)+'/huddles');if(!current())return;
-      workspaceReconcileRows(list,result.items,item=>(item.huddle||item).huddleId,()=>{const row=node('section',undefined,'planning-project-row'),link=node('a',undefined,'conversation-row'),text=node('div');append(text,node('h3'),node('small',undefined,'meta'));append(link,text,node('span',undefined,'tag'));append(row,link);return row},
+      workspaceReconcileRows(list,result.items.filter(item=>!(item.huddle||item).parentId),item=>(item.huddle||item).huddleId,()=>{const row=node('section',undefined,'planning-project-row'),link=node('a',undefined,'conversation-row'),text=node('div');append(text,node('h3'),node('small',undefined,'meta'));append(link,text,node('span',undefined,'tag'));append(row,link);return row},
         (row,item)=>{const h=item.huddle||item,link=row.children[0];link.href=fragment('project',projectId,'huddle',h.huddleId);link.children[0].children[0].textContent=workspaceThreadHeading(h);
           const names=(h.participants||h.agentIds||[]).map(p=>typeof p==='string'?agentName(p):threadName(p.agentId,p.displayName)).filter(Boolean);
-          link.children[0].children[1].textContent=names.join(' · ');link.children[1].textContent=planningStateLabel(h.state);},
+          link.children[0].children[1].textContent=names.join(' · ');link.children[1].textContent=h.allAccepted&&['Planning','ChangesRequested'].includes(h.state)?'Waiting for you':planningStateLabel(h.state);},
         'No threads yet. Choose New thread to give your agents a shared goal.');
     })().finally(()=>inFlight=null);return inFlight;
   }
   workspaceSetProjectListUpdater(refresh);try{await refresh()}catch(error){if(current()&&!list.children.length)empty(list,error.message)}
 }
 
-/** Adds the Chat/Work choice above the work form, and the chat form below it. */
+/** Adds the chat form below the work form, and the choice between them above it.
+ *  The .NET edition makes plans inside a thread. It needs the work form only for agents that cannot answer in a thread: API planners and Antigravity. */
 function planningChatForm(workForm,participants,projectId,version) {
   const kinds=node('div',undefined,'thread-kinds'),chat=node('form',undefined,'planning-start-form');
-  const title=node('input'),message=node('textarea'),status=node('p',undefined,'help'),submit=node('button','Create chat thread','primary');
+  const title=node('input'),message=node('textarea'),status=node('p',undefined,'help'),submit=node('button',studioEnabled?'Create thread':'Create chat thread','primary');
   const field=(text,input)=>{const label=node('label',text);label.append(input);return label};
   kinds.setAttribute('role','group');kinds.setAttribute('aria-label','Kind of thread');
-  const buttons=[['Chat',chat],['Work',workForm]].map(([text,target])=>{
+  const buttons=[[studioEnabled?'Thread':'Chat',chat],[studioEnabled?'Separate plan':'Work',workForm]].map(([text,target])=>{
     const button=node('button',text);button.type='button';
     button.onclick=()=>{for(const [other,form] of buttons){other.setAttribute('aria-pressed',String(form===target));form.hidden=form!==target}};
     kinds.append(button);return [button,target];
   });
-  title.required=true;title.maxLength=120;title.placeholder='Example: Database options';title.setAttribute('aria-label','Chat title');
+  title.required=true;title.maxLength=120;title.placeholder='Example: Database options';title.setAttribute('aria-label','Chat title');kinds.hidden=studioEnabled&&!participants.some(item=>item.metered||item.registered&&planningNativeHostId(item)==='antigravity');
   message.maxLength=8000;message.rows=3;message.setAttribute('aria-label','First message');
   const picker=node('fieldset');picker.append(node('legend','Agents'));
   const checks=participants.filter(item=>!item.metered&&TEAM_HOSTS.includes(teamAgent(item).host)).map(item=>{
@@ -232,7 +233,7 @@ async function startPlanningHuddlePage(initialProjectId,version) {
   // Agents on another computer have a folder only in some projects.
   participants.items=participants.items.filter(p=>!p.computer||initialProjectId&&p.projects?.includes(initialProjectId));
   if(initialProjectId){const back=node('a','← '+projects.items[0].name,'breadcrumb');back.href=projectHome(initialProjectId);view.append(back)}
-  view.append(heading('New thread','Chat: you ask, the agents answer straight away and change no files. Work: the agents agree on a plan, you approve it, then they edit files.',null));
+  view.append(heading('New thread',studioEnabled?'A thread is a conversation about one topic. Ask questions, or describe work: the agents make a plan and you approve it.':'Chat: you ask, the agents answer straight away and change no files. Work: the agents agree on a plan, you approve it, then they edit files.',null));
   const projectField=node('div'),projectLabel=node('label','Project'),picker=node('select'),placeholder=node('option','Choose a project');
   picker.id='huddle-project';picker.required=true;projectLabel.setAttribute('for',picker.id);
   placeholder.value='';picker.append(placeholder);append(projectField,projectLabel,picker);

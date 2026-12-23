@@ -1,6 +1,6 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>LLM Huddle · Local workspace</title><link rel="stylesheet" href="/assets/xterm.css?v=4"><script src="/assets/xterm.js?v=4"></script><script src="/assets/managed-sessions.js?v=8"></script><script src="/assets/live.js?v=2"></script><script src="/assets/frame.js?v=4"></script><script src="/assets/pages.js?v=2"></script><script src="/assets/connected-chats.js?v=4"></script><script src="/assets/planning-huddles.js?v=9"></script><script src="/assets/workspace-refresh.js?v=7"></script><script src="/assets/native-projects.js?v=9"></script><script src="/assets/project-access.js?v=6"></script><script src="/assets/project-folder-settings.js?v=4"></script>
-<link rel="stylesheet" href="/assets/dashboard.css?v=11"><link rel="stylesheet" href="/assets/studio.css?v=6"></head><body><a id="skip" class="skip" href="#main">Skip to conversation</a>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>LLM Huddle · Local workspace</title><link rel="stylesheet" href="/assets/xterm.css?v=4"><script src="/assets/xterm.js?v=4"></script><script src="/assets/managed-sessions.js?v=8"></script><script src="/assets/live.js?v=2"></script><script src="/assets/frame.js?v=5"></script><script src="/assets/pages.js?v=3"></script><script src="/assets/connected-chats.js?v=4"></script><script src="/assets/planning-huddles.js?v=10"></script><script src="/assets/workspace-refresh.js?v=7"></script><script src="/assets/native-projects.js?v=9"></script><script src="/assets/project-access.js?v=7"></script><script src="/assets/project-folder-settings.js?v=4"></script>
+<link rel="stylesheet" href="/assets/dashboard.css?v=11"><link rel="stylesheet" href="/assets/studio.css?v=7"></head><body><a id="skip" class="skip" href="#main">Skip to conversation</a>
 <header><div class="brand"><svg class="logo" viewBox="0 0 32 32" aria-hidden="true"><g fill="none" stroke-width="3.5" stroke-linecap="round"><path d="M4 20V10a7 7 0 0 1 14 0v12" stroke="#c6bdff"/><path d="M28 12v10a7 7 0 0 1-14 0V10" stroke="#9382ff"/><path d="M4 24v1m24-18v1" stroke="#c6bdff"/></g></svg><div><h1>LLM Huddle</h1><p>Local workspace</p></div></div></header>
 <div id="notice" class="notice" role="alert" aria-live="polite"></div>
 <div id="workspace" class="layout" hidden>
@@ -72,9 +72,9 @@
         <a class="where"></a><span> / </span><span class="rev"></span><span class="grow"></span>
         <a class="new" title="Start a thread">＋ New thread</a>
         <button class="showPlan" aria-label="View plan and decisions">Plan</button>
-        <a class="settings" title="Thread controls and approvals" aria-label="Thread controls and approvals" data-icon="settings"></a>
+        <a class="settings" title="Project settings" aria-label="Project settings" data-icon="settings"></a>
       </div>
-      <h1></h1>
+      <div class="row title"><h1 class="grow"></h1></div>
       <div class="row tabs" role="group" aria-label="Thread views"></div>
     </div>
     <div class="bodypane" tabindex="0" aria-label="Thread activity"></div>
@@ -82,6 +82,7 @@
       <div class="row reply" hidden></div>
       <textarea rows="2" maxlength="8000" aria-label="Message" placeholder="Message the team or @mention an agent…"></textarea>
       <div class="row"><select aria-label="Send to"></select><span class="grow"></span>
+        <button class="makeplan log" title="The agents agree on who does what. You approve before any file changes." hidden>Make a plan</button>
         <button class="tools" title="Attach a plugin result" aria-label="Plugins" data-icon="plug"></button>
         <button class="send" title="Send message" aria-label="Send message" data-icon="send"></button></div>
     </div>
@@ -100,6 +101,7 @@
 </div>
 </div>
 </template>
-<script src="/assets/studio.js?v=11"></script>
-<script src="/assets/dashboard.js?v=12"></script>
+<script src="/assets/plans.js?v=1"></script>
+<script src="/assets/studio.js?v=12"></script>
+<script src="/assets/dashboard.js?v=13"></script>
 </body></html>

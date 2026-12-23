@@ -4,7 +4,10 @@ namespace LlmHuddle.Infrastructure.Collaboration;
 
 public sealed record StudioThread(string ProjectId, string HuddleId, string Name, int Revision,
     DateTimeOffset UpdatedAtUtc, PlanningHuddleState State, bool NeedsApproval, IReadOnlyList<PlanningHuddleEvent> Questions,
-    string? Kind = null, bool IsDefault = false, long LastEventSequence = 0, IReadOnlyList<string>? AgentIds = null);
+    string? Kind = null, bool IsDefault = false, long LastEventSequence = 0, IReadOnlyList<string>? AgentIds = null, string? ParentId = null, StudioPlan? Plan = null);
+
+/// <summary>The newest plan of a chat thread.</summary>
+public sealed record StudioPlan(string HuddleId, PlanningHuddleState State, bool AllAccepted);
 
 public sealed partial class PlanningHuddleStore
 {
@@ -40,9 +43,10 @@ public sealed partial class PlanningHuddleStore
                 var title = string.IsNullOrWhiteSpace(h.Title) ? h.Goal.Split('\n')[0] : h.Title;
                 threads.Add(new(h.ProjectId, h.HuddleId, title.Length > 120 ? title[..120] + "…" : title,
                     h.Revision, h.UpdatedAtUtc, h.State, h.AllAccepted && h.State is
-                        PlanningHuddleState.Planning or PlanningHuddleState.ChangesRequested, questions.Values.ToArray(), h.Kind, h.IsDefault, h.LastEventSequence, h.Participants.Select(p => p.AgentId).ToArray()));
+                        PlanningHuddleState.Planning or PlanningHuddleState.ChangesRequested, questions.Values.ToArray(), h.Kind, h.IsDefault, h.LastEventSequence, h.Participants.Select(p => p.AgentId).ToArray(), h.ParentId,
+                    h.ParentId is null ? null : new(h.HuddleId, h.State, h.AllAccepted)));
             }
-            return threads.OrderByDescending(t => t.UpdatedAtUtc).ToArray();
+            return WithPlans(threads).OrderByDescending(t => t.UpdatedAtUtc).ToArray();
         });
 
     public PlanningHuddle ReportStep(string agentId, string huddleId, int approvedRevision, string status,

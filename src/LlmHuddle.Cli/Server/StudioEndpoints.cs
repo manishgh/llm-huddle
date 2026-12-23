@@ -51,10 +51,12 @@ internal static class StudioEndpoints
         {
             var owned = (await projects.ListProjectsAsync(ct: ct)).Where(p => p.RequestedByUserId == Environment.UserName)
                 .Select(p => new { p.ProjectId, p.Name }).ToArray();
+            var threads = store.StudioThreads(owned.Select(p => p.ProjectId).ToHashSet(StringComparer.Ordinal));
             return Results.Ok(new
             {
                 projects = owned,
-                threads = store.StudioThreads(owned.Select(p => p.ProjectId).ToHashSet(StringComparer.Ordinal)),
+                threads = threads.Where(t => t.ParentId is null),
+                plans = threads.Where(t => t.ParentId is not null),
                 plugins = plugins.Select(p => new { p.Name, p.Scope, p.Configured, p.Setup, p.Example,
                     resource = p.Configured ? p.Resource : null })
             });

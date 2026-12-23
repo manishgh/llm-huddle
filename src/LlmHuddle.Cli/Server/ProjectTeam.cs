@@ -18,7 +18,7 @@ internal sealed record ProjectTeamState(string? WorkspacePath, string WorkspaceM
 
 /// <summary>Puts the chosen LLMs into one project in a single step: agent identity, planning route, work folder and the "General" thread.
 /// Every part is safe to repeat, so a failed agent can be set up again without touching the others.</summary>
-internal sealed class ProjectTeam(NativeDestinationService native, NativeDestinationStore destinations, PlanningHuddleStore plans,
+internal sealed partial class ProjectTeam(NativeDestinationService native, NativeDestinationStore destinations, PlanningHuddleStore plans,
     ProjectPlanningConnectionStore connections, AgentRegistry registry, WorkspaceConfig config, RemoteComputers? computers = null)
 {
     private static readonly Dictionary<string, (string AgentId, string Name, ModelFamily Family)> Known = new(StringComparer.Ordinal)
@@ -208,6 +208,12 @@ internal static class ProjectTeamEndpoints
             catch (InvalidOperationException e) { return Results.Conflict(new { error = e.Message }); }
         });
         SessionLinks.Map(app, group);
+        group.MapGet("/work-mode", (string projectId, ProjectTeam team) => Results.Ok(team.ReadWorkMode(projectId)));
+        group.MapPut("/work-mode", async (string projectId, WorkModeChange body, ProjectTeam team, CancellationToken ct) => Results.Ok(await team.SetWorkModeAsync(projectId, body, ct)));
+        group.MapPost("/chats/{threadId}/plans", async (string projectId, string threadId, NewPlan body, ProjectTeam team, CancellationToken ct) =>
+            Results.Ok(await team.StartPlanAsync(projectId, threadId, body, null, ct)));
+        group.MapPost("/chats/{threadId}/plans/{planId}/approve", (string projectId, string threadId, string planId, PlanApproval body, ProjectTeam team) =>
+            Results.Ok(team.ApprovePlan(projectId, planId, body)));
         group.MapGet("/team", async (string projectId, ProjectTeam team, CancellationToken ct) => Results.Ok(await team.ReadAsync(projectId, ct)));
         group.MapPost("/team", async (string projectId, TeamSetup body, ProjectTeam team, CancellationToken ct) => Results.Ok(await team.SetUpAsync(projectId, body, ct)));
         group.MapPost("/chats", async (string projectId, NewChat body, ProjectTeam team, PlanningHuddleStore plans, CancellationToken ct) =>

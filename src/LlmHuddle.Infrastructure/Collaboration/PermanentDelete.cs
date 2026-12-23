@@ -66,7 +66,7 @@ public sealed partial class PlanningHuddleStore
                 ("$p", project), ("$t", thread ?? ""), ("$o", owner));
             if (marked.ExecuteScalar() is null) return false;
             var threads = new List<string>();
-            using (var list = Command(db, tx, "SELECT huddle_id FROM planning_huddles WHERE project_id=$p AND ($t='' OR huddle_id=$t)", ("$p", project), ("$t", thread ?? "")))
+            using (var list = Command(db, tx, "SELECT huddle_id FROM planning_huddles WHERE project_id=$p AND ($t='' OR huddle_id=$t OR json_extract(payload_json,'$.parentId')=$t)", ("$p", project), ("$t", thread ?? "")))
             using (var rows = list.ExecuteReader())
                 while (rows.Read()) threads.Add(rows.GetString(0));
             // The Trash entry goes last. If anything fails before that, the item is still in Trash and can be deleted again.

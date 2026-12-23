@@ -142,6 +142,33 @@ body:has(#studio) #notice:not(:empty){position:absolute;top:8px;left:20%;max-wid
 :is(#studio,.hu) .top,:is(#studio,.hu) .composer{flex:none}
 :is(#studio,.hu) .top h1{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 :is(#studio,.hu) .bodypane{padding:24px clamp(18px,2.1vw,38px)}
+:is(#studio,.hu) .title{gap:14px;margin:10px 0 15px;position:relative}
+:is(#studio,.hu) .title h1{margin:0}
+:is(#studio,.hu) .workmode{position:relative;flex:none}
+:is(#studio,.hu) .mode{border:1px solid #454550;background:#25252d;border-radius:8px;padding:6px 10px;font-size:12px;font-weight:550;gap:7px;color:#dedde8}
+:is(#studio,.hu) .mode:hover,:is(#studio,.hu) .mode[aria-expanded=true]{border-color:var(--lav)}
+:is(#studio,.hu) .mode.ask .signal{background:var(--lav)}
+:is(#studio,.hu) .mode.auto{border-color:#2f5d50;background:#1c342f;color:var(--ok)}
+:is(#studio,.hu) .modepanel{position:absolute;right:0;top:calc(100% + 6px);z-index:4;width:min(330px,80vw);padding:14px;border:1px solid #494952;border-radius:11px;background:#25252d;box-shadow:0 12px 30px #0008;font-size:13px}
+:is(#studio,.hu) .stays .modepanel{position:static;width:auto;max-width:460px;box-shadow:none;padding:0;border:0;background:none}
+:is(#studio,.hu) .modepanel strong{font-weight:600}
+:is(#studio,.hu) .modepanel .option{align-items:flex-start}
+:is(#studio,.hu) .modepanel .option small{color:var(--dim);font-size:11.5px}
+:is(#studio,.hu) .modepanel .amber:not(:empty){margin-top:10px}
+:is(#studio,.hu) .modepanel .good:not(:empty){margin-top:10px}
+:is(#studio,.hu) .plancard{margin-block:22px;border-color:#4b4768;padding:16px}
+:is(#studio,.hu) .plancard>div>p{font-size:14px;color:var(--fg);margin:10px 0 4px}
+:is(#studio,.hu) .plancard.busy{opacity:.7;pointer-events:none}
+:is(#studio,.hu) .part{display:flex;gap:9px;padding:10px 0;border-top:1px solid var(--line)}
+:is(#studio,.hu) .part:first-of-type{margin-top:12px}
+:is(#studio,.hu) .part p{margin:3px 0 0}
+:is(#studio,.hu) .plancard .primary{width:auto;margin:6px 6px 0 0;padding:7px 16px}
+:is(#studio,.hu) .plancard textarea{border:1px solid #494950;padding:8px;margin-top:10px;background:#1a1a20;border-radius:6px;width:100%;font-size:13px;resize:vertical}
+:is(#studio,.hu) .plancard details{margin-top:12px;font-size:12px;color:var(--dim)}
+:is(#studio,.hu) .planline{color:var(--lav);margin-top:4px}
+:is(#studio,.hu) .planline .log{margin:0}
+:is(#studio,.hu) .composer .makeplan{margin:0}
+:is(#studio,.hu) .plug small.amber{color:var(--gold)}
 :is(#studio,.hu) .bodypane>*{max-width:850px;margin-inline:auto}
 :is(#studio,.hu) .post+.post{margin-top:24px}
 :is(#studio,.hu) .post p,:is(#studio,.hu) pre,:is(#studio,.hu) .ask p{white-space:pre-wrap}
@@ -207,6 +234,9 @@ body:has(#studio) #notice:not(:empty){position:absolute;top:8px;left:20%;max-wid
  #studio .shell.menu .rail{display:flex;position:absolute;inset:0 auto 0 0;width:min(295px,86%);z-index:3}
 }
 @container(max-width:720px){
+ #studio .title{flex-wrap:wrap}
+ #studio .title h1{flex-basis:100%}
+ #studio .modepanel{left:0;right:auto}
  #studio .shell{grid-template-columns:minmax(0,1fr)}
  #studio .detail{display:none}
  #studio .showPlan{display:flex;color:var(--lav)}

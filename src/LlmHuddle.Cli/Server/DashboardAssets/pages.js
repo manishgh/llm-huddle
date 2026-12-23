@@ -46,7 +46,7 @@ async function homePage(version){
       const card=hu.box('info projectcard',hu.box('row',open,...agents.slice(0,8).map(id=>frameAvatar(id,info(id),true,info(id)?.displayName||agentName(id))),gear));
       const description=workspaceProjectItems.find(item=>item.projectId===p.projectId)?.description;if(description)card.append(node('p',description));
       for(const t of threads.slice(0,4)){
-        const state=t.needsApproval?'Needs your approval':t.questions.length?'Has a question':t.kind==='chat'?'':planningStateLabel(t.state);
+        const state=threadNote(t);
         card.append(append(hu.link('',fragment('project',t.projectId,'huddle',t.huddleId),'plug threadline'),frameIcon(t.kind==='chat'?'chat':'flow'),node('span',t.name,'grow'),hu.text(state,t.needsApproval||t.questions.length?'amber':'')));
       }
       if(threads.length>4)card.append(hu.link(threads.length-4+' more threads',projectHome(p.projectId),'link'));

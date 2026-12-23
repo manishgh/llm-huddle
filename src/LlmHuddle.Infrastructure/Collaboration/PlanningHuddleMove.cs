@@ -13,7 +13,7 @@ public sealed partial class PlanningHuddleStore
             RequireVisibleProject(db,tx,targetProjectId);
             var previous=Owner(db,tx,sourceProjectId,huddleId);Revision(previous,expectedRevision);RequireOpen(previous);
             if(previous.LastEventSequence!=expectedEventSequence)throw new InvalidOperationException("The huddle history changed; inspect it before moving.");
-            var moved=NewRevision(previous) with {ProjectId=targetProjectId,State=PlanningHuddleState.ChangesRequested,RequiresFreshApproval=true,
+            var moved=NewRevision(previous) with {ProjectId=targetProjectId,ParentId=null,State=PlanningHuddleState.ChangesRequested,RequiresFreshApproval=true,
                 OwnerFeedback="Project scope changed. Previous approvals are historical; every participant must accept this revision and the owner must manually approve it before work resumes.",
                 PlanningExpiresAtUtc=_clock.GetUtcNow().Add(_planningTtl),PlanningBudgetUsd=0,
                 ModelProfiles=new System.Collections.ObjectModel.ReadOnlyDictionary<string,string>(new Dictionary<string,string>())};

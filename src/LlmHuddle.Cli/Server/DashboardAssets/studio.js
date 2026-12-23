@@ -24,10 +24,15 @@ async function studioPage(version, projectId, huddleId) {
   const roomPath=(p,id)=>'/projects/'+encodeURIComponent(p)+'/huddles/'+encodeURIComponent(id);
   const roomLink=t=>fragment('project',t.projectId,'huddle',t.huddleId);
   const post=(path,data)=>api(path,{method:'POST',body:JSON.stringify(data)});
+  const everyThread=list=>[...list.threads,...(list.plans||[])];
+  const mode=workModeControl({changed:()=>refresh(true)});el('.title').append(mode.root);
+  const cards=planCards({post:(path,body)=>post(path,body),path:id=>roomPath(h.projectId,id),chatPath:()=>'/projects/'+encodeURIComponent(h.projectId)+'/chats/'+encodeURIComponent(h.huddleId),
+    name:id=>name(id),avatar:id=>avatar(id,true),icon:key=>icon(key),link:id=>roomLink({projectId:h.projectId,huddleId:id}),refresh:()=>refresh(true),
+    automatic:plan=>mode.mode?.approval==='auto'&&new Date(plan.createdAtUtc)>new Date(mode.mode.since),questions:id=>index.threads.flatMap(t=>t.questions).filter(q=>q.huddleId===id)});
   const tabTitles={Conversation:'Messages between you and the agents',Live:'What each agent is doing right now, step by step or in a terminal'};
   const tabs=[['Conversation','chat'],['Live','panes'],['Handoffs','flow'],['Plugins','plug'],['Knowledge','book'],['Git','git'],['Usage','costs']];
   let links=[], index, catalog=[], snapshot, deliveries=[], base, h, project, timer, tick=0, busy=false, again=false, loading=true, slow;
-  let tab='Conversation', filter='', replyId=null, lastPane='', lastPlan='', lastInbox='', lastRail='';
+  let tab='Conversation', filter='', replyId=null, lastPane='', lastPlan='', lastInbox='', lastRail='', seenTarget='';
   let startPanel, startProject;
   // The address #studio/<project>/general asks for General, also in a project that has no such thread yet.
   let askGeneral=huddleId==='general';if(askGeneral)huddleId=undefined;
@@ -40,6 +45,7 @@ async function studioPage(version, projectId, huddleId) {
   const isChat=()=>h?.kind==='chat';
   const chatAgent=id=>chatStatus.find(d=>d.agentId===id);
   const events=()=>snapshot?.events||[];
+  const openPlan=()=>snapshot?.plans?.find(p=>['Planning','ChangesRequested'].includes(p.huddle.state));
   const validTargets=e=>data(e).mentions||[];
   const avatar=(id,mini=false)=>frameAvatar(id,catalog.find(a=>a.agentId===id),mini,name(id));
   function drawer(mode=''){
@@ -58,7 +64,7 @@ async function studioPage(version, projectId, huddleId) {
   window.addEventListener('online',resume);
   const endLive=()=>{live?.dispose();live=null;pane.classList.remove('livepane')};
   planningRefreshCleanup=()=>{
-    studioOpen=null;clearTimeout(slow);endLive();rails.dispose();clearTimeout(timer);window.removeEventListener('keydown',keydown);window.removeEventListener('resize',resize);
+    studioOpen=null;clearTimeout(slow);endLive();rails.dispose();mode.dispose();clearTimeout(timer);window.removeEventListener('keydown',keydown);window.removeEventListener('resize',resize);
     window.removeEventListener('online',resume);document.removeEventListener('visibilitychange',resume);
   };
   for(const [title,key] of tabs){
@@ -71,17 +77,17 @@ async function studioPage(version, projectId, huddleId) {
     if(tab==='Usage')refresh(true);
   }
   function rail(){
-    const opening=h?null:index.threads.find(t=>t.huddleId===huddleId);
+    const opening=h?null:everyThread(index).find(t=>t.huddleId===huddleId);
     const settings=h&&!isChat()?roomLink(h)+'/settings':project?fragment('project',project.projectId):'#new-project';
     el('.main .settings').href=settings;
     el('.where').textContent=project?.name||'Local workspace';
     el('.where').href=project?projectHome(project.projectId):'#home';
-    el('.rev').textContent=isChat()?'Chat':h?'Revision '+h.revision:'Overview';
+    el('.rev').textContent=isChat()?'Thread':h?(h.parentId?'Plan · revision ':'Revision ')+h.revision:'Overview';
     el('.new').href=project?fragment('project',project.projectId,'start-huddle'):'#new-project';
     el('h1').textContent=h?h.title||threadExcerpt(h.goal,95)||'Project thread':huddleId?opening?.name||'':project?'General':'Bring your agents together';
     el('h1').title=h?.goal||'';
     const people=h?h.participants:opening?(opening.agentIds||[]).map(agentId=>({agentId})):catalog.filter(a=>!a.metered&&(a.registered||a.canLaunch)&&agentInProject(a,project?.projectId));
-    rails.update({project,huddleId,at:'',settings:project?fragment('project',project.projectId):null,plugin:key=>{switchTab('Plugins');el('[data-provider="'+key+'"]')?.scrollIntoView({block:'nearest'})},
+    rails.update({project,huddleId:h?.parentId||huddleId,at:'',settings:project?fragment('project',project.projectId):null,plugin:key=>{switchTab('Plugins');el('[data-provider="'+key+'"]')?.scrollIntoView({block:'nearest'})},
       roster:people.map(p=>{
         const id=p.agentId, info=catalog.find(a=>a.agentId===id), route=snapshot?.planningRoutes?.find(r=>r.agentId===id);
         const state=isChat()?chatAgent(id)||{status:'waiting-for-host',detail:''}:null;
@@ -97,7 +103,7 @@ async function studioPage(version, projectId, huddleId) {
   // One question to the project's General thread. Agents that are not in the project yet join it.
   function askCard(){
     const text=node('textarea');text.rows=3;text.maxLength=8000;text.placeholder='Ask anything about the project…';text.setAttribute('aria-label','Question');
-    const card=box('info',node('h2','Ask your agents'),node('p','The agents you choose answer straight away in the General thread of '+(project?.name||'this workspace')+'. They read files but change nothing.'),text);
+    const card=box('info',node('h2','Ask your agents'),node('p','The agents you choose answer straight away in the General thread of '+(project?.name||'this workspace')+'. They read files but change nothing. If you ask for work, they suggest a plan first.'),text);
     const checks=catalog.filter(a=>!a.metered&&TEAM_HOSTS.includes(teamAgent(a).host)&&agentInProject(a,project?.projectId)).map(a=>{
       const check=node('input');check.type='checkbox';check.value=a.agentId;check.checked=Boolean(a.registered||a.canLaunch);
       card.append(append(node('label',null,'option'),check,avatar(a.agentId,true),label(name(a.agentId),'grow'),small(a.computer?'On '+a.computer:a.canLaunch||a.registered?'':'Not installed')));
@@ -130,49 +136,14 @@ async function studioPage(version, projectId, huddleId) {
   function welcome(){
     if(startPanel&&startProject===project?.projectId)return startPanel;
     startProject=project?.projectId;
-    const choices=catalog.filter(a=>!a.metered&&agentInProject(a,project?.projectId));
-    const goal=node('textarea');goal.rows=3;goal.maxLength=8000;goal.placeholder='What should the team work on?';
-    goal.setAttribute('aria-label','Thread goal');
-    const card=box('info',node('h2','Start a planning thread'),node('p',project?'Plan in '+project.name+' with two to eight participants.':'Use this local workspace or create a project with a different folder.'),goal,
-      box('caption',label('Participants')));
-    const checks=choices.map(a=>{
-      const check=node('input');check.type='checkbox';check.value=a.agentId;
-      const available=a.registered?'Registered':a.canLaunch?'CLI installed · register to reply':'Setup needed';
-      card.append(append(node('label',null,'option'),check,avatar(a.agentId,true),label(name(a.agentId),'grow'),small(available)));
-      return check;
-    });
-    const status=small('','amber'), start=button('Create planning thread',startRoom,'primary');
-    let req, key;
-    function update(){
-      const count=checks.filter(c=>c.checked).length;
-      start.disabled=!goal.value.trim()||count<2||count>8;
-      status.textContent=count>8?'Select at most eight agents.':count<2?'Select at least two agents.':'';
-    }
-    async function startRoom(){
-      const seen=version;
-      const payload={goal:goal.value.trim(),agentIds:checks.filter(c=>c.checked).map(c=>c.value),requireManualApproval:true};
-      if(key!==JSON.stringify(payload)){key=JSON.stringify(payload);req=crypto.randomUUID()}
-      start.disabled=goal.disabled=true;checks.forEach(c=>c.disabled=true);
-      try{
-        const target=project||await post('/workspace-project',{});
-        if(!current(seen))return;
-        const result=await post('/projects/'+encodeURIComponent(target.projectId)+'/huddles',{...payload,requestId:req});
-        if(current(seen))location.hash=roomLink(result.huddle||result);
-      }catch(error){
-        goal.disabled=false;checks.forEach(c=>c.disabled=false);update();status.textContent=error.message;
-      }
-    }
-    goal.oninput=update;checks.forEach(c=>c.onchange=update);update();
-    append(card,node('p','Selected agents can plan once connected. This uses no metered API budget. Work requires your approval.'),status,
-      box('row',start,project?link('Project settings →',fragment('project',project.projectId)):link('Project setup →','#new-project')));
-    return startPanel=box('welcome',askCard(),card,box('flowitem',icon('flow'),box('grow',node('strong','Already have chats in Codex, Claude or Gemini?'),
+    return startPanel=box('welcome',askCard(),box('flowitem',icon('flow'),box('grow',node('strong','Already have chats in Codex, Claude or Gemini?'),
       small('Link them as one project. The originals stay as they are.')),link('Link chats','#link-sessions')));
   }
 
   // Who is in this chat. The owner can change it at any time.
   function chatPanel(){
     if(editing)return;
-    el('.plantitle').textContent='Agents in this chat';
+    el('.plantitle').textContent='Agents in this thread';
     const list=node('ol'),here=h.participants.map(p=>p.agentId);
     for(const id of here){
       const state=chatAgent(id)||{status:'waiting-for-host',detail:''};
@@ -180,7 +151,9 @@ async function studioPage(version, projectId, huddleId) {
         box('',label(name(id)),small(teamStatusLabel(state.status)+(state.detail&&!['Ready.','Answered.'].includes(state.detail)?' · '+state.detail:'')))));
     }
     const change=button('Change agents',edit,'log'),panel=box('',list);
-    if(!closed())panel.append(box('row',change,link('Start work →',fragment('project',h.projectId,'start-huddle'),'log')));
+    if(!closed())panel.append(box('row',change));
+    const latest=snapshot.plans?.at(-1);
+    if(latest)panel.append(box('row planline',icon('flow'),button('Plan · '+cards.state(latest)[0],()=>{if(tab!=='Conversation'||filter)switchTab('Conversation');cards.show(latest.huddle.huddleId)})));
     if(!h.isDefault)panel.append(trashButton(h.projectId,h.huddleId,h.title));
     function edit(){
       editing=true;const status=small('','amber'),requestId=crypto.randomUUID();
@@ -202,16 +175,16 @@ async function studioPage(version, projectId, huddleId) {
 
   function plan(){
     if(isChat()){chatPanel();return}
-    el('.plantitle').textContent='Execution plan';
+    el('.plantitle').textContent=h?'Execution plan':'How it works';
     const items=[];
     const step=(title,owner,status,detail)=>items.push({title,owner,status,detail});
     if(!h){
       step('Choose a project',project?.name||'Use this workspace or choose a folder',project?'done':'now');
       const count=catalog.filter(a=>a.registered||a.metered).length;
-      step('Connect agents',count+' available for planning',count>=2?'done':'pending');
-      step('Agree on roles','Each agent accepts the same revision','pending');
-      step('Review and approve','You decide when work can start','pending');
-      step('Track assignments','Progress, blockers and reviews','pending');
+      step('Add agents',count+' available',count?'done':'pending');
+      step('Ask or describe the work','They answer in the General thread','pending');
+      step('Agents make a plan','Everyone agrees on who does what','pending');
+      step('You approve','Results appear in the same thread','pending');
     }else{
       const accepted=h.participants.filter(p=>p.acceptedRevision===h.revision).length;
       step('Agree on the plan',accepted+' of '+h.participants.length+' accepted · v'+h.revision,h.allAccepted?'done':'now');
@@ -248,18 +221,19 @@ async function studioPage(version, projectId, huddleId) {
   }
 
   function inbox(){
-    const cards=[];
+    const list=[];
     const threads=[...index.threads].sort((a,b)=>Number(b.huddleId===huddleId)-Number(a.huddleId===huddleId));
     for(const t of threads){
-      const inRoom=t.huddleId===huddleId;
+      const inRoom=t.huddleId===(h?.parentId||huddleId);
       const title=small(projectName(t.projectId)+' / '+t.name);
-      if(t.needsApproval)cards.push(box('ask',title,node('h3','Approve revision '+t.revision+'?'),
-        node('p','All participants have accepted. Check the assignments and destinations before authorizing work.'),
-        link('Review plan',roomLink(t)+'/settings','primary')));
+      const waits=t.plan?(index.plans||[]).find(p=>p.parentId===t.huddleId&&p.needsApproval):null;
+      if(t.needsApproval)list.push(box('ask',title,node('h3',waits?'Approve the plan?':'Approve revision '+t.revision+'?'),
+        node('p',waits?threadExcerpt(waits.name,160):'All participants have accepted. Check the assignments and destinations before authorizing work.'),
+        waits&&inRoom?button('Show the plan',()=>{if(tab!=='Conversation'||filter)switchTab('Conversation');cards.show(waits.huddleId)},'primary'):link(waits?'Open the thread':'Review plan',roomLink(t)+(waits?'':'/settings'),'primary')));
       for(const e of t.questions){
         const card=box('ask',box('row',avatar(e.actorId,true),node('strong',name(e.actorId),'grow'),small('v'+t.revision)),
           small(projectName(t.projectId)+' / '+t.name),node('h3',e.message),node('p',data(e).proposedAction));
-        if(!inRoom){card.append(link('Open thread',roomLink(t),'primary'));cards.push(card);continue}
+        if(!inRoom){card.append(link('Open thread',roomLink(t),'primary'));list.push(card);continue}
         const note=node('textarea');note.placeholder='Write guidance…';note.maxLength=8000;note.hidden=true;note.setAttribute('aria-label','Guidance');
         const result=small('','amber'), submit=button('Send decision',resolve,'primary');
         let decision='', requestId=crypto.randomUUID();
@@ -273,15 +247,15 @@ async function studioPage(version, projectId, huddleId) {
         async function resolve(){
           submit.disabled=note.disabled=true;options.forEach(o=>o.disabled=true);
           try{
-            await post(base+'/checkpoints/'+encodeURIComponent(e.eventId)+'/resolve',{decision,requestId,note:decision==='guide'?note.value.trim():null});
+            await post(roomPath(t.projectId,e.huddleId||t.huddleId)+'/checkpoints/'+encodeURIComponent(e.eventId)+'/resolve',{decision,requestId,note:decision==='guide'?note.value.trim():null});
             card.replaceChildren(small('Decision recorded','good'));refresh(true);
           }catch(error){result.textContent=error.message;submit.disabled=note.disabled=false;options.forEach(o=>o.disabled=false)}
         }
-        note.oninput=update;update();append(card,note,submit,result);cards.push(card);
+        note.oninput=update;update();append(card,note,submit,result);list.push(card);
       }
     }
-    el('.total').textContent=cards.length;
-    el('.questions').replaceChildren(...(cards.length?cards:[box('ask',small('No outstanding decisions.'))]));
+    el('.total').textContent=list.length;
+    el('.questions').replaceChildren(...(list.length?list:[box('ask',small('No outstanding decisions.'))]));
   }
 
   function receipt(e,id){
@@ -315,6 +289,7 @@ async function studioPage(version, projectId, huddleId) {
   }
   function conversation(){
     const rows=[];
+    if(h.parentId)rows.push(box('row filterline',label('All details of one plan'),link('← Back to the thread',roomLink({projectId:h.projectId,huddleId:h.parentId}))));
     if(filter)rows.push(box('row filterline',label('Messages with '+name(filter)),button('Show all',()=>switchTab('Conversation'))));
     const owner=()=>label(studioOwner.slice(0,1).toUpperCase(),'unit portrait');
     const config=roomLink(h)+'/settings';
@@ -329,13 +304,15 @@ async function studioPage(version, projectId, huddleId) {
       const d=data(e), targets=validTargets(e);
       if(filter&&e.actorId!==filter&&!targets.includes(filter)&&d.recipient!==filter)continue;
       if(e.kind==='handoff.receipt'&&!e.message)continue;
+      const plan=e.kind==='plan.started'&&snapshot.plans?.find(p=>p.huddle.huddleId===d.planId);
+      if(plan){rows.push(cards.draw(plan,e));continue}
       const isOwner=e.actorKind==='Owner', system=e.actorKind==='System';
       const who=isOwner?'You':system?'Huddle':name(e.actorId);
       const headings={'work.approved':'Work authorized','plan.accepted':'Plan accepted','plan.role_proposed':'Proposed a role',
         'work.checkpoint_requested':'Needs your decision','work.checkpoint_resolved':'Decision · '+d.decision,
         'work.review':'Review · '+d.verdict,'work.native_reply':'Native reply','handoff.receipt':'Answer',
         'blackboard.published':'Knowledge · '+d.key+' · v'+d.version,'huddle.created':'Goal','work.progress':d.stepStatus||'Progress'};
-      if(isChat())Object.assign(headings,{'huddle.created':'Chat started','chat.participants_changed':'Agents changed','work.native_reply':''});
+      if(isChat())Object.assign(headings,{'huddle.created':'Chat started','chat.participants_changed':'Agents changed','work.native_reply':d.planId?'Result of the plan':'','plan.started':'Plan'});
       const text=e.kind==='chat.participants_changed'?(d.agents||[]).map(name).join(', '):isChat()&&e.kind==='huddle.created'?'':e.kind==='huddle.created'?d.goal||h.goal:e.message||d.roles?.find(p=>p.agentId===e.actorId)?.contribution||'';
       const time=node('time',new Date(e.createdAtUtc).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'}));time.title=date(e.createdAtUtc);
       const head=box('row posthead',label(who));
@@ -535,7 +512,13 @@ async function studioPage(version, projectId, huddleId) {
     return rows.concat((b.notices||[]).map(n=>small(n,'amber')));
   }
 
-  function draftChanged(){messageId=crypto.randomUUID();send.disabled=sending||!input.value.trim()||closed()}
+  // An empty message means: do what we just talked about.
+  function planButton(){
+    const b=el('.makeplan'),open=openPlan(),talked=events().some(e=>e.kind==='owner.message');
+    b.hidden=!isChat();b.disabled=sending||closed()||Boolean(open)||!input.value.trim()&&!talked;
+    b.title=open?'This thread already has an open plan. Approve it, change it or drop it first.':'The agents agree on who does what. '+(mode.mode?.approval==='auto'?'Then the work starts.':'You approve before any file changes.');
+  }
+  function draftChanged(){messageId=crypto.randomUUID();send.disabled=sending||!input.value.trim()||closed();planButton()}
   function setReply(e){
     replyId=e?.eventId||null;
     const bar=el('.reply');bar.hidden=!e;bar.replaceChildren();
@@ -558,6 +541,18 @@ async function studioPage(version, projectId, huddleId) {
   }
   input.oninput=draftChanged;to.onchange=()=>setReply(null);
   input.onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();send.click()}};
+  el('.makeplan').onclick=async()=>{
+    if(sending||!isChat()||closed())return;
+    const seen=version;sending=input.disabled=to.disabled=send.disabled=true;planButton();feedback.textContent='';
+    try{
+      const goal=input.value.trim()||'Carry out what was just agreed in this conversation.';
+      await post('/projects/'+encodeURIComponent(h.projectId)+'/chats/'+encodeURIComponent(h.huddleId)+'/plans',{goal,agentIds:to.value==='all'?null:[to.value],requestId:messageId});
+      if(!current(seen))return;
+      input.value='';setReply(null);follow=true;filter='';lastPane='';
+      if(tab==='Conversation')refresh(true);else{sending=false;switchTab('Conversation');refresh(true)}
+    }catch(error){if(current(seen))feedback.textContent=error.message}
+    finally{if(current(seen)){sending=input.disabled=to.disabled=false;send.disabled=!input.value.trim();planButton()}}
+  };
   send.onclick=async()=>{
     if(sending||!h||closed()||!input.value.trim())return;
     const seen=version;
@@ -574,7 +569,7 @@ async function studioPage(version, projectId, huddleId) {
   };
   pane.onscroll=()=>{follow=pane.scrollHeight-pane.scrollTop-pane.clientHeight<50};
   function render(){
-    const roster=JSON.stringify([h?.participants.map(p=>p.agentId),chatStatus,h?.huddleId,h?.title,h?.revision,h?.leaderAgentId,catalog,links,snapshot?.planningRoutes,index.plugins,index.projects,index.threads.map(t=>[t.huddleId,t.name,t.state]),filter]);
+    const roster=JSON.stringify([h?.participants.map(p=>p.agentId),chatStatus,h?.huddleId,h?.title,h?.revision,h?.leaderAgentId,catalog,links,snapshot?.planningRoutes,index.plugins,index.projects,index.threads.map(t=>[t.huddleId,t.name,threadNote(t)]),filter]);
     if(lastRail!==roster){
       rail();lastRail=roster;
       const people=h?h.participants.map(p=>p.agentId).join():'';
@@ -582,11 +577,12 @@ async function studioPage(version, projectId, huddleId) {
         const chosen=to.value;to.dataset.people=people;to.replaceChildren(new Option('All agents','all'));
         for(const p of h.participants)to.add(new Option(name(p.agentId),p.agentId));
         to.value=h.participants.some(p=>p.agentId===chosen)?chosen:'all';
-        input.placeholder=isChat()?'Ask everyone, or @mention an agent…':'Message the team or @mention an agent…';
+        input.placeholder=isChat()?'Ask a question, or describe work to be done…':'Message the team or @mention an agent…';
         draftChanged();
       }
     }
-    const planKey=JSON.stringify([chatStatus,h?.lastEventSequence,h?.state,project?.projectId,catalog]);
+    planButton();
+    const planKey=JSON.stringify([snapshot?.plans?.at(-1),chatStatus,h?.lastEventSequence,h?.state,project?.projectId,catalog]);
     if(lastPlan!==planKey){plan();lastPlan=planKey}
     const inboxKey=JSON.stringify(index.threads.filter(t=>t.needsApproval||t.questions.length).map(t=>[t.huddleId,t.revision,t.needsApproval,t.questions]).sort(([a],[b])=>a.localeCompare(b)));
     if(lastInbox!==inboxKey){inbox();lastInbox=inboxKey}
@@ -595,7 +591,7 @@ async function studioPage(version, projectId, huddleId) {
     if(tab==='Live'&&h){livePane();return}
     endLive();
     const signature=JSON.stringify([tab,filter,h?.huddleId,tab==='Plugins'?index.plugins:tab==='Git'?null:!h?project?.projectId:
-      tab==='Usage'?[snapshot.budget,usage]:tab==='Knowledge'?snapshot.blackboard:[h.lastEventSequence,h.state,snapshot.planningRoutes,deliveries,chatStatus]]);
+      tab==='Usage'?[snapshot.budget,usage]:tab==='Knowledge'?snapshot.blackboard:[h.lastEventSequence,h.state,snapshot.planningRoutes,deliveries,chatStatus,snapshot.plans,mode.mode,snapshot.plans?.length&&index.threads.flatMap(t=>t.questions).map(q=>q.eventId)]]);
     if(lastPane===signature)return;
     const scroll=lastPane?pane.scrollTop:0;
     let rows;
@@ -613,7 +609,9 @@ async function studioPage(version, projectId, huddleId) {
       Usage:'The tokens each agent used appear here once a thread starts.'
     })[tab]),button('Start planning',()=>switchTab('Conversation'),'log'))];
     else rows=tab==='Conversation'?conversation():tab==='Handoffs'?handoffs():tab==='Knowledge'?knowledge():[...tokenUse(),...(isChat()||!snapshot.budget.limitUsd&&!snapshot.budget.calls?[]:costs())];
+    const writing=document.activeElement;
     pane.replaceChildren(...rows);
+    if(writing&&writing!==document.activeElement&&pane.contains?.(writing))writing.focus();
     pane.scrollTop=tab==='Conversation'&&follow&&h?pane.scrollHeight:scroll;
     lastPane=signature;
   }
@@ -626,11 +624,12 @@ async function studioPage(version, projectId, huddleId) {
     version=++routeVersion;projectId=nextProject;huddleId=nextThread;
     clearTimeout(timer);endLive();
     loading=true;busy=again=sending=editing=input.disabled=to.disabled=false;
-    snapshot=h=base=startPanel=undefined;deliveries=[];chatStatus=[];usage=null;
+    snapshot=h=base=startPanel=undefined;deliveries=[];chatStatus=[];usage=null;seenTarget='';cards.clear();
     tab='Conversation';filter=lastPane=lastPlan=lastInbox=lastRail='';follow=true;
     feedback.textContent='';input.value='';delete to.dataset.people;to.value='all';setReply(null);drawer();rails.blur();
     project=index?.projects.find(p=>p.projectId===projectId);
     if(project)rail();
+    mode.load(projectId);
     // The new thread normally replaces the old one at once. Never leave the old one under the new title.
     clearTimeout(slow);slow=setTimeout(()=>{if(loading){pane.replaceChildren();el('.steps').replaceChildren()}},400);
     refresh(true);
@@ -656,15 +655,16 @@ async function studioPage(version, projectId, huddleId) {
         if(t){huddleId=t.huddleId;history.replaceState(null,'',roomLink(t))}
         else if(!next.projects.some(p=>p.projectId===projectId)){location.replace('#home');return}
       }
-      const target=next.threads.find(t=>t.huddleId===huddleId&&t.projectId===projectId);
+      const target=everyThread(next).find(t=>t.huddleId===huddleId&&t.projectId===projectId);
       if(huddleId&&!target){location.replace('#studio');return}
       const path=target&&roomPath(projectId,huddleId);
-      const full=force||tick%4===0||target?.updatedAtUtc!==h?.updatedAtUtc||target?.lastEventSequence>h?.lastEventSequence||target?.state!==h?.state;
+      const targetKey=JSON.stringify([target?.huddleId,target?.updatedAtUtc,target?.lastEventSequence,target?.state,target?.plan]),full=force||tick%4===0||targetKey!==seenTarget;
       const chat=target?.kind==='chat';
       const [people,value,historyData,statusData,used]=await Promise.all([
         !catalog.length||tick%10===0?api('/planning-participants'):null,
         path&&full?api(path):null,path&&(full||chat)?api(path+'/deliveries'):null,chat?api(path+'/destinations'):null,
-        path&&tab==='Usage'?api(path+'/usage').catch(()=>null):null
+        path&&tab==='Usage'?api(path+'/usage').catch(()=>null):null,
+        projectId&&(tick%10===0||!mode.mode)?mode.load(projectId):null
       ]);
       if(!current(seen))return;
       for(const p of accounts.items){
@@ -676,7 +676,8 @@ async function studioPage(version, projectId, huddleId) {
       }
       links=accounts.items;
       index=next;catalog=people?.items||catalog;Object.assign(frameData,{index,links,catalog});
-     snapshot=value||snapshot;deliveries=historyData?.items||deliveries;chatStatus=statusData?.items||[];usage=used;
+      if(value)seenTarget=targetKey;
+      snapshot=value||snapshot;deliveries=historyData?.items||deliveries;chatStatus=statusData?.items||[];usage=used;
       h=snapshot?.huddle;base=path;project=index.projects.find(p=>p.projectId===projectId)||index.projects[0];
       loading=false;render();tick++;
       el('.live').classList.remove('amber');

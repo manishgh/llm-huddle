@@ -195,7 +195,7 @@ public sealed class RemoteComputerTests : IDisposable
 
         var calls = Calls.Split("tool=", StringSplitOptions.RemoveEmptyEntries).ToDictionary(c => c.Split('\n')[0]);
         Assert.Contains("Build the form", calls["claude"]);
-        Assert.Contains("You cannot call Huddle's tools", calls["claude"]);
+        Assert.Contains("You need no Huddle tools", calls["claude"]);
         Assert.Contains("token=\n", calls["claude"]);
         Assert.Contains("huddle_plan_read", calls["codex"]);
         Assert.DoesNotContain("token=\n", calls["codex"]);

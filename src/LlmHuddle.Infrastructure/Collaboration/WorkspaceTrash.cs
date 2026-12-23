@@ -31,7 +31,7 @@ public sealed partial class PlanningHuddleStore
     public void MoveToTrash(string owner, string project, string projectTitle, string? thread) => Transaction((db, tx) =>
     {
         RequireVisibleProject(db, tx, project);
-        var threads = thread is null ? All(db, tx).Where(h => h.ProjectId == project).ToArray() : [Owner(db, tx, project, thread)];
+        var threads = thread is null ? All(db, tx).Where(h => h.ProjectId == project).ToArray() : WithPlans(db, tx, Owner(db, tx, project, thread));
         var now = _clock.GetUtcNow();
         foreach (var huddle in threads)
         {

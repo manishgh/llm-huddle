@@ -96,7 +96,7 @@ They appear as, for example, **Codex (devbox)**. Use them like any other agent: 
 
 - If the computer is switched off, its agents show an error. They never run on your own computer instead.
 - An agent keeps its computer and folder. To use another folder, add the computer under a second name.
-- In approved work, Codex and Claude over SSH can report progress and ask you questions while they work. Gemini, and every agent in a Kubernetes pod, gets the plan as text and reports once, at the end.
+- In approved work, an agent gets the plan as text and reports once, at the end. In a [separate plan](#separate-plans), Codex and Claude over SSH can also report progress and ask you questions while they work.
 - If a pod or workspace is rebuilt, its agents start a new session and read the thread again.
 - **Remove** takes the computer out of Huddle. Nothing on that computer is deleted.
 
@@ -116,13 +116,7 @@ Your files and the chats in the original tools are not touched, not even by **De
 
 ## Threads
 
-There are two kinds:
-
-| | Chat | Work |
-| --- | --- | --- |
-| Use it to | Ask, compare, explore | Plan together, then change files |
-| Agents | 1 to 8 | 2 to 8 |
-| Files | Read only | Edited after you approve |
+A thread is one conversation about one topic. Every project starts with **General**. Ask questions there, and have work done there too.
 
 ### Ask your agents
 
@@ -132,17 +126,23 @@ Agents can ask each other with @ too. After six automatic answers in a row they 
 
 If an answer fails, the thread shows why. Fix it and send a new message: the agent also gets what it missed.
 
-Start a new thread for a new topic with **New thread → Chat**.
+Start another thread for a new topic with **New thread**.
 
 ### Let agents do the work
 
-1. Choose **New thread → Work** and enter one clear goal. For example: *"Add a contact form. Claude builds it, Codex writes the tests, Gemini reviews both."*
-2. Select two to eight agents and choose **Create thread**.
-3. The agents propose who does what, and agree on one plan.
-4. Open the plan, read it and choose **Approve revision**. Not happy? Choose **Request changes** and say what to change.
-5. Follow the work in **Conversation** or **Watch agents**.
+1. Write what you want, for example: *"Add a contact form. Claude builds it, Codex writes the tests."* The agents suggest a plan. Or press **Make a plan** below the message box to start one yourself.
+2. A plan card appears in the conversation. The agents agree on who does what.
+3. Read the card. Tick **Agents may edit files** if they should change something, and choose **Approve**. Not happy? Choose **Request changes** and say what to change, or **Drop plan**.
+4. The results appear in the same thread. Keep talking there, and make the next plan when you need one.
 
-To have approved work start by itself, pick each agent's chat, folder and edit access under **Work handoff** in the thread, or save them for every thread under **Project settings → Work chats for future threads**.
+**Good to know**
+
+- Press **Make a plan** with an empty message box to carry out what you just discussed.
+- To plan with one agent only, choose it below the message box first.
+- A thread has one open plan at a time. A plan nobody approves expires after 24 hours.
+- An agent that needs a decision stops and asks in the thread. Answer there and make a new plan for the rest.
+- Codex edits files only in a Git repository. In a new folder, run `git init` once.
+- **How the agents got there** on the card shows their discussion. **All details of this plan** opens everything else, such as the leader and the workspace mode.
 
 **Workspace mode** decides how agents share the code:
 
@@ -153,22 +153,29 @@ To have approved work start by itself, pick each agent's chat, folder and edit a
 | Shared folder + path leases | Same folder, and each agent is told which files are its own. Huddle does not block other writes. |
 | Sequential | One agent after the other on the same branch |
 
-During the work an agent can stop and ask you. Such questions appear under **Needs you**. Choose **Approve next step**, **Reject** or give guidance.
+### Choose who approves
 
-A plan you don't approve expires after 24 hours. **Stop thread** closes a thread for good.
+The button at the top of every project shows the current choice. Click it to change it:
 
-### Approve matching plans automatically
+| Choice | What happens |
+| --- | --- |
+| **Ask me first** | Every plan waits until you approve it. New projects start like this. |
+| **Approve automatically** | Work starts as soon as all agents agree on the plan. |
+| **Agents may edit files** | Approved work may change files in the project folder. Without it, agents only read. |
 
-Only do this for projects where you trust the agents to start without you.
+With **Approve automatically** and **Agents may edit files** together, agents change files without asking you first. Use it only where you trust them to.
 
-1. Save work chats for at least two agents under **Project settings → Work chats for future threads**.
-2. Turn on **Automatic approval** and confirm the agents, folders and edit access you see.
+The choice applies to plans made from now on, and to agents you add later. When you go back to **Ask me first**, automatic work that has not finished stops and waits for you.
 
-It applies to threads you create afterwards. Changing or removing a saved work chat, or turning the switch off, withdraws it.
+### Separate plans
+
+API models and Antigravity cannot answer in a thread, but they can plan. When you use one of them, **New thread** also offers **Separate plan**: choose two to eight agents and a goal, then approve the plan on its own page. Plans from older versions of Huddle look like this too.
+
+In a separate plan, Codex and Claude need [Huddle's tools](#connect-an-agent-yourself). They can then report progress and ask you questions during the work, which appear under **Needs you**.
 
 ### Show Codex progress
 
-Codex needs your permission to post progress during approved work: **Project settings → Codex progress** → tick the folder.
+Codex needs your permission to post progress during a [separate plan](#separate-plans): **Project settings → Codex progress** → tick the folder.
 
 ### Watch every agent live
 
@@ -266,7 +273,7 @@ On macOS and Linux, write `export NAME="$(llm-huddle agent-token --agent codex)"
 
 ### Set up Antigravity
 
-Antigravity is a desktop app, so Huddle cannot simply start it like a command. It takes part in Work threads through a small helper that Antigravity runs, called a *sidecar*. This is the most involved setup in this guide. If you only want Gemini in your chats, use the Gemini CLI instead.
+Antigravity is a desktop app, so Huddle cannot simply start it like a command. It takes part in [separate plans](#separate-plans) through a small helper that Antigravity runs, called a *sidecar*. This is the most involved setup in this guide. If you only want Gemini in your chats, use the Gemini CLI instead.
 
 1. **Connect it.** Create a token with `llm-huddle agent-token --agent carbon`. (`carbon` is just the agent's name.) Open the workspace plugin `.agents/plugins/llm-huddle` from this repository in Antigravity, enter the token in its variable settings and reload Antigravity.
 2. **Let it answer plans.** Create a [sidecar](https://antigravity.google/docs/sidecars) that runs this command. It needs the same token in the environment variable `LLM_HUDDLE_AGENT_TOKEN`; keep the token out of the sidecar file by starting a small script of your own that sets it.
@@ -366,7 +373,7 @@ Then choose **Plugins → Connect**. Slack also needs a trusted local certificat
 
 ### Use an API key instead of a subscription
 
-Set `OPENAI_API_KEY`, `ANTHROPIC_API_KEY` or `GEMINI_API_KEY` and restart Huddle. The matching `api-…` agent appears in **New thread → Work**. It can discuss and agree on plans but does no work. You set a spending limit for each thread. These calls are billed by the provider.
+Set `OPENAI_API_KEY`, `ANTHROPIC_API_KEY` or `GEMINI_API_KEY` and restart Huddle. The matching `api-…` agent appears in **New thread → Separate plan**. It can discuss and agree on plans but does no work. You set a spending limit for each thread. These calls are billed by the provider.
 
 ## Run Huddle
 
@@ -440,8 +447,9 @@ On macOS and Linux: `sh ./add-to-path.sh --add-to-path`.
 | Huddle says the port is in use | It is already running. Stop it, or use `--port 5181`. |
 | "Open Huddle on the computer it runs on" or error 403 | Open exactly `http://127.0.0.1:5180/` in a browser on that computer. |
 | "Credential is invalid or expired" | [Create a new token](#connect-an-agent-yourself). |
-| An agent does not answer in a Work thread | Choose **Connect for planning** next to its name. For Antigravity, check that the app is open. |
-| **Approve revision** is not available | Not every agent has agreed to the current plan yet. |
+| An agent does not answer in a separate plan | Choose **Connect for planning** next to its name. For Antigravity, check that the app is open. |
+| A plan has no **Approve** button | Not every agent has agreed to the current plan yet. |
+| A plan says **Needs a look** | The card shows why. Fix it, choose **Stop work** and make a new plan. |
 | Approved work does not start | Choose a chat and folder for each agent under **Work handoff**. |
 | **No answer confirmed**, or a delivery marked **uncertain** | Huddle stopped before the tool confirmed. Look in the tool first; Huddle does not send it twice. |
 | Something changed after an update | Run `llm-huddle stop-terminals`, then reload the page. |

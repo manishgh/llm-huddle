@@ -57,6 +57,14 @@ function mainThread(index,projectId){
   return own.find(t=>t.isDefault)||own.find(t=>!['Stopped','Expired'].includes(t.state));
 }
 
+/** What a list says next to a thread. A chat only speaks up when one of its plans does. */
+function threadNote(t){
+  if(t.questions?.length)return 'Has a question';
+  if(t.needsApproval)return 'Waiting for you';
+  if(t.kind!=='chat')return planningStateLabel(t.state);
+  return ['Planning','ChangesRequested'].includes(t.plan?.state)?'Planning':'';
+}
+
 /** One sidebar. <page> says what is open: {project, huddleId, at, count, roster, settings, plugin}. */
 function createRail(openMenu=()=>{}){
   const root=$('rail-template').content.firstElementChild.cloneNode(true),el=selector=>root.querySelector(selector);
@@ -98,7 +106,7 @@ function createRail(openMenu=()=>{}){
     const rooms=own.slice(0,12).map(t=>{
       const a=link(fragment('project',t.projectId,'huddle',t.huddleId),'plug thread',t.kind==='chat'?'chat':'flow',t.name);
       if(t.huddleId===huddleId)a.setAttribute('aria-current','page');
-      return append(a,small(t.kind==='chat'?'':planningStateLabel(t.state)));
+      const note=threadNote(t);return append(a,small(note,note==='Waiting for you'||note==='Has a question'?'amber':''));
     });
     // General exists from the first question on. Until then its row opens the page that asks it.
     if(project&&frameData.index&&!own.some(t=>t.isDefault)){
@@ -152,7 +160,7 @@ function frameRender(){
       note:a.computer?'On '+a.computer:a.canLaunch?'Installed':'Registered'}));
   const page={project,huddleId:part==='huddle'?huddleId:null,at,roster,settings:project?fragment('project',projectId):null,
     plugin:()=>{const target=project||index?.projects[0];frameStartTab=target?'Plugins':null;location.hash=target?projectHome(target.projectId):'#new-project'}};
-  const signature=JSON.stringify([area,projectId,part,huddleId,at,roster,index?.projects,index?.plugins,frameData.links,index?.threads.map(t=>[t.huddleId,t.name,t.state])]);
+  const signature=JSON.stringify([area,projectId,part,huddleId,at,roster,index?.projects,index?.plugins,frameData.links,index?.threads.map(t=>[t.huddleId,t.name,threadNote(t)])]);
   if(signature===frameShown)return;
   frameShown=signature;frameRail.update(page);
 }

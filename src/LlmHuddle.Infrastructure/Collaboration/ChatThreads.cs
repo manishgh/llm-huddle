@@ -64,7 +64,7 @@ public sealed partial class PlanningHuddleStore
     {
         var target = FindChatTarget(conversation, agentId, claimedThrough);
         if (target is null || ChatTurnHeld(conversation, agentId, claimedThrough)) return null;
-        var messages = conversation.Events.Where(e => e.Sequence > readThrough && !Wrote(e, agentId) && IsChatMessage(e)).ToArray();
+        var messages = conversation.Events.Where(e => e.Sequence > readThrough && (!Wrote(e, agentId) || FromPlan(e)) && IsChatMessage(e)).ToArray();
         return new(target.Sequence, conversation.Events[^1].Sequence, messages);
     }
 
@@ -74,7 +74,7 @@ public sealed partial class PlanningHuddleStore
         if (FindChatTarget(conversation, agentId, claimedThrough) is not { } target) return false;
         var ownerSpoke = conversation.Events.LastOrDefault(e => e.ActorKind == PlanningActorKind.Owner)?.Sequence ?? 0;
         return target.Sequence > ownerSpoke &&
-            conversation.Events.Count(e => Wrote(e, agentId) && e.Kind == "work.native_reply" && e.Sequence > ownerSpoke) > AutomaticTurnLimit;
+            conversation.Events.Count(e => Wrote(e, agentId) && e.Kind == "work.native_reply" && !FromPlan(e) && e.Sequence > ownerSpoke) > AutomaticTurnLimit;
     }
 
     private static PlanningHuddleEvent? FindChatTarget(PlanningHuddleConversation conversation, string agentId, long claimedThrough) =>
@@ -83,7 +83,7 @@ public sealed partial class PlanningHuddleStore
         conversation.Events.LastOrDefault(e => e.Sequence > claimedThrough && IsChatMessage(e) && !Wrote(e, agentId) && EventMentionsAgent(e.DataJson, agentId));
 
     private static bool IsChatMessage(PlanningHuddleEvent e) =>
-        e.Kind is "owner.message" or "planning.discussion" or "work.native_reply" && !string.IsNullOrEmpty(e.Message);
+        e.Kind is "owner.message" or "planning.discussion" or "work.native_reply" or "plan.started" && !string.IsNullOrEmpty(e.Message);
     private static bool Wrote(PlanningHuddleEvent e, string agentId) => e.ActorKind == PlanningActorKind.Agent && e.ActorId == agentId;
 
     /// <summary>Leaves out messages the owner addressed to other agents, and the answers to them, so that only the chosen agents respond.</summary>

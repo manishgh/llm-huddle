@@ -51,6 +51,12 @@ const agentInProject=(agent,projectId)=>!agent.computer||Boolean(projectId&&agen
 const frameData={index:null,links:[],catalog:[],team:{}};
 let frameStartTab=null;
 
+/** The thread a project opens in: General, otherwise its latest open thread. */
+function mainThread(index,projectId){
+  const own=index.threads.filter(t=>t.projectId===projectId);
+  return own.find(t=>t.isDefault)||own.find(t=>!['Stopped','Expired'].includes(t.state));
+}
+
 /** One sidebar. <page> says what is open: {project, huddleId, at, count, roster, settings, plugin}. */
 function createRail(openMenu=()=>{}){
   const root=$('rail-template').content.firstElementChild.cloneNode(true),el=selector=>root.querySelector(selector);

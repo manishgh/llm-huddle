@@ -46,6 +46,7 @@ jobs:
       - run: node tests/interop/live_view_ui_smoke.cjs
       - run: node tests/interop/native_projects_ui_smoke.cjs
       - run: node tests/interop/remote_computers_ui_smoke.cjs
+      - run: node tests/interop/thread_switch_ui_smoke.cjs
       - run: python tests/contract/editions.py dotnet
       - run: python tests/contract/editions.py dotnet python
       - run: python tests/contract/editions.py python dotnet

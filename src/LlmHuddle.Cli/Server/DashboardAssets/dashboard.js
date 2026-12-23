@@ -239,15 +239,18 @@ async function conversationPage(projectId,invitationId,eventId,version) {
 let after=0,found=false;async function load(){const result=await api('/conversations/'+encodeURIComponent(invitationId)+'/events?afterSequence='+after+'&limit=40');if(version!==routeVersion)return;result.items.forEach(e=>{timeline.append(eventCard(e,projectId,invitationId));if(e.eventId===eventId)found=true});if(!result.items.length&&after===0)empty(timeline,'No events recorded yet.');after=result.nextAfter??null;if(eventId&&!found&&after!==null){await load();return}if(eventId&&found)document.getElementById('event-'+eventId)?.scrollIntoView();if(after!==null){const more=node('button','More events');more.onclick=()=>{more.remove();load().catch(e=>notice(e.message))};timeline.append(more)}}await load()}
 function trashPath(action,project,thread){return '/trash/'+action+'/'+encodeURIComponent(project)+(thread?'/'+encodeURIComponent(thread):'')}
 async function refreshAfterTrash(project){
-  workspaceProjectEpoch++;workspaceThreadLists.delete(project);
+  workspaceThreadLists.delete(project);
   await workspaceRefreshProjects(true);
   if(workspaceProjectItems.some(p=>p.projectId===project))await workspaceRefreshThreads(project);
 }
 function trashButton(project,thread,title){
-  const kind=thread?'thread':'project',button=node('button','Move '+kind+' to Trash');button.type='button';
+  const kind=thread?'thread':'project',label='Move '+kind+' to Trash',button=node('button',label);button.type='button';
+  button.title='Work on "'+title+'" stops. You can restore it from Trash. Files and original chats stay in place.';
+  // The second click confirms. The browser's own question does not appear in every app that can show this page.
+  let asked=false;
+  button.onblur=()=>{asked=false;button.textContent=label};
   button.onclick=async()=>{
-    const scope=thread?'this thread':'this project and its threads';
-    if(!window.confirm('Move '+scope+' to Trash?\n\n'+title+'\n\nFuture work stops. You can restore the history later. Project files and native chats stay in place.'))return;
+    if(!asked){asked=true;button.textContent='Click again to move to Trash';return}
     button.disabled=true;
     try{await api(trashPath('move',project,thread),{method:'POST'});location.hash=thread?fragment('project',project):'#trash';await refreshAfterTrash(project)}
     catch(error){notice(error.message);button.disabled=false}
@@ -268,12 +271,22 @@ async function trashPage(version){
     append(row,label,restore);view.append(row);
   }
 }
-async function renderRoute(clearNotice=true){if(!workspaceOpen)return;workspaceClearProjectListUpdater();planningRefreshCleanup();managedPaneCleanup();const version=++routeVersion;if(clearNotice)notice('');view.replaceChildren();try{const parts=location.hash.slice(1).split('/').map(decodeURIComponent);
+/** The project and thread that the thread page shows for this address, or null for every other page. */
+function threadRoute(){
+  let parts;try{parts=location.hash.slice(1).split('/').map(decodeURIComponent)}catch{return null}
+  if(!studioEnabled)return null;
+  if(!parts[0]||parts[0]==='studio')return [parts[1],parts[2]];
+  return parts[0]==='project'&&parts[2]==='huddle'&&parts[3]&&!parts[4]?[parts[1],parts[3]]:null;
+}
+async function renderRoute(clearNotice=true){if(!workspaceOpen)return;
+// From thread to thread only the content changes, so the page stays.
+const thread=threadRoute();if(thread&&studioOpen){if(clearNotice)notice('');studioOpen(...thread);return}
+workspaceClearProjectListUpdater();planningRefreshCleanup();managedPaneCleanup();const version=++routeVersion;if(clearNotice)notice('');view.replaceChildren();try{const parts=location.hash.slice(1).split('/').map(decodeURIComponent);
 $('studio-link').hidden=!(studioEnabled&&parts[0]==='project'&&parts[2]==='huddle'&&parts[3]);if(!$('studio-link').hidden)$('studio-link').href=fragment('project',parts[1],'huddle',parts[3]);
 $('nav-start-huddle').href=parts[0]==='project'&&parts[1]?fragment('project',parts[1],'start-huddle'):'#start-huddle';
 const selected=parts[0]==='project'&&parts[1]?fragment('project',parts[1]):parts[0]==='new-project'?'#new-project':parts[0]==='start-huddle'?'#start-huddle':parts[0]==='connect-chats'?'#connect-chats':parts[0]==='sessions'?'#sessions':parts[0]==='inbox'?'#inbox':parts[0]==='trash'?'#trash':'#home';
 for(const link of $('workspace').querySelectorAll('aside a.nav-link')){
   if(link.getAttribute('href')===selected)link.setAttribute('aria-current','page');else link.removeAttribute('aria-current');
-}workspaceUpdateSidebar();if(studioEnabled)frameOpen(!parts[0]||parts[0]==='studio'||parts[0]==='project'&&parts[2]==='huddle'&&parts[3]&&!parts[4]);if(studioEnabled && (!parts[0] || parts[0]==='studio'))await studioPage(version,parts[1],parts[2]);else if(parts[0]==='project'&&parts[1]){if(parts[2]==='start-huddle')await startPlanningHuddlePage(parts[1],version);else if(parts[2]==='huddle'&&parts[3]&&['work','update'].includes(parts[4])&&parts[5])await planningHuddlePage(parts[1],parts[3],version,parts[5],parts[4]==='update');else if(parts[2]==='huddle'&&parts[3]&&studioEnabled&&!parts[4])await studioPage(version,parts[1],parts[3]);else if(parts[2]==='huddle'&&parts[3])await planningHuddlePage(parts[1],parts[3],version);else if(parts[2]==='connect-chats')await connectChatsPage(parts[1],version);else if(parts[2]==='link-sessions')await linkSessionsPage(parts[1],version);else if(parts[2]==='chat-connection'&&parts[3])await chatConnectionPage(parts[1],parts[3],version);else if(parts[2]==='conversation'&&parts[3])await conversationPage(parts[1],parts[3],parts[4]==='event'?parts[5]:null,version);else await projectPage(parts[1],version)}else if(parts[0]==='trash')await trashPage(version);else if(parts[0]==='new-project')await newNativeProjectPage(version);else if(parts[0]==='start-huddle')await startPlanningHuddlePage(null,version);else if(parts[0]==='connect-chats')await connectedChatsProjectPickerPage(version);else if(parts[0]==='link-sessions')await linkSessionsPage(null,version);else if(parts[0]==='sessions'&&studioEnabled)await terminalsPage(version,parts[1]);else if(parts[0]==='sessions')await managedSessionsPage(version,parts[1],parts[2]==='compare'?parts[3]:null);else if(parts[0]==='workspace'){location.replace('#home');return}else if(parts[0]==='inbox')await inboxPage(version);else if(studioEnabled)await homePage(version);else await overviewPage(version)}catch(error){if(version===routeVersion)notice(error.message)}}
+}workspaceUpdateSidebar();if(studioEnabled)frameOpen(Boolean(thread));if(thread)await studioPage(version,...thread);else if(parts[0]==='project'&&parts[1]){if(parts[2]==='start-huddle')await startPlanningHuddlePage(parts[1],version);else if(parts[2]==='huddle'&&parts[3]&&['work','update'].includes(parts[4])&&parts[5])await planningHuddlePage(parts[1],parts[3],version,parts[5],parts[4]==='update');else if(parts[2]==='huddle'&&parts[3])await planningHuddlePage(parts[1],parts[3],version);else if(parts[2]==='connect-chats')await connectChatsPage(parts[1],version);else if(parts[2]==='link-sessions')await linkSessionsPage(parts[1],version);else if(parts[2]==='chat-connection'&&parts[3])await chatConnectionPage(parts[1],parts[3],version);else if(parts[2]==='conversation'&&parts[3])await conversationPage(parts[1],parts[3],parts[4]==='event'?parts[5]:null,version);else await projectPage(parts[1],version)}else if(parts[0]==='trash')await trashPage(version);else if(parts[0]==='new-project')await newNativeProjectPage(version);else if(parts[0]==='start-huddle')await startPlanningHuddlePage(null,version);else if(parts[0]==='connect-chats')await connectedChatsProjectPickerPage(version);else if(parts[0]==='link-sessions')await linkSessionsPage(null,version);else if(parts[0]==='sessions'&&studioEnabled)await terminalsPage(version,parts[1]);else if(parts[0]==='sessions')await managedSessionsPage(version,parts[1],parts[2]==='compare'?parts[3]:null);else if(parts[0]==='workspace'){location.replace('#home');return}else if(parts[0]==='inbox')await inboxPage(version);else if(studioEnabled)await homePage(version);else await overviewPage(version)}catch(error){if(version===routeVersion)notice(error.message)}}
 window.addEventListener('hashchange',()=>renderRoute());
 openWorkspace();

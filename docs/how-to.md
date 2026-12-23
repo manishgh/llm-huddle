@@ -108,6 +108,7 @@ Project settings → **Project folder** → **Save folder**. Threads that alread
 
 - **A thread:** open it → **Full request** → **Move thread to Trash**.
 - **A project:** project settings → **Move project to Trash**.
+- Both buttons ask for a second click.
 - **Restore:** open **Trash** in the sidebar.
 
 Your files and the chats in the original tools are not touched. A restored thread keeps its history but stays stopped.

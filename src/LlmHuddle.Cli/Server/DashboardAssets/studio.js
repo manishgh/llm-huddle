@@ -1,6 +1,9 @@
 'use strict';
 
 // All transcript, provider and operator text goes through textContent.
+// Shows another thread in the open thread page. Null while another page is open.
+let studioOpen=null;
+
 async function studioPage(version, projectId, huddleId) {
   const root=$('studio-template').content.firstElementChild.cloneNode(true);
   view.append(root);document.body.classList.remove('framed');
@@ -17,13 +20,13 @@ async function studioPage(version, projectId, huddleId) {
   const link=(title,href,cls='link')=>{const a=node('a',title,cls);a.href=href;return a};
   const icon=frameIcon;
   el('.main').querySelectorAll('[data-icon]').forEach(n=>n.append(icon(n.dataset.icon)));
-  const current=()=>version===routeVersion&&root.isConnected;
+  const current=(seen=version)=>seen===routeVersion&&root.isConnected;
   const roomPath=(p,id)=>'/projects/'+encodeURIComponent(p)+'/huddles/'+encodeURIComponent(id);
   const roomLink=t=>fragment('project',t.projectId,'huddle',t.huddleId);
   const post=(path,data)=>api(path,{method:'POST',body:JSON.stringify(data)});
   const tabTitles={Conversation:'Messages between you and the agents',Live:'What each agent is doing right now, step by step or in a terminal'};
   const tabs=[['Conversation','chat'],['Live','panes'],['Handoffs','flow'],['Plugins','plug'],['Knowledge','book'],['Git','git'],['Usage','costs']];
-  let links=[], index, catalog=[], snapshot, deliveries=[], base, h, project, timer, tick=0, busy=false, again=false;
+  let links=[], index, catalog=[], snapshot, deliveries=[], base, h, project, timer, tick=0, busy=false, again=false, loading=true, slow;
   let tab='Conversation', filter='', replyId=null, lastPane='', lastPlan='', lastInbox='', lastRail='';
   let startPanel, startProject;
   let messageId=crypto.randomUUID(), sending=false, follow=true, chatStatus=[], editing=false, usage=null, live=null;
@@ -52,7 +55,7 @@ async function studioPage(version, projectId, huddleId) {
   window.addEventListener('online',resume);
   const endLive=()=>{live?.dispose();live=null;pane.classList.remove('livepane')};
   planningRefreshCleanup=()=>{
-    endLive();rails.dispose();clearTimeout(timer);window.removeEventListener('keydown',keydown);window.removeEventListener('resize',resize);
+    studioOpen=null;clearTimeout(slow);endLive();rails.dispose();clearTimeout(timer);window.removeEventListener('keydown',keydown);window.removeEventListener('resize',resize);
     window.removeEventListener('online',resume);document.removeEventListener('visibilitychange',resume);
   };
   for(const [title,key] of tabs){
@@ -61,7 +64,7 @@ async function studioPage(version, projectId, huddleId) {
   function switchTab(next,agent=''){
     if(sending)return;
     tab=next;drawer();filter=agent;follow=true;lastPane='';
-    if(index)render();
+    if(index&&!loading)render();
     if(tab==='Usage')refresh(true);
   }
   function rail(){
@@ -84,7 +87,7 @@ async function studioPage(version, projectId, huddleId) {
         return {id,info,name:name(id),ready,pressed:filter===id,
           note:(id===h?.leaderAgentId?'Lead · ':'')+status+(info?.computer?' · '+info.computer:''),
           title:'@'+id+' · '+(state?state.detail||status:route?.lastDelivery?planningDeliveryLabel(route.lastDelivery):status),
-          action:()=>{if(h){setReply(null);switchTab('Conversation',id);to.value=id;draftChanged()}else location.hash=settings}};
+          action:()=>{if(h){setReply(null);switchTab('Conversation',id);to.value=id;draftChanged()}else if(!loading)location.hash=settings}};
       })});
   }
 
@@ -100,6 +103,7 @@ async function studioPage(version, projectId, huddleId) {
     const status=small('','amber'),send=button('Ask',ask,'primary');
     const requestId=crypto.randomUUID();let target,general,sent,key;
     async function ask(){
+      const seen=version;
       const chosen=checks.filter(c=>c.check.checked).map(c=>c.agent);
       if(!text.value.trim()||!chosen.length||chosen.length>8){status.textContent='Write a question and choose one to eight agents.';return}
       send.disabled=true;status.textContent='';
@@ -114,7 +118,7 @@ async function studioPage(version, projectId, huddleId) {
         }
         await post(roomPath(target.projectId,general)+'/messages',{message:text.value.trim(),mentions:sent,requestId:messageId});
         messageId=crypto.randomUUID();
-        if(current())location.hash=roomLink({projectId:target.projectId,huddleId:general});
+        if(current(seen))location.hash=roomLink({projectId:target.projectId,huddleId:general});
       }catch(error){status.textContent=error.message;send.disabled=false}
     }
     return append(card,status,box('row',send));
@@ -142,14 +146,15 @@ async function studioPage(version, projectId, huddleId) {
       status.textContent=count>8?'Select at most eight agents.':count<2?'Select at least two agents.':'';
     }
     async function startRoom(){
+      const seen=version;
       const payload={goal:goal.value.trim(),agentIds:checks.filter(c=>c.checked).map(c=>c.value),requireManualApproval:true};
       if(key!==JSON.stringify(payload)){key=JSON.stringify(payload);req=crypto.randomUUID()}
       start.disabled=goal.disabled=true;checks.forEach(c=>c.disabled=true);
       try{
         const target=project||await post('/workspace-project',{});
-        if(!current())return;
+        if(!current(seen))return;
         const result=await post('/projects/'+encodeURIComponent(target.projectId)+'/huddles',{...payload,requestId:req});
-        if(current())location.hash=roomLink(result.huddle||result);
+        if(current(seen))location.hash=roomLink(result.huddle||result);
       }catch(error){
         goal.disabled=false;checks.forEach(c=>c.disabled=false);update();status.textContent=error.message;
       }
@@ -552,15 +557,17 @@ async function studioPage(version, projectId, huddleId) {
   input.onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();send.click()}};
   send.onclick=async()=>{
     if(sending||!h||closed()||!input.value.trim())return;
+    const seen=version;
     sending=input.disabled=to.disabled=send.disabled=true;feedback.textContent='';
     try{
       const tokens=Array.from(input.value.toLowerCase().matchAll(/@([a-z0-9_-]+)/g),m=>m[1]);
       const addressed=h.participants.some(p=>tokens.includes(p.agentId.toLowerCase()))||tokens.includes('leader');
       const mentions=to.value==='all'&&addressed?[]:[to.value];
       await post(base+'/messages',{message:input.value.trim(),mentions,requestId:messageId,replyToEventId:replyId});
+      if(!current(seen))return;
       input.value='';setReply(null);follow=true;filter='';lastPane='';refresh(true);
-    }catch(error){feedback.textContent=error.message+' Check the timeline before retrying.'}
-    finally{sending=input.disabled=to.disabled=false;send.disabled=!input.value.trim();input.focus()}
+    }catch(error){if(current(seen))feedback.textContent=error.message+' Check the timeline before retrying.'}
+    finally{if(current(seen)){sending=input.disabled=to.disabled=false;send.disabled=!input.value.trim();input.focus()}}
   };
   pane.onscroll=()=>{follow=pane.scrollHeight-pane.scrollTop-pane.clientHeight<50};
   function render(){
@@ -607,15 +614,33 @@ async function studioPage(version, projectId, huddleId) {
     pane.scrollTop=tab==='Conversation'&&follow&&h?pane.scrollHeight:scroll;
     lastPane=signature;
   }
+  /** Goes to another thread, or to the main one of a project. Everything around the messages stays in place. */
+  function open(nextProject,nextThread){
+    const main=index&&nextProject&&!nextThread?mainThread(index,nextProject):null;
+    if(main){nextThread=main.huddleId;history.replaceState(null,'',roomLink(main))}
+    if(nextThread&&nextProject===projectId&&nextThread===huddleId){if(!sending&&tab!=='Conversation')switchTab('Conversation');drawer();refresh(true);return}
+    version=++routeVersion;projectId=nextProject;huddleId=nextThread;
+    clearTimeout(timer);endLive();
+    loading=true;busy=again=sending=editing=input.disabled=to.disabled=false;
+    snapshot=h=base=startPanel=undefined;deliveries=[];chatStatus=[];usage=null;
+    tab='Conversation';filter=lastPane=lastPlan=lastInbox=lastRail='';follow=true;
+    feedback.textContent='';input.value='';delete to.dataset.people;to.value='all';setReply(null);drawer();rails.blur();
+    project=index?.projects.find(p=>p.projectId===projectId);
+    if(project)rail();
+    // The new thread normally replaces the old one at once. Never leave the old one under the new title.
+    clearTimeout(slow);slow=setTimeout(()=>{if(loading){pane.replaceChildren();el('.steps').replaceChildren()}},400);
+    refresh(true);
+  }
   async function refresh(force=false){
     if(!current())return;
+    const seen=version;
     if(busy){again=true;return}
     busy=true;clearTimeout(timer);
     let delay=3000;
     try{
       if(document.hidden&&!force)return;
       const [next,accounts]=await Promise.all([api('/studio'),api('/links')]);
-      if(!current())return;
+      if(!current(seen))return;
       if(!projectId&&next.threads.length){
         const t=next.threads.find(t=>!['Stopped','Expired'].includes(t.state))||next.threads[0];
         projectId=t.projectId;huddleId=t.huddleId;
@@ -623,7 +648,7 @@ async function studioPage(version, projectId, huddleId) {
       }
       if(projectId&&!huddleId){
         // A project opens in its General thread, otherwise in its latest open thread.
-        const own=next.threads.filter(t=>t.projectId===projectId), t=own.find(t=>t.isDefault)||own.find(t=>!['Stopped','Expired'].includes(t.state));
+        const t=mainThread(next,projectId);
         if(t){huddleId=t.huddleId;history.replaceState(null,'',roomLink(t))}
         else if(!next.projects.some(p=>p.projectId===projectId)){location.replace('#home');return}
       }
@@ -637,7 +662,7 @@ async function studioPage(version, projectId, huddleId) {
         path&&full?api(path):null,path&&(full||chat)?api(path+'/deliveries'):null,chat?api(path+'/destinations'):null,
         path&&tab==='Usage'?api(path+'/usage').catch(()=>null):null
       ]);
-      if(!current())return;
+      if(!current(seen))return;
       for(const p of accounts.items){
         const prior=links.find(old=>old.name===p.name);
         if(tab==='Plugins'&&JSON.stringify(prior)!==JSON.stringify(p)){
@@ -649,18 +674,18 @@ async function studioPage(version, projectId, huddleId) {
       index=next;catalog=people?.items||catalog;Object.assign(frameData,{index,links,catalog});
      snapshot=value||snapshot;deliveries=historyData?.items||deliveries;chatStatus=statusData?.items||[];usage=used;
       h=snapshot?.huddle;base=path;project=index.projects.find(p=>p.projectId===projectId)||index.projects[0];
-      render();tick++;
+      loading=false;render();tick++;
       el('.live').classList.remove('amber');
       el('.live').replaceChildren(label('','signal'),label('Up to date'));
       if(feedback.dataset.retry){feedback.textContent='';delete feedback.dataset.retry}
     }catch(error){
-      if(current()){
+      if(current(seen)){
         delay=6000;el('.live').classList.add('amber');el('.live').textContent='Reconnecting';
         feedback.dataset.retry='true';feedback.textContent=error.message+' Retrying…';
       }
     }finally{
-      busy=false;
-      if(current()){
+      if(current(seen)){
+        busy=false;
         const retry=again;again=false;
         timer=setTimeout(()=>refresh(retry),retry?0:delay);
       }
@@ -668,6 +693,11 @@ async function studioPage(version, projectId, huddleId) {
   }
   // The sidebar of another page can ask for the plugins.
   if(frameStartTab){tab=frameStartTab;frameStartTab=null}
-  if(frameData.index){catalog=frameData.catalog;links=frameData.links;index=frameData.index;project=index.projects.find(p=>p.projectId===projectId);if(project&&huddleId)rail()}
+  if(frameData.index){catalog=frameData.catalog;links=frameData.links;index=frameData.index;
+    const main=projectId&&!huddleId?mainThread(index,projectId):null;
+    if(main){huddleId=main.huddleId;history.replaceState(null,'',roomLink(main))}
+    project=index.projects.find(p=>p.projectId===projectId);if(project&&huddleId)rail();
+  }
+  studioOpen=open;
   await refresh(true);
 }

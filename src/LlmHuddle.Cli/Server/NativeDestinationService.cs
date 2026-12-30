@@ -459,7 +459,7 @@ internal sealed class InstalledCliNativeAdapter(string host,string? executable,s
     {
         // A copy of a linked chat keeps what it knows, so it is never replaced.
         if(projectChats is null||IsRemote||d.ForkFrom is not null)return null;
-        return d.NativeId is null||CodexSessionUsage.IsHidden(sessionRoot,d.NativeId)?await projectChats.OpenAsync(scope,d,ct):null;
+        return d.NativeId is null||host=="codex"&&CodexSessionUsage.IsHidden(sessionRoot,d.NativeId)?await projectChats.OpenAsync(scope,d,ct):null;
     }
     public async Task<NativeDispatchResult> DispatchAsync(NativeDispatchScope scope,NativeDestination d,string instruction,CancellationToken ct)
     {

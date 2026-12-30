@@ -295,6 +295,8 @@ function threadRoute(){
   return parts[0]==='project'&&parts[2]==='huddle'&&parts[3]&&!parts[4]?[parts[1],parts[3]]:null;
 }
 async function renderRoute(clearNotice=true){if(!workspaceOpen)return;
+// The bare address names no project. Opening the newest one there made a request for a new project land in an old one.
+if(studioEnabled&&location.hash.length<2)history.replaceState(null,'',workspaceProjectItems.length?'#home':'#new-project');
 // From thread to thread only the content changes, so the page stays.
 const thread=threadRoute();if(thread&&studioOpen){if(clearNotice)notice('');studioOpen(...thread);return}
 workspaceClearProjectListUpdater();planningRefreshCleanup();managedPaneCleanup();const version=++routeVersion;if(clearNotice)notice('');view.replaceChildren();try{const parts=location.hash.slice(1).split('/').map(decodeURIComponent);

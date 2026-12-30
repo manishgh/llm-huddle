@@ -78,7 +78,9 @@ public static class ServiceRegistration
                 () => InstalledCliNativeAdapter.ResolveInstalled("codex"))));
         services.AddSingleton<INativeHostAdapter>(provider => new InstalledCliNativeAdapter("claude", InstalledCliNativeAdapter.ResolveInstalled("claude"),
             Path.Combine(ToolHome("CLAUDE_CONFIG_DIR", ".claude"), "projects"), credentials: credentials,
-            activity: provider.GetRequiredService<AgentActivityLog>()));
+            activity: provider.GetRequiredService<AgentActivityLog>(),
+            projectChats: new ClaudeProjectChats(provider.GetRequiredService<HostProjectStore>(), provider.GetRequiredService<PlanningHuddleStore>(),
+                Path.Combine(ToolHome("CLAUDE_CONFIG_DIR", ".claude"), "projects"))));
         services.AddSingleton<INativeHostAdapter>(provider => new InstalledCliNativeAdapter("gemini",
             InstalledCliNativeAdapter.ResolveInstalled("gemini") ?? InstalledCliNativeAdapter.ResolveInstalled("agy"),
             Path.Combine(ToolHome("GEMINI_CONFIG_DIR", ".gemini"), "sessions"), credentials: credentials,

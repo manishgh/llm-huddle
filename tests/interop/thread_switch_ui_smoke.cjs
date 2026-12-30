@@ -53,6 +53,8 @@ const {threadPage}=require('./thread_page.cjs');
  await go('#trash');const remove=view.descendants().find(el=>el.textContent==='Delete forever');moved.length=0;
  await remove.onclick();assert.equal(moved.length,0);assert.equal(remove.textContent,'Click again. This cannot be undone.');
  await remove.onclick();await settle();assert.deepEqual(moved,['/api/operator/trash/delete/q']);
+ run('workspaceProjectItems=[]');await go('');assert.equal(context.location.hash,'#new-project','Without a project the bare address asks for the first one');
+ run("workspaceProjectItems=[{projectId:'p',name:'Shop'}]");await go('');assert.equal(context.location.hash,'#home','The bare address opens no project by itself');
  run('studioEnabled=false');await go('#trash');assert(!view.descendants().some(el=>el.textContent==='Delete forever'),'The Python edition cannot delete');
  console.log('Passed switching: the page and sidebar stay, drafts survive a repeated click, late answers are ignored, Trash and deleting take two clicks.');
 })().catch(error=>{console.error(error);process.exit(1)});

@@ -135,6 +135,32 @@ public sealed class TokenSavingTests : IDisposable
     }
 
     [Fact]
+    public void TheOwnersChatShowsOnlyWhatTheOwnerTyped()
+    {
+        var plans = new PlanningHuddleStore(Path.Combine(_root, "plans.db"));
+        var chat = plans.CreateChat("project", "Secret title", ["claude", "codex"], Id());
+        plans.OwnerMessage("project", chat.HuddleId, "Just \"this\"", Id());
+        NativeDestination To(string host) => new(host, host, "new", null, _root, "ready", "");
+        ChatTurn Turn(string agent) => PlanningHuddleStore.NextChatTurn(plans.Get("project", chat.HuddleId)!, agent, 0, 0)!;
+        Assert.Equal("Just \"this\"", NativeDestinationService.ChatPrompt(chat, To("claude"), Turn("claude"), rulesHidden: true));
+        Assert.StartsWith("You are \"claude\"", NativeDestinationService.ChatPrompt(chat, To("claude"), Turn("claude")));
+
+        // With more to read, every line names its sender, so another agent cannot pass for the owner.
+        plans.OwnerMessage("project", chat.HuddleId, "And that", Id());
+        var several = NativeDestinationService.ChatPrompt(chat, To("codex"), Turn("codex"), rulesHidden: true);
+        Assert.StartsWith("New messages", several);
+        Assert.DoesNotContain("HUDDLE_PLAN", several);
+
+        var rules = NativeDestinationService.ChatRules(chat, To("codex"), null);
+        Assert.Contains(ThreadPlans.Marker, rules); Assert.Contains(ThreadPlans.ApprovalMarker, rules); Assert.DoesNotContain("Secret", rules);
+        var scope = new NativeDispatchScope("project", chat.HuddleId, "a", 1, Chat: true) { Rules = rules };
+        IReadOnlyList<string> Arguments(string host) => new InstalledCliNativeAdapter(host, "fixture", _root).Arguments(To(host) with { NativeId = Id() }, null, scope);
+        Assert.Contains(rules, Arguments("claude"));
+        var codex = Assert.Single(Arguments("codex"), a => a.StartsWith("developer_instructions=", StringComparison.Ordinal));
+        Assert.Equal(rules, JsonSerializer.Deserialize<string>(codex["developer_instructions=".Length..]));
+    }
+
+    [Fact]
     public void AReadRepeatsNothingTheAgentAlreadyHas()
     {
         var plans = new PlanningHuddleStore(Path.Combine(_root, "plans.db"));

@@ -16,6 +16,8 @@ internal sealed record NativeDispatchScope(string ProjectId,string HuddleId,stri
     public string? ShownIn{get;init;}
     /// <summary>An empty chat prepared for this turn. The turn is still the agent's first in this thread.</summary>
     public string? StartIn{get;init;}
+    /// <summary>Huddle's rules for a chat answer. The tool gets them beside the message, so the owner's chat shows only what was said.</summary>
+    public string? Rules{get;init;}
     /// <summary>The whole conversation or plan is in the prompt. It goes through standard input: command lines are visible to other processes and limited in length.</summary>
     internal bool ThroughInput=>Chat||ShownIn is not null;
 }
@@ -38,6 +40,8 @@ internal interface INativeHostAdapter
     bool IsRemote=>false;
     /// <summary>Whether the agent can call Huddle's tools during approved work.</summary>
     bool HasTools=>true;
+    /// <summary>The tool takes <see cref="NativeDispatchScope.Rules"/> apart from the message.</summary>
+    bool HidesRules=>false;
     bool VerifyExisting(string nativeId,string workspace);
     /// <summary>Prepares a chat that the tool's app shows in the right project. Null: the turn starts its own chat, or keeps the one it has.</summary>
     Task<string?> PrepareChatAsync(NativeDispatchScope scope,NativeDestination destination,CancellationToken ct)=>Task.FromResult<string?>(null);
@@ -428,6 +432,8 @@ internal sealed class InstalledCliNativeAdapter(string host,string? executable,s
             if(scope is not null && scope.AgentId==d.AgentId && d.Host==host &&
                 allowsProgress?.Invoke(scope.ProjectId,d.AgentId,d.WorkspacePath)==true)
                 args.AddRange(["-c","mcp_servers.llm-huddle.tools.huddle_plan_discuss.approval_mode=\"approve\""]);
+            // Codex keeps these as a developer message, which its app does not show. A TOML string is written like a JSON string.
+            if(scope?.Rules is {} rules)args.AddRange(["-c","developer_instructions="+JsonSerializer.Serialize(rules)]);
             if(d.NativeId is not null)args.AddRange(["resume",d.NativeId]);
             else if(d.ForkFrom is not null)args.AddRange(["fork",d.ForkFrom]);
             args.AddRange(["--json",instruction??"-"]);
@@ -450,11 +456,14 @@ internal sealed class InstalledCliNativeAdapter(string host,string? executable,s
         if(d.NativeId is null&&d.ForkFrom is not null)claudeArgs.AddRange(["--resume",d.ForkFrom,"--fork-session"]);
         if(d.NativeId is null)claudeArgs.AddRange(["--session-id",Guid.NewGuid().ToString("D")]);
         else claudeArgs.AddRange(["--resume",d.NativeId]);
+        // Without "off" Claude repeats the instructions of the chat's first turn, which may have been made before Huddle's rules.
+        if(scope?.Rules is {} system)claudeArgs.AddRange(["--append-system-prompt",system,"--system-prompt-snapshot","off"]);
         // A chat answer needs no MCP servers, and their tool definitions would be sent with every request.
         if(scope?.Chat==true)claudeArgs.Add("--strict-mcp-config");
         if(instruction is not null)claudeArgs.Add(instruction);
         return claudeArgs;
     }
+    public bool HidesRules=>!IsRemote&&(host is "codex" or "claude");
     public async Task<string?> PrepareChatAsync(NativeDispatchScope scope,NativeDestination d,CancellationToken ct)
     {
         // A copy of a linked chat keeps what it knows, so it is never replaced.

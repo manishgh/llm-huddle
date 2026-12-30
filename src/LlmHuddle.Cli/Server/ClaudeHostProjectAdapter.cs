@@ -9,7 +9,7 @@ namespace LlmHuddle.Cli.Server;
 /// The chat is created with the claude command and then opened in the Claude app, if that is installed.</summary>
 internal sealed class ClaudeHostProjectAdapter(Func<string?> executable, Func<bool> hasDesktop, IReadOnlyList<string>? prefixArguments = null) : IHostProjectAdapter
 {
-    private const string FirstMessage = "This is the default Huddle project chat. Reply Ready and wait for an assignment.";
+    private const string FirstMessage = "New LLM Huddle project. Reply Ready.";
 
     public ClaudeHostProjectAdapter() : this(() => InstalledCliNativeAdapter.ResolveInstalled("claude"), () => LocalHostDiscovery.HasDesktop("claude")) { }
 
@@ -44,7 +44,7 @@ internal sealed class ClaudeHostProjectAdapter(Func<string?> executable, Func<bo
             WorkingDirectory = folder, UseShellExecute = false, CreateNoWindow = true,
             RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true
         }.WithUtf8Streams();
-        foreach (var argument in (string[])[.. prefixArguments ?? [], "--print", "--session-id", chat, "--name", name, "--strict-mcp-config", "--tools", "", "--output-format", "json"])
+        foreach (var argument in (string[])[.. prefixArguments ?? [], "--print", "--session-id", chat, "--name", name, "--system-prompt-snapshot", "off", "--strict-mcp-config", "--tools", "", "--output-format", "json"])
             start.ArgumentList.Add(argument);
         TerminalCommand.LimitEnvironment(start.Environment);
         using var process = Process.Start(start) ?? throw new IOException("Could not start Claude Code.");

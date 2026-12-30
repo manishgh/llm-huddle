@@ -57,9 +57,9 @@ public sealed class CodexProjectChatTests : IDisposable
         Assert.Equal(1, chats.Opened);
         var turns = Turns();
         Assert.All(turns, t => Assert.Equal(chats.Next, t.GetProperty("resumed").GetString()));
-        // The prepared chat is empty, so the first turn still brings the rules.
-        Assert.Contains("You are \"codex\"", turns[0].GetProperty("prompt").GetString());
-        Assert.DoesNotContain("You are \"codex\"", turns[1].GetProperty("prompt").GetString());
+        // The rules go beside the message, so the chat shows what the owner typed.
+        Assert.Equal("First question", turns[0].GetProperty("prompt").GetString());
+        Assert.Equal("Second question", turns[1].GetProperty("prompt").GetString());
     }
 
     [Fact]

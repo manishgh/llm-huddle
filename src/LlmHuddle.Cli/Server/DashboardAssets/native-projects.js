@@ -151,7 +151,7 @@ async function newNativeProjectPage(version) {
   const tip=text=>typeof infoTip==='function'?infoTip(text):node('span','?','info-tip');
   const linkChats=node('a','Already working on this in Codex, Claude or Gemini? Link existing chats','planning-secondary');linkChats.href='#link-sessions';linkChats.hidden=!studioEnabled;
   append(view,heading('New project','Choose a folder and the agents that work on it together.'),linkChats);
-  const request=node('textarea'),requestField=append(node('div',undefined,'guided-field'),append(node('label','What do you want to do?'),request),node('p','The agents start on this right away. They stop only for a plan or design that needs your approval.','help'));
+  const request=node('textarea'),requestField=append(node('div',undefined,'guided-field'),append(node('label','What do you want to do?'),request),node('p','The agents you choose start on this right away.','help'));
   request.setAttribute('aria-label','What do you want to do?');request.maxLength=8000;request.rows=4;request.placeholder='e.g. Build a small web app that tracks my invoices.';
   const form=node('form',undefined,'native-project-create'),nameField=node('div',undefined,'guided-field'),nameLabel=node('label','Project name'),name=node('input'),descriptionField=node('div',undefined,'guided-field'),descriptionLabel=node('label','Description (optional)'),description=node('textarea'),folderField=node('div',undefined,'guided-field'),folderLabel=node('label','Project folder (optional)'),folder=node('input'),fieldset=node('fieldset',undefined,'host-fieldset'),hostGrid=node('div',undefined,'host-tile-grid'),submit=node('button','Create project','primary'),status=node('p',undefined,'help'),openProject=node('a','Open project','button-link');
   name.required=true;name.maxLength=200;name.setAttribute('aria-label','Project name');name.placeholder='e.g. Billing API';
@@ -188,18 +188,28 @@ async function newNativeProjectPage(version) {
   const planning=node('fieldset'),goalLabel=node('label','Goal for a first work thread (optional)'),goal=node('textarea'),planningDetail=node('p',undefined,'help');
   const team=node('fieldset'),{element:teamOptions,worktrees,edits}=projectTeamOptions();
   append(team,node('legend','Working together'),node('p','Every project starts with a General thread. Your message there goes to all agents or only to the ones you choose, and they answer straight away.','help'),teamOptions);
+  // The last choice is the default for the next project.
+  const approval=node('fieldset'),APPROVAL_KEY='huddle-approval',remembered=()=>{try{return localStorage.getItem(APPROVAL_KEY)}catch{return null}};
+  const approve=(value,title,note)=>{const input=node('input');input.type='radio';input.name='start-approval';input.value=value;approval.append(append(node('label',undefined,'remember'),input,node('span',title+' '+note)));return input};
+  approval.append(node('legend','When the agents have a plan'));
+  const auto=approve('auto','Start automatically.','They stop only if a design or decision needs your approval.'),ask=approve('ask','Ask me first.','Every plan waits for you.');
+  ask.checked=remembered()==='ask';auto.checked=!ask.checked;
+  approval.append(node('p','Your choice is kept for the next project. You can change it at the top of a thread.','help'));
   goal.setAttribute('aria-label','Goal for a first work thread');goal.maxLength=20000;goal.rows=2;goal.placeholder='e.g. Design DB schema (Claude), API & auth (Neon), and review (Codex/Astra).';goalLabel.append(goal);
   planning.append(node('legend','Planning'));
   const participantFields=node('div');
   append(planning,goalLabel,participantFields,planningDetail);
+  const more=append(node('details'),node('summary','More options'),team,descriptionField,planning);
   const choices=[];
   const continueSetup=node('button','Continue after reviewing host setup');
   continueSetup.type='button';continueSetup.hidden=true;
+  const modeId=crypto.randomUUID();
   let project=null,createRequestId=crypto.randomUUID(),busy=false,folderSaved=false,threadRequest=null,teamRequest=null,startRequest=null,reviewedSetup=false;
   const current=()=>version===routeVersion&&form.isConnected;
   const selectedHosts=()=>choices.filter(item=>item.check.checked);
   const mappedHosts=()=>selectedHosts().filter(item=>item.participants.length);
   const chosenParticipant=choice=>choice.participants.find(item=>item.agentId===choice.participant.value);
+  const threadGoal=()=>goal.value.trim();
   const startsThread=()=>mappedHosts().length>=2&&Boolean(goal.value.trim());
   const teamChoices=()=>selectedHosts().filter(item=>TEAM_HOSTS.includes(item.host));
   function updatePlanning() {
@@ -285,12 +295,14 @@ async function newNativeProjectPage(version) {
       threadLabel.hidden=!check.checked||!['existing','move'].includes(mode.value);
       threadId.required=!threadLabel.hidden;
     };
+    // A new project and chat is what nearly everyone wants, so the other ways are under More options.
+    const showMode=()=>{mode.hidden=modeWrap.hidden=!check.checked||singleFolderOnly||!more.open};
+    more.addEventListener('toggle',showMode);
     check.onchange=()=>{
       row.dataset.selected=check.checked?'true':'false';
       mode.disabled=!check.checked;
       if(check.checked)mode.value=capability.canCreateNativeProject?'native':'folder';
-      mode.hidden=!check.checked||singleFolderOnly;
-      modeWrap.hidden=!check.checked||singleFolderOnly;
+      showMode();
       mode.onchange();
       state.textContent='';state.hidden=true;
       updatePlanning();
@@ -320,7 +332,7 @@ async function newNativeProjectPage(version) {
     fill();change();
   };
   folder.oninput=()=>{ownFolder=true};
-  append(form,requestField,nameField,folderField,fieldset,team,descriptionField,planning,status,submit,continueSetup,openProject);
+  append(form,requestField,nameField,folderField,fieldset,approval,more,status,submit,continueSetup,openProject);
   view.append(form);
   const change=()=>{if(!project)createRequestId=crypto.randomUUID()};
   name.oninput=()=>{ownName=true;fill();change()};description.oninput=change;
@@ -343,10 +355,23 @@ async function newNativeProjectPage(version) {
       status.textContent='Choose a participant for each selected tool.';
       return;
     }
-    busy=submit.disabled=browse.disabled=folder.readOnly=name.readOnly=request.readOnly=description.readOnly=fieldset.disabled=planning.disabled=team.disabled=createFolder.disabled=true;
+    try{localStorage.setItem(APPROVAL_KEY,ask.checked?'ask':'auto')}catch{}
+    busy=submit.disabled=approval.disabled=browse.disabled=folder.readOnly=name.readOnly=request.readOnly=description.readOnly=fieldset.disabled=planning.disabled=team.disabled=createFolder.disabled=true;
     close();
     status.textContent='';
     try{
+      // The usual case is one request. Huddle finishes it even when the owner leaves this page.
+      if(!project&&selected.length&&selected.length===teamChoices().length&&!threadGoal()&&selected.every(choice=>['native','folder'].includes(choice.mode.value))){
+        status.textContent='Setting up '+selected.map(choice=>choice.shortName).join(' and ')+'. This can take a minute.';
+        const started=await api('/start-project',{method:'POST',body:JSON.stringify({name:name.value.trim(),description:description.value.trim(),workspacePath,createFolder:createFolder.checked,
+          agents:selected.map(choice=>chosenParticipant(choice)?.registered?{host:choice.host,agentId:chosenParticipant(choice).agentId}:{host:choice.host}),
+          message:request.value.trim()||null,approval:ask.checked?'ask':'auto',allowEdits:edits.checked,useWorktrees:worktrees.checked,requestId:createRequestId})});
+        await workspaceRefreshProjects(true).catch(()=>{});
+        if(!current())return;
+        const target=started.threadId?fragment('project',started.projectId,'huddle',started.threadId):fragment('project',started.projectId);
+        if(!started.problems.length){location.hash=target;return}
+        status.textContent='Project created. '+started.problems.join(' ');openProject.href=target;openProject.hidden=false;submit.hidden=true;return;
+      }
       if(!project){
         project=await api('/projects',{method:'POST',body:JSON.stringify({name:name.value.trim(),description:description.value.trim(),requestId:createRequestId})});
         for(const choice of choices)choice.check.disabled=choice.mode.disabled=choice.threadId.disabled=true;
@@ -354,7 +379,7 @@ async function newNativeProjectPage(version) {
         submit.textContent='Finish project setup';
         if(teamChoices().length)teamRequest={agents:teamChoices().map(choice=>chosenParticipant(choice)?.registered?{host:choice.host,agentId:chosenParticipant(choice).agentId}:{host:choice.host}),
           useWorktrees:worktrees.checked,allowWorkspaceEdits:edits.checked,requestId:crypto.randomUUID()};
-        if(request.value.trim())startRequest={message:request.value.trim(),requestId:crypto.randomUUID(),modeId:crypto.randomUUID()};
+        if(request.value.trim())startRequest={message:request.value.trim(),requestId:crypto.randomUUID()};
         if(participants.length)threadRequest={goal:goal.value.trim(),agentIds:participants.map(item=>item.agentId),requestId:crypto.randomUUID(),requireManualApproval:true};
       }
       const base='/projects/'+encodeURIComponent(project.projectId);
@@ -365,7 +390,6 @@ async function newNativeProjectPage(version) {
         }
         folderSaved=true;
         createFolder.disabled=true;
-        openProject.hidden=false;
         for(const choice of selected)choice.payload={mode:choice.mode.value,...(['existing','move'].includes(choice.mode.value)?{threadId:choice.threadId.value.trim()}:{}),...(folder.value?{workspacePath:folder.value}:{}),requestId:crypto.randomUUID()};
       }
       for(const choice of retryChoice?[retryChoice]:selected)if(!choice.done)await bindWithState(choice,base);
@@ -388,9 +412,8 @@ async function newNativeProjectPage(version) {
         for(const agent of result.agents||[])if(teamProblem(agent))problems.push(agentName(agent.agentId)+': '+agent.detail);
         if(result.warning)problems.push(result.warning);
         if(result.defaultThreadId)destination=fragment('project',project.projectId,'huddle',result.defaultThreadId);
+        if(result.defaultThreadId)await api(base+'/work-mode',{method:'PUT',body:JSON.stringify({approval:ask.checked?'ask':'auto',allowEdits:edits.checked,requestId:modeId})}).catch(error=>problems.push('Plans wait for your approval: '+error.message));
         if(startRequest&&result.defaultThreadId){
-          // Typing the request here is the approval for the work it leads to.
-          await api(base+'/work-mode',{method:'PUT',body:JSON.stringify({approval:'auto',allowEdits:edits.checked,requestId:startRequest.modeId})}).catch(error=>problems.push('Plans wait for your approval: '+error.message));
           await api(base+'/huddles/'+encodeURIComponent(result.defaultThreadId)+'/messages',{method:'POST',body:JSON.stringify({message:startRequest.message,requestId:startRequest.requestId})});
         }
       }
@@ -401,13 +424,14 @@ async function newNativeProjectPage(version) {
         destination=fragment('project',project.projectId,'huddle',huddleId);
       }
       if(!current())return;
-      if(problems.length){status.textContent='Project created. '+problems.join(' ');openProject.href=destination;submit.hidden=true;return}
+      if(problems.length){status.textContent='Project created. '+problems.join(' ');openProject.href=destination;openProject.hidden=false;submit.hidden=true;return}
       location.hash=destination;
     }catch(error){
       status.textContent=project&&!folderSaved?'Project created. Save its folder to finish setup. '+error.message:
         project?'Project created. Retry to finish the setup. '+error.message:error.message;
+      if(project)openProject.hidden=false;
     }finally{
-      busy=submit.disabled=false;
+      busy=submit.disabled=approval.disabled=false;
       browse.disabled=folder.readOnly=folderSaved;
       name.readOnly=request.readOnly=description.readOnly=Boolean(project);
       fieldset.disabled=false;

@@ -18,7 +18,7 @@ Find your task, follow the steps. New here? Do the [5-minute start](../README.md
 
 ### Create a project
 
-1. Choose **New project** and type what you want to do. Huddle suggests the name and folder and picks Codex and Claude. Choose whether plans start automatically or wait for you; your choice is kept for the next project. **Create project** then does everything, also when you leave the page. Leave the request empty to set the project up without starting work.
+1. Choose **+ Start** and type what you want to do. Huddle suggests the name and folder and picks Codex and Claude. Choose whether plans start automatically or wait for you; your choice is kept for the next project. **Create project** then does everything, also when you leave the page. Leave the request empty to set the project up without starting work.
 2. Enter a name and pick the project folder.
 3. Tick the agents. Each installed tool joins by itself.
 4. Choose **Create project**.
@@ -40,7 +40,7 @@ Two options are worth knowing:
 
 Already working on something in Codex, Claude or Gemini? Bring those chats together instead of explaining everything again.
 
-1. Choose **Link existing chats** on Home or on the **New project** page.
+1. Choose **Link existing chats** on Home or **Chats I already have** on the **Start** page.
 2. Select one to eight chats. They can come from different tools and folders.
 3. Enter a project name and, if you like, a **Prompt for all agents**.
 4. Choose **Link as project**.
@@ -104,7 +104,7 @@ They appear as, for example, **Codex (devbox)**. Use them like any other agent: 
 
 ### Change the project folder
 
-Project settings → **Project folder** → **Save folder**. Threads that already exist keep their folder.
+Project settings → **Advanced → Project folder** → **Save folder**. Threads that already exist keep their folder.
 
 ### Move to Trash, restore or delete
 
@@ -161,7 +161,7 @@ The button at the top of every project shows the current choice. Click it to cha
 
 | Choice | What happens |
 | --- | --- |
-| **Ask me first** | Every plan waits until you approve it. You choose this on **New project**. |
+| **Ask me first** | Every plan waits until you approve it. You choose this on the **Start** page. |
 | **Approve automatically** | Work starts as soon as all agents agree on the plan. |
 | **Agents may edit files** | Approved work may change files in the project folder. Without it, agents only read. |
 
@@ -177,7 +177,7 @@ In a separate plan, Codex and Claude need [Huddle's tools](#connect-an-agent-you
 
 ### Show Codex progress
 
-Codex needs your permission to post progress during a [separate plan](#separate-plans): **Project settings → Codex progress** → tick the folder.
+Codex needs your permission to post progress during a [separate plan](#separate-plans): **Project settings → Advanced → Codex progress** → tick the folder.
 
 ### Watch every agent live
 
@@ -204,7 +204,7 @@ You can stop and start Huddle, and the agents in terminals continue. When it is 
 
 ### Use fewer tokens
 
-The **Usage** tab shows what each agent used in the thread and in the project.
+The **Usage** tab (under **More**) shows what each agent used in the thread and in the project.
 
 - Ask one agent with @ when you don't need everyone.
 - Start a new thread for a new topic.
@@ -291,7 +291,7 @@ Antigravity is a desktop app, so Huddle cannot simply start it like a command. I
    llm-huddle work-bridge --workspace HUDDLE_FOLDER --url http://127.0.0.1:5180/mcp
    ```
 
-   Then choose an existing Antigravity chat for it under **Project settings → Work chats for future threads**.
+   Then choose an existing Antigravity chat for it under **Project settings → Advanced → Work chats for future threads**.
 4. **Turn it on.** In the thread, choose **Connect for planning** for this agent. Keep Antigravity open.
 
 Example sidecar file, `~/.gemini/config/sidecars/llm-huddle-carbon/sidecar.json`:
@@ -358,7 +358,7 @@ Set these variables before you start Huddle, then restart it. Use tokens that ca
 | Linear | `HUDDLE_LINEAR_KEY`, `HUDDLE_LINEAR_TEAM` (team key) | For example `ENG-42` |
 | Sentry | `HUDDLE_SENTRY_TOKEN`, `HUDDLE_SENTRY_ORG` | Issue number |
 
-In a thread: **Plugins** → enter the number → **Look up and check access** → **Add to draft** → send. Nothing reaches the agents before you send it.
+In a thread: **More → Plugins** → enter the number → **Look up and check access** → **Add to draft** → send. Nothing reaches the agents before you send it.
 
 ### Share a Slack message or Drive file
 
@@ -401,7 +401,7 @@ Settings are in `.llm-huddle/config.json`. All are optional. If the file does no
 | `keepTerminalsRunning` | Keep terminals open while Huddle restarts. Default `true`. |
 | `managedCliProviders` | The tools you can open as terminals. Default `claude`, `codex`, `gemini`. |
 | `planningApiProfiles`, `profiles` | Models and prices for agents that use an API key |
-| `codexProgressGrants` | Set for you by **Project settings → Codex progress** |
+| `codexProgressGrants` | Set for you by **Project settings → Advanced → Codex progress** |
 
 ### Run a second workspace
 

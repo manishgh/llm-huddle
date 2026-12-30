@@ -127,19 +127,22 @@ function eventCard(event,projectId,invitationId) {
   return article;
 }
 async function projectSettingsPage(project,version) {
-  const top=heading('Project settings',project.description||'',null),actions=node('div',undefined,'page-actions');
+  const top=heading('Project settings',project.workspacePath||project.description||'',null),actions=node('div',undefined,'page-actions');
   const start=node('a','+ New thread','button-link'),open=node('a','Open conversations','button-link primary-link');
   start.href=fragment('project',project.projectId,'start-huddle');open.href=projectHome(project.projectId);
   top.append(append(actions,start,open));
   const approval=append(node('div',undefined,'hu'),append(node('section',undefined,'info'),node('h2','Who approves plans'))),mode=workModeControl({open:true,changed:refreshProjectLinks});
   approval.children[0].append(mode.root);mode.load(project.projectId);
   const team=node('div'),left=node('div'),right=node('div'),computers=node('div',undefined,'hu'),threads=node('div'),settings=node('div'),hostLinks=node('div');
-  append(view,top,team,append(node('div',undefined,'settings-columns'),append(left,approval,threads,settings,hostLinks),append(right,computers)));
+  append(view,top,team,append(node('div',undefined,'settings-columns'),append(left,approval),right));
   const chats=append(node('div',undefined,'hu'),append(node('section',undefined,'info'),node('h2','Existing chats'),node('p','Continue chats from Codex, Claude or Gemini in this project. The originals stay as they are.')));
   const linkChats=node('a','Link chats','log');linkChats.href=fragment('project',project.projectId,'link-sessions');chats.children[0].append(linkChats);
   const trash=append(node('div',undefined,'hu'),append(node('section',undefined,'info'),node('h2','Trash'),node('p','Moves the project and its threads to Trash. Your files and original chats stay where they are.')));
   const remove=trashButton(project.projectId,null,project.name);remove.className='log';trash.children[0].append(remove);
-  append(right,chats,trash);
+  right.append(chats);
+  // What few projects need stays closed.
+  const advanced=append(node('details',undefined,'settings-advanced'),node('summary','Advanced'),append(node('div',undefined,'settings-columns'),append(node('div'),threads,settings,hostLinks),append(node('div'),computers,trash)));
+  view.append(advanced);
   function refreshProjectLinks(){const links=node('div');hostLinks.replaceChildren(links);nativeProjectStartupLinks(project.projectId,version,links)}
   refreshProjectLinks();
   renderProjectAccess(project,version,settings,refreshProjectLinks).catch(error=>notice(error.message));

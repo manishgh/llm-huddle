@@ -142,6 +142,13 @@ async function nativeProjectStartupLinks(projectId,version,mount) {
   if(actions.children.length)mount.append(actions);
 }
 
+/** The ways to begin, as one row of tabs on top of their pages. */
+const START_WAYS=[['#new-project','Something new'],['#link-sessions','Chats I already have']];
+function startWays(here){
+  const row=node('div',undefined,'start-ways');row.hidden=!studioEnabled;
+  for(const [href,title] of START_WAYS){const link=node('a',title);link.href=href;if(href===here)link.setAttribute('aria-current','page');row.append(link)}
+  return row;
+}
 async function newNativeProjectPage(version) {
   const [hosts, catalog]=await Promise.all([
     api('/native-project-hosts'),
@@ -149,11 +156,10 @@ async function newNativeProjectPage(version) {
   ]);
   if(version!==routeVersion)return;
   const tip=text=>typeof infoTip==='function'?infoTip(text):node('span','?','info-tip');
-  const linkChats=node('a','Already working on this in Codex, Claude or Gemini? Link existing chats','planning-secondary');linkChats.href='#link-sessions';linkChats.hidden=!studioEnabled;
-  append(view,heading('New project','Choose a folder and the agents that work on it together.'),linkChats);
+  append(view,heading('Start','Say what you want. The agents you choose work on it together.'),startWays('#new-project'));
   const request=node('textarea'),requestField=append(node('div',undefined,'guided-field'),append(node('label','What do you want to do?'),request),node('p','The agents you choose start on this right away.','help'));
   request.setAttribute('aria-label','What do you want to do?');request.maxLength=8000;request.rows=4;request.placeholder='e.g. Build a small web app that tracks my invoices.';
-  const form=node('form',undefined,'native-project-create'),nameField=node('div',undefined,'guided-field'),nameLabel=node('label','Project name'),name=node('input'),descriptionField=node('div',undefined,'guided-field'),descriptionLabel=node('label','Description (optional)'),description=node('textarea'),folderField=node('div',undefined,'guided-field'),folderLabel=node('label','Project folder (optional)'),folder=node('input'),fieldset=node('fieldset',undefined,'host-fieldset'),hostGrid=node('div',undefined,'host-tile-grid'),submit=node('button','Create project','primary'),status=node('p',undefined,'help'),openProject=node('a','Open project','button-link');
+  const form=node('form',undefined,'native-project-create'),nameField=node('div',undefined,'guided-field'),nameLabel=node('label','Project name'),name=node('input'),descriptionField=node('div',undefined,'guided-field'),descriptionLabel=node('label','Description (optional)'),description=node('textarea'),folderField=node('div',undefined,'guided-field'),folderLabel=node('label','Folder'),folder=node('input'),fieldset=node('fieldset',undefined,'host-fieldset'),hostGrid=node('div',undefined,'host-tile-grid'),submit=node('button','Create project','primary'),status=node('p',undefined,'help'),openProject=node('a','Open project','button-link');
   name.required=true;name.maxLength=200;name.setAttribute('aria-label','Project name');name.placeholder='e.g. Billing API';
   description.maxLength=4000;description.rows=2;description.setAttribute('aria-label','Project description');description.placeholder='Optional notes (e.g. .NET + React API)';
   folder.setAttribute('aria-label','Project folder (optional)');folder.placeholder='e.g. C:\\projects\\billing-api';
@@ -179,8 +185,8 @@ async function newNativeProjectPage(version) {
   fieldset.append(
     hostLegend,
     append(node('div',undefined,'field-heading-row'),
-      node('p','Choose the agents for this project. You can add more later.','help'),
-      tip('Checked tools are linked to your project folder automatically. Configure additional tools anytime via .llm-huddle/config.json or MCP.')
+      node('p','You can add more later.','help'),
+      tip('Tools that are not installed on this computer are not shown.')
     ),
     hostGrid
   );
@@ -199,7 +205,7 @@ async function newNativeProjectPage(version) {
   planning.append(node('legend','Planning'));
   const participantFields=node('div');
   append(planning,goalLabel,participantFields,planningDetail);
-  const more=append(node('details'),node('summary','More options'),team,descriptionField,planning);
+  const more=append(node('details'),node('summary','More options'),nameField,descriptionField,team,planning);
   const choices=[];
   const continueSetup=node('button','Continue after reviewing host setup');
   continueSetup.type='button';continueSetup.hidden=true;
@@ -239,10 +245,12 @@ async function newNativeProjectPage(version) {
     }
   }
 
-  for(const capability of hosts.items) {
+  // The agents that can run come first, and those that cannot are left out.
+  const usual=item=>['codex','claude'].indexOf(item.host)+1||9;
+  for(const capability of [...hosts.items].sort((a,b)=>usual(a)-usual(b))) {
     const host=capability.host, displayLabel=nativeHostTitle(host,capability.label), shortName=nativeHostName(host), meta=nativeHostPresentation(host,capability);
     const row=node('section',undefined,'native-project-host-choice'),headRow=node('div',undefined,'host-card-head'),label=node('label',undefined,'remember host-tile-label'),check=node('input'),titleWrap=node('span',undefined,'host-tile-title'),badges=node('div',undefined,'host-card-badges'),modeWrap=node('div',undefined,'host-mode-picker'),mode=node('select'),state=node('p',undefined,'help host-card-state'),retry=node('button','Retry '+shortName+' setup');
-    row.dataset.host=host;row.dataset.selected='false';
+    row.dataset.host=host;row.dataset.selected='false';row.hidden=studioEnabled&&!capability.available;
     const vendorSpan=node('small',meta.vendor,'host-vendor-inline');
     const availBadge=node('span',meta.badge,'tag host-status-pill');
     availBadge.dataset.tone=capability.available?'positive':'neutral';
@@ -324,22 +332,24 @@ async function newNativeProjectPage(version) {
     const slug=name.value.toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-+|-+$/g,'').slice(0,50);
     if(!ownFolder&&projectsFolder&&request.value.trim()){folder.value=slug?projectsFolder.replace(/[\\/]+$/,'')+(projectsFolder.includes('\\')?'\\':'/')+slug:'';createFolder.checked=Boolean(slug)}
   };
-  request.oninput=()=>{
-    if(!picked&&request.value.trim()){
+  function pick(){
+    if(picked)return;
       picked=true;
       if(!selectedHosts().length)for(const choice of choices)if(['codex','claude'].includes(choice.host)&&!choice.check.disabled&&hosts.items.find(h=>h.host===choice.host).available){choice.check.checked=true;choice.check.onchange()}
-    }
+  }
+  request.oninput=()=>{
+    if(request.value.trim())pick();
     fill();change();
   };
   folder.oninput=()=>{ownFolder=true};
-  append(form,requestField,nameField,folderField,fieldset,approval,more,status,submit,continueSetup,openProject);
-  view.append(form);
+  append(form,requestField,fieldset,approval,folderField,more,status,submit,continueSetup,openProject);
+  view.append(form);if(studioEnabled)pick();
   const change=()=>{if(!project)createRequestId=crypto.randomUUID()};
   name.oninput=()=>{ownName=true;fill();change()};description.oninput=change;
   form.onsubmit=event=>{event.preventDefault();return setup()};
   async function setup(retryChoice) {
     if(busy)return;
-    if(!name.value.trim()){status.textContent='Enter a project name.';return}
+    if(!name.value.trim()){more.open=true;status.textContent='Say what you want to do, or enter a project name.';return}
     const selected=selectedHosts();
     if(request.value.trim()&&!teamChoices().length){status.textContent='Choose at least one agent for your request.';return}
     const workspacePath=folder.value.trim();
@@ -447,6 +457,7 @@ async function linkSessionsPage(projectId,version) {
   if(version!==routeVersion)return;
   const current=()=>version===routeVersion&&form.isConnected;
   append(view,heading(projectId?'Link chats to '+projects.name:'Link existing chats','Bring chats you already have into one project. Each agent continues from a copy, so your original chats stay as they are, even while they are open.'));
+  if(!projectId)view.append(startWays('#link-sessions'));
   const form=node('form',undefined,'link-sessions'),search=node('input'),list=node('div',undefined,'session-list'),empty=node('p',undefined,'help');
   const field=(text,input)=>append(node('div',undefined,'guided-field'),append(node('label',text),input));
   const option=(text,checked)=>{const label=node('label',undefined,'remember'),input=node('input');input.type='checkbox';input.checked=checked;append(label,input,node('span',text));return {label,input}};

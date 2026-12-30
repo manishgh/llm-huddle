@@ -435,3 +435,10 @@ nav.page-crumb{padding-top:16px}
 .settings-columns .project-access .native-project-workspace{border:0;border-top:1px solid var(--line);border-radius:0;margin:0}
 .settings-columns .project-access .native-project-workspace>summary{padding:12px 0}
 .settings-columns .project-access .native-project-workspace>div{padding:6px 0}
+.start-ways{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 20px}
+.start-ways a{padding:8px 14px;border:1px solid var(--line);border-radius:8px;color:var(--ink-2);font-size:13px;font-weight:600;text-decoration:none}
+.start-ways a:hover{color:white}
+.start-ways a[aria-current=page]{color:var(--lav);border-color:var(--lav)}
+:is(#studio,.hu) .step button.link{padding:0;text-align:left}
+.settings-advanced{margin-top:16px}
+.settings-advanced>summary{cursor:pointer;font-size:13px;font-weight:600;color:var(--ink-2);padding:8px 0}

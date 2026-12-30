@@ -27,7 +27,7 @@ Leave that window open.
 
 **3. Open <http://127.0.0.1:5180/>.** There is no sign-in.
 
-**4. Create a project.** Choose **New project**, enter a name, pick your project folder and tick the agents.
+**4. Create a project.** Choose **+ Start** and say what you want. Huddle fills in the folder and ticks the agents it finds.
 
 **5. Ask something.** For example: *"How would you add online booking to this site? Point out what could go wrong."* Open the **Watch agents** tab to watch every agent work.
 

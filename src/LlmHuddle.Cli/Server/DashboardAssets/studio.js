@@ -70,6 +70,14 @@ async function studioPage(version, projectId, huddleId) {
   for(const [title,key] of tabs){
     const b=button(null,()=>switchTab(title),'');append(b,icon(key),label(title==='Live'?'Watch agents':title));if(tabTitles[title])b.title=tabTitles[title];el('.tabs').append(b);
   }
+  // Two views are enough for most work. The others open with More.
+  const everyday=['Conversation','Live'];let moreTabs=false;
+  const more=button('More',()=>{moreTabs=!moreTabs;showTabs()},'moretabs');el('.tabs').append(more);
+  function showTabs(){
+    tabs.forEach(([title],i)=>{const b=el('.tabs').children[i];b.setAttribute('aria-pressed',String(tab===title));
+      b.hidden=isChat()&&['Handoffs','Knowledge'].includes(title)||!moreTabs&&tab!==title&&!everyday.includes(title)});
+    more.textContent=moreTabs?'Less':'More';more.setAttribute('aria-expanded',String(moreTabs));
+  }
   function switchTab(next,agent=''){
     if(sending)return;
     tab=next;drawer();filter=agent;follow=true;lastPane='';
@@ -148,7 +156,7 @@ async function studioPage(version, projectId, huddleId) {
     for(const id of here){
       const state=chatAgent(id)||{status:'waiting-for-host',detail:''};
       list.append(append(node('li',null,'step '+(teamProblem(state)||state.status==='dispatching'?'waiting':'done')),label(teamProblem(state)?'!':state.status==='dispatching'?'••':'✓','bullet'),
-        box('',label(name(id)),small(teamStatusLabel(state.status)+(state.detail&&!['Ready.','Answered.'].includes(state.detail)?' · '+state.detail:'')))));
+        box('',button(name(id),()=>{setReply(null);switchTab('Conversation',filter===id?'':id);to.value=id;draftChanged()}),small(teamStatusLabel(state.status)+(state.detail&&!['Ready.','Answered.'].includes(state.detail)?' · '+state.detail:'')))));
     }
     const change=button('Change agents',edit,'log'),panel=box('',list);
     if(!closed())panel.append(box('row',change));
@@ -254,8 +262,8 @@ async function studioPage(version, projectId, huddleId) {
         note.oninput=update;update();append(card,note,submit,result);list.push(card);
       }
     }
-    el('.total').textContent=list.length;
-    el('.questions').replaceChildren(...(list.length?list:[box('ask',small('No outstanding decisions.'))]));
+    el('.inbox').hidden=!list.length;el('.total').textContent=list.length;
+    el('.questions').replaceChildren(...list);
   }
 
   function receipt(e,id){
@@ -586,7 +594,7 @@ async function studioPage(version, projectId, huddleId) {
     if(lastPlan!==planKey){plan();lastPlan=planKey}
     const inboxKey=JSON.stringify(index.threads.filter(t=>t.needsApproval||t.questions.length).map(t=>[t.huddleId,t.revision,t.needsApproval,t.questions]).sort(([a],[b])=>a.localeCompare(b)));
     if(lastInbox!==inboxKey){inbox();lastInbox=inboxKey}
-    Array.from(el('.tabs').children).forEach((b,i)=>{b.setAttribute('aria-pressed',String(tab===tabs[i][0]));b.hidden=isChat()&&['Handoffs','Knowledge'].includes(tabs[i][0])});
+    showTabs();
     composer.hidden=!h||closed()||!['Conversation','Live'].includes(tab);
     if(tab==='Live'&&h){livePane();return}
     endLive();

@@ -127,7 +127,7 @@ function createRail(openMenu=()=>{}){
     if(more)projects.push(link('#home','plug','folder',more+' more projects'));
     if(frameData.index&&!index.projects.length)projects.push(link('#new-project','project','folder','Create a project'));
     el('.selection').replaceChildren(...projects);
-    el('.agentcaption').hidden=!page.roster.length;el('.count').textContent=page.roster.length;
+    el('.agentcaption').hidden=el('.roster').hidden=!page.roster.length||Boolean(page.huddleId);el('.count').textContent=page.roster.length;
     el('.config').hidden=!page.settings;if(page.settings)el('.config').href=page.settings;
     el('.roster').replaceChildren(...page.roster.map(agent=>{
       const row=node(agent.action?'button':'div',null,'agent row');
@@ -135,8 +135,9 @@ function createRail(openMenu=()=>{}){
       if(agent.title)row.title=agent.title;
       return append(row,frameAvatar(agent.id,agent.info),append(label(agent.name,'grow'),small(agent.note)),label('','signal '+(agent.ready?'':'off')));
     }));
+    // Plugins that are not set up are offered on a thread's Plugins page only.
     const plugins=[...index.plugins.map(p=>[p.name,p.name,p.configured?'Configured':'Set up',p.configured]),
-      ...frameData.links.map(p=>[p.name,p.name==='Slack'?'Slack':'Google Drive',p.connected?'Connected':p.configured?'Connect':'Set up',p.connected])];
+      ...frameData.links.map(p=>[p.name,p.name==='Slack'?'Slack':'Google Drive',p.connected?'Connected':p.configured?'Connect':'Set up',p.connected])].filter(([,,state])=>state!=='Set up');
     el('.plugincaption').hidden=!plugins.length;
     el('.providers').replaceChildren(...plugins.map(([key,title,state,good])=>{
       const b=node('button',null,'plug');b.type='button';b.onclick=()=>page.plugin(key);

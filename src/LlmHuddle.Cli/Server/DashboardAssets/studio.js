@@ -26,6 +26,7 @@ async function studioPage(version, projectId, huddleId) {
   const post=(path,data)=>api(path,{method:'POST',body:JSON.stringify(data)});
   const everyThread=list=>[...list.threads,...(list.plans||[])];
   const mode=workModeControl({changed:()=>refresh(true)});el('.title').append(mode.root);
+  const context=projectContextPanel(()=>(h?.participants||[]).map(p=>({id:p.agentId,name:name(p.agentId)})));el('.shared').append(context.root);
   const cards=planCards({post:(path,body)=>post(path,body),path:id=>roomPath(h.projectId,id),chatPath:()=>'/projects/'+encodeURIComponent(h.projectId)+'/chats/'+encodeURIComponent(h.huddleId),
     name:id=>name(id),avatar:id=>avatar(id,true),icon:key=>icon(key),link:id=>roomLink({projectId:h.projectId,huddleId:id}),refresh:()=>refresh(true),
     automatic:plan=>mode.mode?.approval==='auto'&&new Date(plan.createdAtUtc)>new Date(mode.mode.since),questions:id=>index.threads.flatMap(t=>t.questions).filter(q=>q.huddleId===id)});
@@ -327,6 +328,7 @@ async function studioPage(version, projectId, huddleId) {
       if(targets.length)append(head,icon('arrow'),label(targets.map(name).join(', '),'target'));
       if(d.recipient)append(head,icon('arrow'),label(d.recipient===studioOwner?'You':name(d.recipient),'target'));
       if(!closed()&&!isOwner&&!system)head.append(button('Reply',()=>setReply(e)));
+      if(!closed()&&!system&&text&&text.length<=500){const keep=button('Add to brief',async()=>{keep.disabled=true;keep.textContent=await context.add(text)?'Added':'Could not add'});keep.title='Every agent of this project will know this';head.append(keep)}
       head.append(time);
       const content=box('',head);
       const caption=headings[e.kind]||(!text?humanWords(e.kind):'');
@@ -672,7 +674,8 @@ async function studioPage(version, projectId, huddleId) {
         !catalog.length||tick%10===0?api('/planning-participants'):null,
         path&&full?api(path):null,path&&(full||chat)?api(path+'/deliveries'):null,chat?api(path+'/destinations'):null,
         path&&tab==='Usage'?api(path+'/usage').catch(()=>null):null,
-        projectId&&(tick%10===0||!mode.mode)?mode.load(projectId):null
+        projectId&&(tick%10===0||!mode.mode)?mode.load(projectId):null,
+        projectId&&full?context.load(projectId):null
       ]);
       if(!current(seen))return;
       for(const p of accounts.items){
@@ -687,7 +690,7 @@ async function studioPage(version, projectId, huddleId) {
       if(value)seenTarget=targetKey;
       snapshot=value||snapshot;deliveries=historyData?.items||deliveries;chatStatus=statusData?.items||[];usage=used;
       h=snapshot?.huddle;base=path;project=index.projects.find(p=>p.projectId===projectId)||index.projects[0];
-      loading=false;render();tick++;
+      loading=false;render();context.draw();tick++;
       el('.live').classList.remove('amber');
       el('.live').replaceChildren(label('','signal'),label('Up to date'));
       if(feedback.dataset.retry){feedback.textContent='';delete feedback.dataset.retry}

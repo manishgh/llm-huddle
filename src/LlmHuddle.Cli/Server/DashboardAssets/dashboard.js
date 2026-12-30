@@ -139,7 +139,8 @@ async function projectSettingsPage(project,version) {
   const linkChats=node('a','Link chats','log');linkChats.href=fragment('project',project.projectId,'link-sessions');chats.children[0].append(linkChats);
   const trash=append(node('div',undefined,'hu'),append(node('section',undefined,'info'),node('h2','Trash'),node('p','Moves the project and its threads to Trash. Your files and original chats stay where they are.')));
   const remove=trashButton(project.projectId,null,project.name);remove.className='log';trash.children[0].append(remove);
-  right.append(chats);
+  const shared=projectContextPanel(()=>(frameData.team[project.projectId]?.agents||[]).map(a=>({id:a.agentId,name:a.displayName||agentName(a.agentId)})));
+  append(right,append(node('div',undefined,'hu'),shared.root),chats);
   // What few projects need stays closed.
   const advanced=append(node('details',undefined,'settings-advanced'),node('summary','Advanced'),append(node('div',undefined,'settings-columns'),append(node('div'),threads,settings,hostLinks),append(node('div'),computers,trash)));
   view.append(advanced);
@@ -147,7 +148,7 @@ async function projectSettingsPage(project,version) {
   refreshProjectLinks();
   renderProjectAccess(project,version,settings,refreshProjectLinks).catch(error=>notice(error.message));
   renderProjectPlanningHuddles(project.projectId,version,threads).catch(error=>notice(error.message));
-  await teamCards(project,version,team,computers);
+  await teamCards(project,version,team,computers);await shared.load(project.projectId);
 }
 async function projectPage(projectId,version) {
   const base='/projects/'+encodeURIComponent(projectId);

@@ -33,6 +33,8 @@ public static class ServiceRegistration
         var planningDatabase = State("planning.db");
         services.AddSingleton(_ => new PlanningHuddleStore(planningDatabase));
         services.AddSingleton(_ => new PlanningCallLedger(planningDatabase));
+        services.AddSingleton(_ => new ProjectContextStore(planningDatabase));
+        services.AddSingleton<ProjectContext>();
         services.AddSingleton(sp => new SqliteCollaborationService(State("collaboration.db"), sp.GetRequiredService<PlanningHuddleStore>()));
         services.AddSingleton<ICollaborationService>(sp => sp.GetRequiredService<SqliteCollaborationService>());
         services.AddSingleton<ICollaborationOperator>(sp => sp.GetRequiredService<SqliteCollaborationService>());

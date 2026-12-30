@@ -4,7 +4,7 @@ const source=fs.readFileSync(path.join(__dirname,'../../src/LlmHuddle.Cli/Server
 const html=source;
 // The page shell loads its scripts from DashboardAssets; evaluate them in the same order as the browser.
 const mainScript=fs.readFileSync(path.join(__dirname,'../../src/LlmHuddle.Cli/Server/DashboardAssets/dashboard.js'),'utf8');
-const sharedPages=['frame.js','pages.js'].map(name=>fs.readFileSync(path.join(__dirname,'../../src/LlmHuddle.Cli/Server/DashboardAssets',name),'utf8'));
+const sharedPages=['frame.js','pages.js','project-context.js'].map(name=>fs.readFileSync(path.join(__dirname,'../../src/LlmHuddle.Cli/Server/DashboardAssets',name),'utf8'));
 const sessions=fs.readFileSync(path.join(__dirname,'../../src/LlmHuddle.Cli/Server/DashboardAssets/managed-sessions.js'),'utf8');
 const connectedChats=fs.readFileSync(path.join(__dirname,'../../src/LlmHuddle.Cli/Server/DashboardAssets/connected-chats.js'),'utf8');
 const planningHuddles=fs.readFileSync(path.join(__dirname,'../../src/LlmHuddle.Cli/Server/DashboardAssets/planning-huddles.js'),'utf8');

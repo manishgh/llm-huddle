@@ -143,26 +143,31 @@ internal sealed partial class NativeDestinationService
             var adapter = Adapter(chat.ProjectId, d.AgentId, d.Host) ?? throw new InvalidOperationException("The agent's tool is unknown.");
             // A chat never edits files, whatever the saved destination allows for approved work.
             var run = d with { AllowWorkspaceEdits = false, Mode = d.NativeId is null ? "new" : "existing" };
-            var scope = new NativeDispatchScope(chat.ProjectId, chat.HuddleId, d.AgentId, chat.Revision, model, Chat: true) { Rules = adapter.HidesRules ? ChatRules(chat, d, null) : null };
+            var scope = new NativeDispatchScope(chat.ProjectId, chat.HuddleId, d.AgentId, chat.Revision, model, Chat: true);
             var prompt = ChatPrompt(chat, d, turn, adapter.HidesRules);
+            var isNew = d.NativeId is null;
             // An earlier chat that the tool's app hides is replaced once. The new one reads the whole thread, as when an agent joins.
             var all = d.NativeId is null ? turn : PlanningHuddleStore.NextChatTurn(conversation, d.AgentId, turn.Target - 1, 0);
             if (all is not null && await adapter.PrepareChatAsync(scope, d, ct) is { } prepared)
             {
                 scope = scope with { StartIn = prepared };
                 prompt = ChatPrompt(chat, d with { NativeId = null }, all with { Through = turn.Through }, adapter.HidesRules);
+                isNew = true;
             }
+            (scope, prompt) = await Deliver(scope, adapter, d, isNew ? ChatRules(chat, d, null) : null, prompt, ct);
             var result = await adapter.DispatchAsync(scope, run, prompt, ct);
             if (result.SessionLost && PlanningHuddleStore.NextChatTurn(conversation, d.AgentId, turn.Target - 1, 0) is { } again)
             {
                 // A rebuilt pod or workspace forgot the session. A new one reads the whole thread, as when an agent joins.
                 d = d with { NativeId = null };
-                result = await adapter.DispatchAsync(scope, run with { NativeId = null, Mode = "new" }, ChatPrompt(chat, d, again with { Through = turn.Through }, adapter.HidesRules), ct);
+                (scope, prompt) = await Deliver(scope with { StartIn = null }, adapter, d, ChatRules(chat, d, null), ChatPrompt(chat, d, again with { Through = turn.Through }, adapter.HidesRules), ct);
+                result = await adapter.DispatchAsync(scope, run with { NativeId = null, Mode = "new" }, prompt, ct);
             }
             if (!result.Copied && result.NativeId is not null && (scope.StartIn ?? d.NativeId) is { } expected && !string.Equals(result.NativeId, expected, StringComparison.OrdinalIgnoreCase))
                 result = result with { Success = false, NativeId = expected };
             if (result.Success && result.NativeId is not null)
             {
+                result = KeepNotes(chat.ProjectId, d.AgentId, result);
                 var (answer, goal) = ThreadPlans.TakeGoal(result.Reply);
                 Finish("completed", string.IsNullOrWhiteSpace(answer) ? "Finished without an answer." : "Answered.", result with { Reply = answer });
                 destinations.MarkChatRead(chat.ProjectId, chat.HuddleId, d.AgentId, generation, turn.Through);
@@ -185,6 +190,49 @@ internal sealed partial class NativeDestinationService
         finally { FlushReplies(); }
     }
 
+    /// <summary>Gives the agent its rules and what the project shares, out of sight where its tool allows that. Without <paramref name="rules"/> its session already has them.</summary>
+    /// <param name="prompt">For a tool that cannot hide the rules it already contains them.</param>
+    private async Task<(NativeDispatchScope Scope, string Prompt)> Deliver(NativeDispatchScope scope, INativeHostAdapter adapter, NativeDestination d, string? rules, string prompt, CancellationToken ct)
+    {
+        var shared = context?.Text(scope.ProjectId, d.AgentId) ?? "";
+        // Claude reads its instructions again on every turn, so they are always the current ones.
+        if (adapter.HidesRules && d.Host == "claude")
+            return (scope with { Rules = Join(rules ?? (plans.Get(scope.ProjectId, scope.HuddleId) is { } now ? ChatRules(now.Huddle, d, null) : ""), shared) }, prompt);
+        var stamp = ProjectContext.Stamp(shared);
+        var known = rules is null ? context?.Store.Seen(scope.ProjectId, scope.HuddleId, d.AgentId) : null;
+        var news = known == stamp || known is null && shared.Length == 0 ? "" : rules is not null ? shared :
+            shared.Length == 0 ? "The project brief, roles and links that you got earlier no longer apply." : "This replaces the project brief, roles and links that you got earlier.\n" + shared;
+        if (adapter.HidesRules)
+        {
+            var hidden = Join(rules, news);
+            if (hidden.Length > 0 && !((scope.StartIn ?? d.NativeId) is { } chat && await adapter.TellAsync(d.SessionFolder, chat, hidden, ct)))
+            {
+                // A chat that starts empty takes the rules as an option. One with a history ignores that option, so it gets them in the message.
+                if (rules is not null && d.ForkFrom is null && d.NativeId is null) { scope = scope with { Rules = rules }; hidden = news; }
+                prompt = Join(hidden, prompt);
+            }
+        }
+        else prompt = Join(news, prompt);
+        context?.Store.SetSeen(scope.ProjectId, scope.HuddleId, d.AgentId, stamp);
+        return (scope, prompt);
+        static string Join(string? first, string second) => string.IsNullOrEmpty(first) ? second : second.Length == 0 ? first : first + "\n\n" + second;
+    }
+
+    /// <summary>The chat of a plan shows the plan, without Huddle's instructions around it.</summary>
+    private Task<(NativeDispatchScope Scope, string Prompt)> DeliverPlan(NativeDispatchScope scope, INativeHostAdapter adapter, NativeDestination d, string instruction, CancellationToken ct)
+    {
+        var end = instruction.LastIndexOf("\n\n", StringComparison.Ordinal);
+        return adapter.HidesRules && end > 0 ? Deliver(scope, adapter, d, instruction[..end] + " " + ThreadPlans.NoteRule, instruction[(end + 2)..], ct) : Deliver(scope, adapter, d, null, instruction, ct);
+    }
+
+    private NativeDispatchResult KeepNotes(string project, string agent, NativeDispatchResult result)
+    {
+        if (context is null || !result.Success) return result;
+        var (answer, notes) = ThreadPlans.TakeNotes(result.Reply);
+        context.Keep(project, agent, notes);
+        return result with { Reply = answer };
+    }
+
     /// <param name="title">Null when the rules go on the command line, which other processes can read.</param>
     internal static string ChatRules(PlanningHuddle chat, NativeDestination d, string? title)
     {
@@ -193,7 +241,7 @@ internal sealed partial class NativeDestinationService
               (peers.Length == 0 ? "" : $"Other agents in this thread: {string.Join(", ", peers)}. ") +
               (d.ForkFrom is null ? "" : "You continue from a copy of your earlier chat with your user, so use what you learned there. The original chat goes on separately, and files may have changed since. ") +
               "The project is in your current folder. You may read files. Do not change files or run commands that change anything. " +
-              ThreadPlans.Rule +
+              ThreadPlans.Rule + ThreadPlans.NoteRule +
               "Your final answer is posted in the thread for everyone, so answer directly and briefly. Speak only for yourself." +
               (peers.Length == 0 ? "" : " To ask another agent for an answer, write @their-id; otherwise do not use @.") +
               (title is null ? " A plain message is from your user. Lines of JSON are messages of the thread, and \"from\" names the sender." : "") +

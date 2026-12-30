@@ -442,3 +442,9 @@ nav.page-crumb{padding-top:16px}
 :is(#studio,.hu) .step button.link{padding:0;text-align:left}
 .settings-advanced{margin-top:16px}
 .settings-advanced>summary{cursor:pointer;font-size:13px;font-weight:600;color:var(--ink-2);padding:8px 0}
+:is(#studio,.hu) .context{margin:16px}
+.settings-columns .hu .context{margin:0 0 14px}
+:is(#studio,.hu) .brieftext,:is(#studio,.hu) .version p{white-space:pre-wrap;overflow-wrap:anywhere}
+:is(#studio,.hu) .context textarea{width:100%}
+:is(#studio,.hu) .contextline{gap:8px;padding:8px 0;border-top:1px solid var(--line);font-size:13px}
+:is(#studio,.hu) .contextline .folder{overflow-wrap:anywhere}

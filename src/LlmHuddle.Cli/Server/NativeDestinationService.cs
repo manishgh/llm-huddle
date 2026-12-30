@@ -18,6 +18,8 @@ internal sealed record NativeDispatchScope(string ProjectId,string HuddleId,stri
     public string? StartIn{get;init;}
     /// <summary>Huddle's rules for a chat answer. The tool gets them beside the message, so the owner's chat shows only what was said.</summary>
     public string? Rules{get;init;}
+    /// <summary>A file with the same text, for a tool that can read it from there. Other processes can read a command line.</summary>
+    public string? RulesFile{get;init;}
     /// <summary>The whole conversation or plan is in the prompt. It goes through standard input: command lines are visible to other processes and limited in length.</summary>
     internal bool ThroughInput=>Chat||ShownIn is not null;
 }
@@ -42,13 +44,15 @@ internal interface INativeHostAdapter
     bool HasTools=>true;
     /// <summary>The tool takes <see cref="NativeDispatchScope.Rules"/> apart from the message.</summary>
     bool HidesRules=>false;
+    /// <summary>Puts text into an existing chat that the model reads and the tool's app does not show. False: the tool cannot do this.</summary>
+    Task<bool> TellAsync(string folder,string nativeId,string text,CancellationToken ct)=>Task.FromResult(false);
     bool VerifyExisting(string nativeId,string workspace);
     /// <summary>Prepares a chat that the tool's app shows in the right project. Null: the turn starts its own chat, or keeps the one it has.</summary>
     Task<string?> PrepareChatAsync(NativeDispatchScope scope,NativeDestination destination,CancellationToken ct)=>Task.FromResult<string?>(null);
     Task<NativeDispatchResult> DispatchAsync(NativeDispatchScope scope,NativeDestination destination,string instruction,CancellationToken ct);
 }
 internal sealed partial class NativeDestinationService(NativeDestinationStore destinations,PlanningHuddleStore plans,AgentRegistry bus,
-    WorkspaceConfig config,IEnumerable<INativeHostAdapter> adapters, IAntigravityDesktopLauncher? desktopLauncher=null, ProjectPlanningConnectionStore? planningConnections=null, RemoteComputers? remote=null, Func<ProjectTeam>? team=null)
+    WorkspaceConfig config,IEnumerable<INativeHostAdapter> adapters, IAntigravityDesktopLauncher? desktopLauncher=null, ProjectPlanningConnectionStore? planningConnections=null, RemoteComputers? remote=null, Func<ProjectTeam>? team=null, ProjectContext? context=null)
 {
     /// <summary>A plan made in a thread works without any setup: the agent gets it in its prompt and does not have to fetch it with Huddle's tools.</summary>
     private static bool UsesTools(PlanningHuddle plan,INativeHostAdapter adapter)=>adapter is AntigravityDestinationHost||adapter.HasTools&&plan.ParentId is null;
@@ -233,13 +237,14 @@ internal sealed partial class NativeDestinationService(NativeDestinationStore de
             var instruction=UsesTools(plan,adapter)?HandoffInstructions.Kickoff(plan,destination,approved,worktree,adapter.IsRemote):HandoffInstructions.WithPlan(plans.Get(project,huddle)!,destination,0,worktree,adapter.IsRemote);
             var scope=Scope(plan,destination,modelId,adapter);
             if(destination.NativeId is null)scope=scope with {StartIn=await adapter.PrepareChatAsync(scope,destination,ct)};
+            if(!UsesTools(plan,adapter))(scope,instruction)=await DeliverPlan(scope,adapter,destination,instruction,ct);
             var task=destinations.WithApprovalRouting(plan,(routing,currentDefaults)=>
             {
                 if(!routing.Any(d=>NativeDestinationStore.SameWorkDestination(d,destination)))throw new InvalidOperationException("The native destination changed before dispatch.");
                 return plans.WithAuthorizedWorkStart(project,huddle,plan.Revision,destination,
                     ()=>adapter.DispatchAsync(scope,destination,instruction,ct),currentDefaults);
             });
-            var result=await task;
+            var result=KeepNotes(project,destination.AgentId,await task);
             if(result.NativeId is null&&destination.Mode=="new")result=new(false,null,result.Problem??"Native conversation ID was not confirmed; inspect native host. No further creation will be attempted."){Usage=result.Usage};
             if(result.NativeId is not null&&destination.NativeId is not null&&(!Guid.TryParse(result.NativeId,out var returned)||!Guid.TryParse(destination.NativeId,out var requested)||returned!=requested))
                 result=new(false,destination.NativeId,"Native host returned a different session ID; requested binding retained. Inspect native host."){Usage=result.Usage};
@@ -301,14 +306,16 @@ internal sealed partial class NativeDestinationService(NativeDestinationStore de
         {
             var resumable=destination with {Mode="existing"};
             var instruction=UsesTools(plan,adapter)?HandoffInstructions.FollowUp(plan,destination,targetSequence,deltaFromSequence,adapter.IsRemote?null:WorktreeOf(plan,destination),adapter.IsRemote):HandoffInstructions.WithPlan(plans.Get(project,huddle)!,destination,deltaFromSequence,adapter.IsRemote?null:WorktreeOf(plan,destination),adapter.IsRemote);
+            var scope=Scope(plan,destination,modelId,adapter);
+            if(!UsesTools(plan,adapter))(scope,instruction)=await DeliverPlan(scope,adapter,resumable,instruction,ct);
             var task=destinations.WithApprovalRouting(plan,(routing,currentDefaults)=>
             {
                 if(!routing.Any(d=>d.AgentId==destination.AgentId&&d.Host==destination.Host&&d.AllowWorkspaceEdits==destination.AllowWorkspaceEdits&&SameFolder(d.WorkspacePath,destination.WorkspacePath)))
                     throw new InvalidOperationException("The native destination changed before follow-up dispatch.");
                 return plans.WithAuthorizedWorkStart(project,huddle,plan.Revision,destination,
-                    ()=>adapter.DispatchAsync(Scope(plan,destination,modelId,adapter),resumable,instruction,ct),currentDefaults);
+                    ()=>adapter.DispatchAsync(scope,resumable,instruction,ct),currentDefaults);
             });
-            var result=await task;
+            var result=KeepNotes(project,destination.AgentId,await task);
             if(!result.Copied&&result.NativeId is not null&&(!Guid.TryParse(result.NativeId,out var returned)||!Guid.TryParse(destination.NativeId,out var requested)||returned!=requested))
                 result=new(false,destination.NativeId,"Native host returned a different session ID on follow-up; retained bound session."){Usage=result.Usage};
             destinations.CompleteFollowUp(project,huddle,destination.AgentId,plan.Revision,targetSequence,generation,result.Success?"completed":"failed",result.Detail,result.Copied?result.NativeId??destination.NativeId:destination.NativeId,
@@ -457,22 +464,43 @@ internal sealed class InstalledCliNativeAdapter(string host,string? executable,s
         if(d.NativeId is null)claudeArgs.AddRange(["--session-id",Guid.NewGuid().ToString("D")]);
         else claudeArgs.AddRange(["--resume",d.NativeId]);
         // Without "off" Claude repeats the instructions of the chat's first turn, which may have been made before Huddle's rules.
-        if(scope?.Rules is {} system)claudeArgs.AddRange(["--append-system-prompt",system,"--system-prompt-snapshot","off"]);
+        if(scope?.Rules is {} system)claudeArgs.AddRange([scope.RulesFile is null?"--append-system-prompt":"--append-system-prompt-file",scope.RulesFile??system,"--system-prompt-snapshot","off"]);
         // A chat answer needs no MCP servers, and their tool definitions would be sent with every request.
         if(scope?.Chat==true)claudeArgs.Add("--strict-mcp-config");
         if(instruction is not null)claudeArgs.Add(instruction);
         return claudeArgs;
     }
     public bool HidesRules=>!IsRemote&&(host is "codex" or "claude");
+    public async Task<bool> TellAsync(string folder,string nativeId,string text,CancellationToken ct)
+    {
+        if(host!="codex"||IsRemote||executable is null||prefixArguments is not null)return false;
+        using var timeout=CancellationTokenSource.CreateLinkedTokenSource(ct);timeout.CancelAfter(TimeSpan.FromSeconds(20));
+        try{return await CodexConnection.RunAsync(executable,folder,connection=>connection.TellAsync(nativeId,text),timeout.Token);}
+        catch(Exception e)when(e is IOException or InvalidOperationException or JsonException or KeyNotFoundException or System.ComponentModel.Win32Exception
+            ||e is OperationCanceledException&&!ct.IsCancellationRequested){return false;}
+    }
     public async Task<string?> PrepareChatAsync(NativeDispatchScope scope,NativeDestination d,CancellationToken ct)
     {
-        // A copy of a linked chat keeps what it knows, so it is never replaced.
-        if(projectChats is null||IsRemote||d.ForkFrom is not null)return null;
+        if(projectChats is null||IsRemote)return null;
+        // Codex copies a linked chat into the project first. Its rules can then go into the copy, where its app does not show them.
+        if(d.ForkFrom is not null)return host=="codex"&&d.NativeId is null&&scope.Chat?await projectChats.CopyAsync(scope,d with {NativeId=d.ForkFrom},ct):null;
         return d.NativeId is null||host=="codex"&&CodexSessionUsage.IsHidden(sessionRoot,d.NativeId)?await projectChats.OpenAsync(scope,d,ct):null;
     }
     public async Task<NativeDispatchResult> DispatchAsync(NativeDispatchScope scope,NativeDestination d,string instruction,CancellationToken ct)
     {
         if(scope.StartIn is not null)d=d with {NativeId=scope.StartIn};
+        if(host=="claude"&&!IsRemote&&scope is {Rules:not null,RulesFile:null})
+        {
+            var file=Path.Combine(Path.GetTempPath(),"llm-huddle-"+Guid.NewGuid().ToString("N")+".txt");
+            try
+            {
+                await using(var stream=new FileStream(file,OperatingSystem.IsWindows()?new FileStreamOptions{Mode=FileMode.CreateNew,Access=FileAccess.Write}:
+                    new FileStreamOptions{Mode=FileMode.CreateNew,Access=FileAccess.Write,UnixCreateMode=UnixFileMode.UserRead|UnixFileMode.UserWrite}))
+                    await stream.WriteAsync(System.Text.Encoding.UTF8.GetBytes(scope.Rules),ct);
+                return await DispatchAsync(scope with {RulesFile=file},d,instruction,ct);
+            }
+            finally{File.Delete(file);}
+        }
         using var timeout=CancellationTokenSource.CreateLinkedTokenSource(ct);timeout.CancelAfter(TimeSpan.FromMinutes(15));
         if(_place is null)
         {

@@ -63,6 +63,15 @@ internal sealed class CodexConnection(TextReader output, TextWriter input, Cance
         throw new IOException("Codex closed the project connection.");
     }
 
+    /// <summary>Adds a developer message to a chat. The model reads it, and the Codex app does not show it.</summary>
+    internal async Task<bool> TellAsync(string threadId, string text)
+    {
+        await InitializeAsync();
+        await CallAsync("thread/resume", new { threadId });
+        await CallAsync("thread/inject_items", new { threadId, items = new[] { new { type = "message", role = "developer", content = new[] { new { type = "input_text", text } } } } });
+        return true;
+    }
+
     /// <summary>Starts an empty chat in a Codex project and returns its ID.</summary>
     internal async Task<string> StartChatAsync(string projectId, string folder, string name)
     {

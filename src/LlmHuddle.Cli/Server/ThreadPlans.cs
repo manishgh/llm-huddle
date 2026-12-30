@@ -19,12 +19,27 @@ internal static partial class ThreadPlans
 {
     internal const string Marker = "HUDDLE_PLAN:";
     internal const string ApprovalMarker = "HUDDLE_APPROVAL:";
+    internal const string NoteMarker = "HUDDLE_NOTE:";
+    internal const string NoteRule = "If your answer settles something that every agent of this project must know later, such as a decision or a constraint, add a last line \"" + NoteMarker +
+        " \" with it in one sentence. Huddle puts it in the project brief. Do this rarely, and never for something the brief already says. ";
     internal const string Rule = " If the owner asks for work that changes files or runs commands with an effect, do not do it here. Say in one or two sentences what you suggest, and end with one line \"" + Marker +
         " \" followed by the goal in one or two sentences. Huddle then lets the agents agree on a plan, and the work starts after approval. Use this line only for work the owner asked for, never for a question. " +
         "If the owner must first approve a design or a decision of yours, describe it in your answer and begin that line with \"" + ApprovalMarker + "\" instead. The work then waits for the owner. Do this only for choices that are the owner's to make, not for ordinary steps. ";
 
     [GeneratedRegex(@"^[\s>*_`-]*HUDDLE_(?<kind>PLAN|APPROVAL):[*_`]*[ \t]*(?<goal>[^\r\n]*?)[*_`\s]*$", RegexOptions.Multiline | RegexOptions.CultureInvariant)]
     private static partial Regex MarkerLine();
+
+    [GeneratedRegex(@"^[\s>*_`-]*HUDDLE_NOTE:[*_`]*[ \t]*(?<note>[^\r\n]*?)[*_`\s]*$", RegexOptions.Multiline | RegexOptions.CultureInvariant)]
+    private static partial Regex NoteLine();
+
+    /// <summary>Takes the lines for the project brief out of an answer.</summary>
+    internal static (string? Answer, IReadOnlyList<string> Notes) TakeNotes(string? reply)
+    {
+        if (reply is null || NoteLine().Matches(reply) is not { Count: > 0 } found) return (reply, []);
+        var notes = found.Select(m => m.Groups["note"].Value.Trim()).Where(n => n.Length is > 0 and <= 500).Distinct(StringComparer.OrdinalIgnoreCase).Take(3).ToArray();
+        var answer = NoteLine().Replace(reply, "").Trim();
+        return (answer.Length > 0 ? answer : notes.Length > 0 ? "Noted: " + string.Join(" ", notes) : reply, notes);
+    }
 
     /// <summary>The agent says that the owner must approve this before work starts.</summary>
     internal static bool AsksApproval(string? reply) => reply is not null && MarkerLine().Matches(reply).Any(m => m.Groups["kind"].Value == "APPROVAL");
@@ -74,7 +89,8 @@ internal sealed partial class ProjectTeam
         if (members.Length == 0) throw new InvalidOperationException("No agent of this thread can work now. Its command-line tool is not installed.");
         await PrepareAsync(project, members, plan.RequestId, ct);
         if (plans.GetApprovalPolicy(project) is { Enabled: true, WholeProject: true }) plans.ExtendApprovalPolicy(project, Environment.UserName, Scopes(project, members));
-        return plans.Create(project, plan.Goal, members, plan.RequestId, workspaceMode: destinations.GetProjectWorkspaceMode(project), initiatingAgentId: suggestedBy, requireManualApproval: plan.NeedsApproval, parentId: thread);
+        return plans.Create(project, plan.Goal, members, plan.RequestId, workspaceMode: destinations.GetProjectWorkspaceMode(project), initiatingAgentId: suggestedBy, requireManualApproval: plan.NeedsApproval, parentId: thread,
+            leaderAgentId: context?.Manager(project) is { } manager && members.Contains(manager) ? manager : null);
     }
 
     /// <summary>An agent answered that a request of the owner needs a plan. When several agents say so, the first one counts.</summary>

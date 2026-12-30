@@ -18,7 +18,7 @@ Find your task, follow the steps. New here? Do the [5-minute start](../README.md
 
 ### Create a project
 
-1. Choose **New project**.
+1. Choose **New project** and type what you want to do. Huddle suggests the name and folder and picks Codex and Claude. The agents start at once, and work waits for you only when an agent asks for your approval. Leave the request empty to set the project up without starting work.
 2. Enter a name and pick the project folder.
 3. Tick the agents. Each installed tool joins by itself.
 4. Choose **Create project**.
@@ -161,7 +161,7 @@ The button at the top of every project shows the current choice. Click it to cha
 
 | Choice | What happens |
 | --- | --- |
-| **Ask me first** | Every plan waits until you approve it. New projects start like this. |
+| **Ask me first** | Every plan waits until you approve it. Projects you create without a request start like this. |
 | **Approve automatically** | Work starts as soon as all agents agree on the plan. |
 | **Agents may edit files** | Approved work may change files in the project folder. Without it, agents only read. |
 

@@ -154,13 +154,14 @@ internal sealed partial class NativeDestinationService
                 prompt = ChatPrompt(chat, d with { NativeId = null }, all with { Through = turn.Through }, adapter.HidesRules);
                 isNew = true;
             }
-            (scope, prompt) = await Deliver(scope, adapter, d, isNew ? ChatRules(chat, d, null) : null, prompt, ct);
+            var found = memory is not null && turn.Messages.LastOrDefault(e => e.Kind == "owner.message") is { Message: { } question } ? await memory.RecallAsync(chat.ProjectId, chat.HuddleId, question, ct) : "";
+            (scope, prompt) = await Deliver(scope, adapter, d, isNew ? ChatRules(chat, d, null) : null, prompt, ct, found);
             var result = await adapter.DispatchAsync(scope, run, prompt, ct);
             if (result.SessionLost && PlanningHuddleStore.NextChatTurn(conversation, d.AgentId, turn.Target - 1, 0) is { } again)
             {
                 // A rebuilt pod or workspace forgot the session. A new one reads the whole thread, as when an agent joins.
                 d = d with { NativeId = null };
-                (scope, prompt) = await Deliver(scope with { StartIn = null }, adapter, d, ChatRules(chat, d, null), ChatPrompt(chat, d, again with { Through = turn.Through }, adapter.HidesRules), ct);
+                (scope, prompt) = await Deliver(scope with { StartIn = null }, adapter, d, ChatRules(chat, d, null), ChatPrompt(chat, d, again with { Through = turn.Through }, adapter.HidesRules), ct, found);
                 result = await adapter.DispatchAsync(scope, run with { NativeId = null, Mode = "new" }, prompt, ct);
             }
             if (!result.Copied && result.NativeId is not null && (scope.StartIn ?? d.NativeId) is { } expected && !string.Equals(result.NativeId, expected, StringComparison.OrdinalIgnoreCase))
@@ -192,16 +193,17 @@ internal sealed partial class NativeDestinationService
 
     /// <summary>Gives the agent its rules and what the project shares, out of sight where its tool allows that. Without <paramref name="rules"/> its session already has them.</summary>
     /// <param name="prompt">For a tool that cannot hide the rules it already contains them.</param>
-    private async Task<(NativeDispatchScope Scope, string Prompt)> Deliver(NativeDispatchScope scope, INativeHostAdapter adapter, NativeDestination d, string? rules, string prompt, CancellationToken ct)
+    private async Task<(NativeDispatchScope Scope, string Prompt)> Deliver(NativeDispatchScope scope, INativeHostAdapter adapter, NativeDestination d, string? rules, string prompt, CancellationToken ct, string found = "")
     {
         var shared = context?.Text(scope.ProjectId, d.AgentId) ?? "";
         // Claude reads its instructions again on every turn, so they are always the current ones.
         if (adapter.HidesRules && d.Host == "claude")
-            return (scope with { Rules = Join(rules ?? (plans.Get(scope.ProjectId, scope.HuddleId) is { } now ? ChatRules(now.Huddle, d, null) : ""), shared) }, prompt);
+            return (scope with { Rules = Join(rules ?? (plans.Get(scope.ProjectId, scope.HuddleId) is { } now ? ChatRules(now.Huddle, d, null) : ""), Join(shared, found)) }, prompt);
         var stamp = ProjectContext.Stamp(shared);
         var known = rules is null ? context?.Store.Seen(scope.ProjectId, scope.HuddleId, d.AgentId) : null;
         var news = known == stamp || known is null && shared.Length == 0 ? "" : rules is not null ? shared :
             shared.Length == 0 ? "The project brief, roles and links that you got earlier no longer apply." : "This replaces the project brief, roles and links that you got earlier.\n" + shared;
+        news = Join(news, found);
         if (adapter.HidesRules)
         {
             var hidden = Join(rules, news);

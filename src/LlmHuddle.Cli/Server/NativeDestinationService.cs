@@ -52,7 +52,7 @@ internal interface INativeHostAdapter
     Task<NativeDispatchResult> DispatchAsync(NativeDispatchScope scope,NativeDestination destination,string instruction,CancellationToken ct);
 }
 internal sealed partial class NativeDestinationService(NativeDestinationStore destinations,PlanningHuddleStore plans,AgentRegistry bus,
-    WorkspaceConfig config,IEnumerable<INativeHostAdapter> adapters, IAntigravityDesktopLauncher? desktopLauncher=null, ProjectPlanningConnectionStore? planningConnections=null, RemoteComputers? remote=null, Func<ProjectTeam>? team=null, ProjectContext? context=null)
+    WorkspaceConfig config,IEnumerable<INativeHostAdapter> adapters, IAntigravityDesktopLauncher? desktopLauncher=null, ProjectPlanningConnectionStore? planningConnections=null, RemoteComputers? remote=null, Func<ProjectTeam>? team=null, ProjectContext? context=null, ProjectMemory? memory=null)
 {
     /// <summary>A plan made in a thread works without any setup: the agent gets it in its prompt and does not have to fetch it with Huddle's tools.</summary>
     private static bool UsesTools(PlanningHuddle plan,INativeHostAdapter adapter)=>adapter is AntigravityDestinationHost||adapter.HasTools&&plan.ParentId is null;

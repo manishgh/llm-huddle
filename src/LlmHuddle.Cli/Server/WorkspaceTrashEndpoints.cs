@@ -27,11 +27,12 @@ internal static class WorkspaceTrashEndpoints
                 ? Results.Ok(new { restored = true }) : Results.NotFound(); }
             catch (KeyNotFoundException) { return Results.NotFound(); }
         });
-        group.MapPost("/delete/{projectId}/{threadId?}", (string projectId, string? threadId, PlanningHuddleStore store, ProjectContextStore context) =>
+        group.MapPost("/delete/{projectId}/{threadId?}", async (string projectId, string? threadId, PlanningHuddleStore store, ProjectContextStore context, ProjectMemory memory) =>
         {
             try
             {
                 if (!store.DeleteFromTrash(Environment.UserName, projectId, threadId)) return Results.NotFound();
+                await memory.ForgetAsync(projectId);
                 if (threadId is null) context.Delete(projectId);
                 return Results.Ok(new { deleted = true });
             }

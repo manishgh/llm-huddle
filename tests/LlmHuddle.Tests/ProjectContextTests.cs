@@ -75,4 +75,33 @@ public sealed class ProjectContextTests : IDisposable
         store.Unlink(app, shop);
         Assert.DoesNotContain("Calendar", context.Text(shop, "claude"));
     }
+
+    [Fact]
+    public async Task OnlyAFittingPassageOfAnotherThreadIsFound()
+    {
+        var plans = new PlanningHuddleStore(Path.Combine(_root, "planning.db"));
+        var first = plans.CreateChat("p", "Payments", ["claude", "codex"], Id());
+        plans.OwnerMessage("p", first.HuddleId, "We picked Stripe.", Id());
+        var calls = new List<string>();
+        string Hit(string thread, string score, string text) => $"[2026-11-01T09:05:00.000Z] llm-huddle /{thread[..8]} text  score={score}\n  → get {thread} --from 0 --to 2\n{text}\n  ↳ [user text seq4]\nneighbour\n";
+        var here = "";
+        var memory = new ProjectMemory(plans, Path.Combine(_root, "memory"), null, (_, a, _) =>
+        {
+            calls.Add(a[0]);
+            return Task.FromResult<string?>(a[0] == "index" ? "" : Hit(first.HuddleId, "0.92", "We picked Stripe.") + "---\n" + Hit(here, "0.95", "Same thread") + "---\n" + Hit(first.HuddleId, "0.94", "Which one?") + "---\n" + Hit(first.HuddleId, "0.80", "Off topic"));
+        });
+        Assert.Equal("", await memory.RecallAsync("p", first.HuddleId, "Which payment provider?", default));
+        Assert.Empty(calls);
+
+        here = plans.CreateChat("p", "Second", ["claude", "codex"], Id()).HuddleId;
+        plans.OwnerMessage("p", here, "Which payment provider?", Id());
+        var text = await memory.RecallAsync("p", here, "Which payment provider?", default);
+        Assert.Contains("thread \"Payments\": \"We picked Stripe.\"", text);
+        Assert.DoesNotContain("Same thread", text); Assert.DoesNotContain("Off topic", text); Assert.DoesNotContain("neighbour", text); Assert.DoesNotContain("Which one?", text);
+        Assert.Equal(text, await memory.RecallAsync("p", here, "Which payment provider?", default));
+        await memory.RecallAsync("p", here, "Another question about it", default);
+        Assert.Equal(["index", "recall", "recall"], calls);
+        await memory.ForgetAsync("p");
+        Assert.Empty(Directory.GetDirectories(Path.Combine(_root, "memory")));
+    }
 }

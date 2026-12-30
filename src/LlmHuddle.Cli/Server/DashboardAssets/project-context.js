@@ -64,6 +64,7 @@ function projectContextPanel(agents){
     parts.push(hu.box('row contextline',node('strong','Roles'),hu.text(roles,'grow'),hu.button('Change',editRoles,'link')));
     for(const [agent,folder] of Object.entries(data.folders))parts.push(hu.box('row contextline',node('strong',name(agent)),hu.text(folder,'grow folder')));
     for(const l of data.links)parts.push(hu.box('row contextline',node('strong','Linked'),hu.text(l.name,'grow'),hu.button('Unlink',()=>send('DELETE','/links/'+encodeURIComponent(l.projectId)),'link')));
+    if(data.searchesThreads)parts.push(hu.box('row contextline',node('strong','Earlier threads'),hu.text('Searched on this computer','grow')));
     parts.push(hu.box('row',hu.button('+ Link a project',addLink,'link')),status);
     root.replaceChildren(...parts);
   }

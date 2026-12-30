@@ -10,7 +10,7 @@ using Microsoft.AspNetCore.Routing;
 namespace LlmHuddle.Cli.Server;
 
 /// <summary>Turns a project's brief, roles, folders and links into the text that its agents get, and lets the owner change them.</summary>
-internal sealed class ProjectContext(ProjectContextStore store, PlanningHuddleStore plans, ICollaborationService projects)
+internal sealed class ProjectContext(ProjectContextStore store, PlanningHuddleStore plans, ICollaborationService projects, ProjectMemory? memory = null)
 {
     internal ProjectContextStore Store => store;
 
@@ -73,7 +73,7 @@ internal sealed class ProjectContext(ProjectContextStore store, PlanningHuddleSt
         return new
         {
             brief = history.FirstOrDefault(), words = ProjectContextStore.Words(history.FirstOrDefault()?.Text ?? ""), maxWords = ProjectContextStore.MaxWords,
-            history, proposals = store.Proposals(project), roles = store.Roles(project), folders = store.Folders(project),
+            searchesThreads = memory?.Available == true, history, proposals = store.Proposals(project), roles = store.Roles(project), folders = store.Folders(project),
             links = store.Links(project).Where(names.ContainsKey).Select(id => new { projectId = id, name = names[id] })
         };
     }

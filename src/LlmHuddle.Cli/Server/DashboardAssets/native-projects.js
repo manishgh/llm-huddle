@@ -143,7 +143,7 @@ async function nativeProjectStartupLinks(projectId,version,mount) {
 }
 
 /** The ways to begin, as one row of tabs on top of their pages. */
-const START_WAYS=[['#new-project','Something new'],['#link-sessions','Chats I already have']];
+const START_WAYS=[['#new-project','Something new'],['#pair-chats','Chats I already have'],['#related-projects','Two related projects']];
 function startWays(here){
   const row=node('div',undefined,'start-ways');row.hidden=!studioEnabled;
   for(const [href,title] of START_WAYS){const link=node('a',title);link.href=href;if(href===here)link.setAttribute('aria-current','page');row.append(link)}
@@ -207,6 +207,7 @@ async function newNativeProjectPage(version) {
   append(planning,goalLabel,participantFields,planningDetail);
   const more=append(node('details'),node('summary','More options'),nameField,descriptionField,team,planning);
   const choices=[];
+  let showRoles=()=>{};
   const continueSetup=node('button','Continue after reviewing host setup');
   continueSetup.type='button';continueSetup.hidden=true;
   const modeId=crypto.randomUUID();
@@ -219,6 +220,7 @@ async function newNativeProjectPage(version) {
   const startsThread=()=>mappedHosts().length>=2&&Boolean(goal.value.trim());
   const teamChoices=()=>selectedHosts().filter(item=>TEAM_HOSTS.includes(item.host));
   function updatePlanning() {
+    showRoles();
     const mapped=mappedHosts();
     planning.hidden=mapped.length<2;
     team.hidden=!teamChoices().length;
@@ -342,6 +344,8 @@ async function newNativeProjectPage(version) {
     fill();change();
   };
   folder.oninput=()=>{ownFolder=true};
+  const roles=typeof roleFields==='function'&&studioEnabled?roleFields([]):null;
+  if(roles){fieldset.append(roles.element);showRoles=()=>{const chosen=selectedHosts();roles.element.hidden=chosen.length<2;roles.show(chosen.map(c=>({id:c.host,name:c.shortName})))}}
   append(form,requestField,fieldset,approval,folderField,more,status,submit,continueSetup,openProject);
   view.append(form);if(studioEnabled)pick();
   const change=()=>{if(!project)createRequestId=crypto.randomUUID()};
@@ -375,7 +379,7 @@ async function newNativeProjectPage(version) {
         status.textContent='Setting up '+selected.map(choice=>choice.shortName).join(' and ')+'. This can take a minute.';
         const started=await api('/start-project',{method:'POST',body:JSON.stringify({name:name.value.trim(),description:description.value.trim(),workspacePath,createFolder:createFolder.checked,
           agents:selected.map(choice=>chosenParticipant(choice)?.registered?{host:choice.host,agentId:chosenParticipant(choice).agentId}:{host:choice.host}),
-          message:request.value.trim()||null,approval:ask.checked?'ask':'auto',allowEdits:edits.checked,useWorktrees:worktrees.checked,requestId:createRequestId})});
+          message:request.value.trim()||null,approval:ask.checked?'ask':'auto',allowEdits:edits.checked,useWorktrees:worktrees.checked,...(roles&&selected.length>1?{roles:roles.value()}:{}),requestId:createRequestId})});
         await workspaceRefreshProjects(true).catch(()=>{});
         if(!current())return;
         const target=started.threadId?fragment('project',started.projectId,'huddle',started.threadId):fragment('project',started.projectId);
@@ -457,7 +461,7 @@ async function linkSessionsPage(projectId,version) {
   if(version!==routeVersion)return;
   const current=()=>version===routeVersion&&form.isConnected;
   append(view,heading(projectId?'Link chats to '+projects.name:'Link existing chats','Bring chats you already have into one project. Each agent continues from a copy, so your original chats stay as they are, even while they are open.'));
-  if(!projectId)view.append(startWays('#link-sessions'));
+  if(!projectId)view.append(startWays('#pair-chats'));
   const form=node('form',undefined,'link-sessions'),search=node('input'),list=node('div',undefined,'session-list'),empty=node('p',undefined,'help');
   const field=(text,input)=>append(node('div',undefined,'guided-field'),append(node('label',text),input));
   const option=(text,checked)=>{const label=node('label',undefined,'remember'),input=node('input');input.type='checkbox';input.checked=checked;append(label,input,node('span',text));return {label,input}};

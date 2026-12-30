@@ -5,7 +5,7 @@ Find your task, follow the steps. New here? Do the [5-minute start](../README.md
 | Start | Work together | Set up and fix |
 | --- | --- | --- |
 | [Create a project](#create-a-project) | [Ask your agents](#ask-your-agents) | [Connect an agent yourself](#connect-an-agent-yourself) |
-| [Link chats you already have](#link-chats-you-already-have) | [Let agents do the work](#let-agents-do-the-work) | [Set up Antigravity](#set-up-antigravity) |
+| [Link chats you already have](#link-several-chats-into-one-thread) | [Let agents do the work](#let-agents-do-the-work) | [Set up Antigravity](#set-up-antigravity) |
 | [Add or remove agents](#add-or-remove-agents) | [Watch every agent live](#watch-every-agent-live) | [Settings](#settings) |
 | [Use other computers](#use-other-computers) | [Use fewer tokens](#use-fewer-tokens) | [Commands](#commands) |
 | [Move between projects](#move-between-projects) | [Terminals](#terminals-stay-open-when-huddle-restarts) | [When something goes wrong](#when-something-goes-wrong) |
@@ -36,7 +36,39 @@ Two options are worth knowing:
 - **Give each agent its own Git worktree**: every agent gets its own copy of the code, so they never overwrite each other. The folder must be a Git repository with at least one commit.
 - **Let agents edit files after you approve a plan**: without it, approved work is read-only.
 
-### Link chats you already have
+### Pair chats you already have
+
+Choose **+ Start**, then **Chats I already have**. Pick a project on each side, then pair the chats with the lists. Each pair becomes one Huddle thread. Each agent continues from a copy, so your original chats do not change. Choose **Start a new chat** on one side when there is no matching chat.
+
+The agents share the project brief and what they write in the thread. They do not get each other's old conversation.
+
+### Connect two related repositories
+
+Choose **+ Start**, then **Two related projects**. Enter a folder or a Git address for each side and choose the agent that works there. Huddle copies a Git address to the folder you choose, with the Git sign-in that this computer already has. Do not put a password or token in the address.
+
+Both agents talk in one thread. Each one works in its own repository and asks the other about anything that affects both.
+
+### Choose roles
+
+On every Start page, and under **Roles** beside a thread, you can choose:
+
+- **No fixed roles**: every agent plans, builds and reviews.
+- **Let the agents decide**: they agree on a project manager and a reviewer.
+- **I choose**: you give each agent a role. The project manager leads the plans and can also design and code.
+
+### Share a project brief
+
+The **Project brief** beside a thread holds what every agent must know, in at most 600 words. Write it yourself, or choose **Add to brief** on a message. Agents can add a decision too. When plans start automatically, their note is saved at once. Otherwise you choose **Keep** or **Dismiss**. **Earlier versions** brings back an older text.
+
+**Link a project** lets agents that are in both projects read both briefs. Nothing else is shared.
+
+### Search earlier threads with Funes
+
+When [Funes](https://github.com/huggingface/funes) is installed, agents get up to three fitting passages from other threads of the same project with your message. Run a Funes search once yourself first, because it downloads its search models (about 256 MB) then. Huddle never starts that download.
+
+The search runs on this computer. Huddle keeps a separate index for each project in `.llm-huddle/memory`, apart from your own Funes memory, and publishes nothing.
+
+### Link several chats into one thread
 
 Already working on something in Codex, Claude or Gemini? Bring those chats together instead of explaining everything again.
 
@@ -312,7 +344,7 @@ To wake one chat of your choice instead of a new one, use `llm-huddle wake-chat 
 
 ### Let two existing chats write to each other
 
-This is for two chats that stay in their own windows. For most work, [linking chats](#link-chats-you-already-have) is simpler.
+This is for two chats that stay in their own windows. For most work, [linking chats](#link-several-chats-into-one-thread) is simpler.
 
 1. Connect both tools through `llm-huddle connect` (the stdio example above), and add one option so that Huddle can tell chats apart:
 

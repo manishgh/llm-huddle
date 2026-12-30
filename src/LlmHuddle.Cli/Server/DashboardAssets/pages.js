@@ -18,7 +18,7 @@ const hu={
 
 async function homePage(version){
   const top=heading('Projects','Every project has its own agents, threads and folder.',null);
-  top.append(append(node('div',undefined,'page-actions'),hu.link('Link existing chats','#link-sessions','button-link'),hu.link('+ Start','#new-project','button-link primary-link')));
+  top.append(append(node('div',undefined,'page-actions'),hu.link('Pair existing chats','#pair-chats','button-link'),hu.link('+ Start','#new-project','button-link primary-link')));
   const needs=hu.box(''),list=hu.box('cards'),page=hu.box('hu page',needs,list);append(view,top,page);
   const inbox=await api('/approval-inbox?offset=0&limit=5&pendingOnly=true').catch(()=>({items:[]}));
   if(version!==routeVersion)return;

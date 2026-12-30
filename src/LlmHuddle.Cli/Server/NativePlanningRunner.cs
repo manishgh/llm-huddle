@@ -118,7 +118,7 @@ internal sealed class NativePlanningRunner : BackgroundService
 
     private async Task RunConnection(ProjectPlanningConnection c, INativePlanningCaller caller, string? modelId, CancellationToken ct)
     {
-        var repoMap = RepoMapBuilder.Build(_destinations?.GetProjectWorkingFolder(c.ProjectId));
+        var repoMap = RepoMapBuilder.Build(_context?.Store.Folders(c.ProjectId).GetValueOrDefault(c.AgentId) ?? _destinations?.GetProjectWorkingFolder(c.ProjectId));
         foreach (var h in _plans.List(c.ProjectId).Where(h => h.State is PlanningHuddleState.Planning or PlanningHuddleState.ChangesRequested))
         {
             var own = h.Participants.FirstOrDefault(p => p.AgentId == c.AgentId);

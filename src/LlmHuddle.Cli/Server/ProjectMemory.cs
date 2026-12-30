@@ -13,7 +13,7 @@ namespace LlmHuddle.Cli.Server;
 internal sealed partial class ProjectMemory(PlanningHuddleStore plans, string root, string? executable, Func<string, string[], CancellationToken, Task<string?>>? run = null)
 {
     // In the trial, passages that answered the question scored 0.82 to 0.97 and the others 0.64 to 0.86. A missed passage costs less than a wrong one on every turn.
-    internal const double MinimumScore = 0.865;
+    internal const double MinimumScore = 0.84;
     private const int MaxHits = 3, MaxHitLength = 600;
     private static readonly JsonSerializerOptions Json = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
     private readonly SemaphoreSlim _gate = new(1, 1);

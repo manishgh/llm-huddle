@@ -448,3 +448,20 @@ nav.page-crumb{padding-top:16px}
 :is(#studio,.hu) .context textarea{width:100%}
 :is(#studio,.hu) .contextline{gap:8px;padding:8px 0;border-top:1px solid var(--line);font-size:13px}
 :is(#studio,.hu) .contextline .folder{overflow-wrap:anywhere}
+.startform{display:grid;gap:18px;max-width:880px}
+.startform .sides{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+.startform fieldset{display:grid;gap:12px;justify-items:start;min-width:0}
+.startform fieldset .field,.startform .pairs{width:100%}
+.startform :is(select,textarea,input[type=text]){width:100%;min-width:0}
+.startform textarea,.startform .pair select{border:1px solid #484853;border-radius:7px;background:#1a1a20;color:inherit;font:inherit;font-size:13px}
+.startform textarea{padding:10px 11px;resize:vertical}
+.startform .pair select{padding:0 11px;height:38px}
+.startform .compact-browse-btn,.startform fieldset>button:not(.link){padding:6px 12px;border:1px solid var(--line);border-radius:8px;background:none;color:inherit;font-size:13px}
+.startform .pairs{display:grid;gap:10px}
+.startform .pair{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr) auto;gap:10px;align-items:center}
+.startform .pairmark{color:var(--ink-2)}
+.startform>button.primary{justify-self:start}
+.startoptions,.roles,.rolerows{display:grid;gap:12px}
+.rolerows{grid-template-columns:repeat(auto-fit,minmax(180px,1fr))}
+.rolerows[hidden],.roles[hidden]{display:none}
+@media(max-width:700px){.startform .sides,.startform .pair{grid-template-columns:1fr}}

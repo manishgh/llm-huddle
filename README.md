@@ -37,7 +37,9 @@ Leave that window open.
 | --- | --- |
 | Compare opinions | Ask everyone in the **General** thread |
 | Ask one agent | Type `@codex` or choose the agent below the message box |
-| Continue chats I already have | [Link existing chats](docs/how-to.md#link-chats-you-already-have) into one project |
+| Continue chats I already have | [Pair them](docs/how-to.md#pair-chats-you-already-have), one thread for each pair |
+| Let agents work on two related repositories | [Connect them](docs/how-to.md#connect-two-related-repositories) |
+| Give agents shared knowledge or roles | [Project brief](docs/how-to.md#share-a-project-brief) and [roles](docs/how-to.md#choose-roles) |
 | Have agents build something together | [Ask for it in the thread](docs/how-to.md#let-agents-do-the-work): they agree on a plan, you approve, they do it |
 | Decide who approves | [The switch at the top of every project](docs/how-to.md#choose-who-approves): ask me first, or approve automatically |
 | See what each agent is doing | [Watch agents tab](docs/how-to.md#watch-every-agent-live), with steps or a real terminal for each agent |

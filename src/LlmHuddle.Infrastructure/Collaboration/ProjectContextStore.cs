@@ -29,6 +29,7 @@ public sealed class ProjectContextStore
             CREATE TABLE IF NOT EXISTS project_links(a TEXT NOT NULL,b TEXT NOT NULL,PRIMARY KEY(a,b));
             CREATE TABLE IF NOT EXISTS project_roles(project TEXT PRIMARY KEY,value TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS project_agent_folders(project TEXT NOT NULL,agent TEXT NOT NULL,folder TEXT NOT NULL,PRIMARY KEY(project,agent));
+            CREATE TABLE IF NOT EXISTS project_thread_chats(project TEXT NOT NULL,thread TEXT NOT NULL,agent TEXT NOT NULL,session TEXT NOT NULL,PRIMARY KEY(project,thread,agent));
             CREATE TABLE IF NOT EXISTS project_context_seen(project TEXT NOT NULL,thread TEXT NOT NULL,agent TEXT NOT NULL,stamp TEXT NOT NULL,PRIMARY KEY(project,thread,agent));
             """);
         if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite);
@@ -102,6 +103,10 @@ public sealed class ProjectContextStore
         Read("SELECT agent,folder FROM project_agent_folders WHERE project=$0 ORDER BY agent", r => (r.GetString(0), r.GetString(1)), project).ToDictionary(x => x.Item1, x => x.Item2, StringComparer.Ordinal);
     public void SetFolder(string project, string agent, string folder) => Run("INSERT INTO project_agent_folders VALUES($0,$1,$2) ON CONFLICT(project,agent) DO UPDATE SET folder=$2", project, agent, folder);
 
+    /// <summary>The owner's earlier chat that an agent continues, from a copy, in this thread.</summary>
+    public string? ThreadChat(string project, string thread, string agent) => Read("SELECT session FROM project_thread_chats WHERE project=$0 AND thread=$1 AND agent=$2", r => r.GetString(0), project, thread, agent).FirstOrDefault();
+    public void SetThreadChat(string project, string thread, string agent, string session) => Run("INSERT INTO project_thread_chats VALUES($0,$1,$2,$3) ON CONFLICT(project,thread,agent) DO UPDATE SET session=$3", project, thread, agent, session);
+
     /// <summary>What an agent's session already knows. It is told again only when something changed.</summary>
     public string? Seen(string project, string thread, string agent) => Read("SELECT stamp FROM project_context_seen WHERE project=$0 AND thread=$1 AND agent=$2", r => r.GetString(0), project, thread, agent).FirstOrDefault();
     public void SetSeen(string project, string thread, string agent, string stamp) =>
@@ -110,7 +115,7 @@ public sealed class ProjectContextStore
     /// <summary>For "Delete forever".</summary>
     public void Delete(string project) => Run("""
         DELETE FROM project_briefs WHERE project=$0;DELETE FROM project_brief_proposals WHERE project=$0;DELETE FROM project_links WHERE a=$0 OR b=$0;
-        DELETE FROM project_roles WHERE project=$0;DELETE FROM project_agent_folders WHERE project=$0;DELETE FROM project_context_seen WHERE project=$0;
+        DELETE FROM project_roles WHERE project=$0;DELETE FROM project_agent_folders WHERE project=$0;DELETE FROM project_context_seen WHERE project=$0;DELETE FROM project_thread_chats WHERE project=$0;
         """, project);
 
     private static string Checked(string text)

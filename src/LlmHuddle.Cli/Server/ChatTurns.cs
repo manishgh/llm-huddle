@@ -50,7 +50,7 @@ internal sealed partial class NativeDestinationService
                 if (current?.Status == "dispatching") continue;
                 if (stored.Any(d => d.AgentId != agent && d.Status == "dispatching") && conversation.Events.Single(e => e.Sequence == turn.Target) is { ActorKind: PlanningActorKind.Agent } trigger &&
                     DateTimeOffset.UtcNow - trigger.CreatedAtUtc < CombineReplies) continue;
-                var destination = current ?? ProposeChatDestination(chat.ProjectId, agent, registrations);
+                var destination = current ?? ProposeChatDestination(chat.ProjectId, chat.HuddleId, agent, registrations);
                 if (destination is null || ChatBlocker(chat.ProjectId, destination, registrations) is not null) continue;
                 var key = $"{chat.ProjectId}:{chat.HuddleId}:{agent}:chat";
                 lock (_dispatchGate)
@@ -75,7 +75,7 @@ internal sealed partial class NativeDestinationService
             var stored = destinations.List(prompt.ProjectId, prompt.HuddleId);
             bool Pending(string agent) => conversation.Huddle.Participants.Any(p => p.AgentId == agent) &&
                 !turns.Any(t => t.AgentId == agent && t.TargetSequence >= prompt.After && t.CompletedAtUtc is not null) &&
-                (stored.FirstOrDefault(d => d.AgentId == agent) ?? ProposeChatDestination(prompt.ProjectId, agent, registrations)) is { } d && ChatBlocker(prompt.ProjectId, d, registrations) is null;
+                (stored.FirstOrDefault(d => d.AgentId == agent) ?? ProposeChatDestination(prompt.ProjectId, prompt.HuddleId, agent, registrations)) is { } d && ChatBlocker(prompt.ProjectId, d, registrations) is null;
             if (prompt.Agents.Any(Pending)) return;
             plans.OwnerMessage(prompt.ProjectId, prompt.HuddleId, prompt.Prompt, prompt.RequestId);
         }
@@ -83,7 +83,7 @@ internal sealed partial class NativeDestinationService
     }
 
     /// <summary>Uses the owner's saved choice for this agent, else the installed CLI of its family, in the project folder.</summary>
-    private NativeDestination? ProposeChatDestination(string project, string agent, IReadOnlyList<AgentRegistration> registrations)
+    private NativeDestination? ProposeChatDestination(string project, string thread, string agent, IReadOnlyList<AgentRegistration> registrations)
     {
         var saved = destinations.CurrentProjectDefaults(project, [agent]).FirstOrDefault();
         var family = registrations.FirstOrDefault(r => r.AgentId == agent)?.Family;
@@ -92,8 +92,8 @@ internal sealed partial class NativeDestinationService
         var adapter = known is null ? null : Adapter(project, agent, known.Info.Host);
         // A linked chat keeps working in its own folder.
         if (adapter is not null && saved?.ForkFrom is not null) return saved with { Status = "ready", Detail = "Ready.", AllowWorkspaceEdits = false };
-        var folder = destinations.GetProjectWorkingFolder(project) ?? saved?.WorkspacePath;
-        return adapter is null ? null : new(agent, adapter.Info.Host, "new", null, folder ?? "", "ready", "Ready.");
+        var folder = context?.Store.Folders(project).GetValueOrDefault(agent) ?? destinations.GetProjectWorkingFolder(project) ?? saved?.WorkspacePath;
+        return adapter is null ? null : new(agent, adapter.Info.Host, "new", null, folder ?? "", "ready", "Ready.") { ForkFrom = context?.Store.ThreadChat(project, thread, agent) };
     }
 
     private string? ChatBlocker(string project, NativeDestination d, IReadOnlyList<AgentRegistration> registrations)
@@ -117,7 +117,7 @@ internal sealed partial class NativeDestinationService
         return chat.Participants.Select(p => Placed(chat.ProjectId, Status(p))).ToArray();
         NativeDestination Status(LlmHuddle.Infrastructure.Collaboration.PlanningParticipant p)
         {
-            var d = stored.FirstOrDefault(s => s.AgentId == p.AgentId) ?? ProposeChatDestination(chat.ProjectId, p.AgentId, registrations);
+            var d = stored.FirstOrDefault(s => s.AgentId == p.AgentId) ?? ProposeChatDestination(chat.ProjectId, chat.HuddleId, p.AgentId, registrations);
             if (d is null) return new NativeDestination(p.AgentId, "unknown", "new", null, "", "waiting-for-host", "Add this agent to the workspace again.");
             if (d.Status == "dispatching") return d;
             if (ChatBlocker(chat.ProjectId, d, registrations) is { } blocker) return d with { Status = "waiting-for-host", Detail = blocker };

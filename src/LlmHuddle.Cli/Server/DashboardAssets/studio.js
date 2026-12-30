@@ -146,7 +146,7 @@ async function studioPage(version, projectId, huddleId) {
     if(startPanel&&startProject===project?.projectId)return startPanel;
     startProject=project?.projectId;
     return startPanel=box('welcome',askCard(),box('flowitem',icon('flow'),box('grow',node('strong','Already have chats in Codex, Claude or Gemini?'),
-      small('Link them as one project. The originals stay as they are.')),link('Link chats','#link-sessions')));
+      small('Link them as one project. The originals stay as they are.')),link('Pair chats','#pair-chats')));
   }
 
   // Who is in this chat. The owner can change it at any time.

@@ -168,7 +168,7 @@ internal sealed partial class ProjectTeam
             var host = known.GetValueOrDefault(id)?.Family switch { ModelFamily.CodexGpt => "codex", ModelFamily.Claude => "claude", ModelFamily.Gemini => "gemini", _ => throw new InvalidOperationException("Add " + id + " to the workspace again.") };
             Connect(project, id, host);
             if (destinations.CurrentProjectDefaults(project, [id]).Count > 0) continue;
-            var folder = destinations.GetProjectWorkingFolder(project) ?? destinations.SetProjectWorkingFolder(project, Root)!;
+            var folder = context?.Store.Folders(project).GetValueOrDefault(id) ?? destinations.GetProjectWorkingFolder(project) ?? destinations.SetProjectWorkingFolder(project, Root)!;
             await native.SetProjectWorkDestinationAsync(project, id, host, "new", null, folder, StepId(requestId, "work:" + id), allowEdits && CanEdit(host), ct);
         }
     }

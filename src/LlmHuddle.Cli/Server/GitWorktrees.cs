@@ -4,7 +4,7 @@ using LlmHuddle.Infrastructure.Collaboration;
 namespace LlmHuddle.Cli.Server;
 
 /// <summary>One Git worktree per agent and thread, so agents that edit the same project do not overwrite each other.</summary>
-internal static class GitWorktrees
+internal static partial class GitWorktrees
 {
     internal static string Branch(string huddleId, string agentId) => $"huddle/{Short(huddleId)}/{agentId}";
     internal static string PathFor(string folder, string huddleId, string agentId) =>
@@ -36,6 +36,36 @@ internal static class GitWorktrees
         catch (Exception ex) when (!ct.IsCancellationRequested && ex is IOException or InvalidOperationException or System.ComponentModel.Win32Exception or OperationCanceledException) { }
     }
 
+    internal static bool IsAddress(string source) => source.StartsWith("https://", StringComparison.OrdinalIgnoreCase) || source.StartsWith("ssh://", StringComparison.OrdinalIgnoreCase) || RemotePath().IsMatch(source);
+    [System.Text.RegularExpressions.GeneratedRegex(@"^[\w.-]{2,}@[\w.-]+:[^\s:]+$")]
+    private static partial System.Text.RegularExpressions.Regex RemotePath();
+
+    /// <summary>Gets a repository into a new folder below <paramref name="parent"/>. A copy of the same address that is already there is used as it is.</summary>
+    internal static async Task<string> CloneAsync(string address, string parent, CancellationToken ct)
+    {
+        address = address.Trim();
+        if (!IsAddress(address) || address.Any(c => char.IsControl(c) || char.IsWhiteSpace(c))) throw new ArgumentException("Use a Git address that starts with https:// or ssh://, or looks like git@host:name.");
+        if (Uri.TryCreate(address, UriKind.Absolute, out var uri) && (uri.UserInfo.Contains(':') || uri.Scheme == "https" && uri.UserInfo.Length > 0))
+            throw new ArgumentException("Leave passwords and tokens out of the address. Git uses the sign-in it already has on this computer.");
+        var name = address.TrimEnd('/').Split('/', ':')[^1];
+        if (name.EndsWith(".git", StringComparison.OrdinalIgnoreCase)) name = name[..^4];
+        if (name.Length == 0 || name.StartsWith('.') || name.Any(c => !char.IsAsciiLetterOrDigit(c) && c is not ('-' or '_' or '.'))) throw new ArgumentException("The address does not end with a repository name.");
+        var target = Path.Combine(parent, name);
+        try
+        {
+            Directory.CreateDirectory(parent);
+            if (Directory.Exists(target) && Directory.EnumerateFileSystemEntries(target).Any())
+                return Exists(target) && (await Git(target, ct, "config", "--get", "remote.origin.url")).Output.Trim() == address ? target
+                    : throw new ArgumentException($"The folder {target} already exists and is not a copy of this address. Choose that folder itself, or another place.");
+            var cloned = await Git(parent, ct, TimeSpan.FromMinutes(10), "clone", "--", address, target);
+            if (cloned.Code == 0) return target;
+            var line = cloned.Error.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries).LastOrDefault() ?? "";
+            throw new ArgumentException("Git could not get " + name + ". " + (line.Length > 240 ? line[..240] : line));
+        }
+        catch (Exception e) when (e is InvalidOperationException or System.ComponentModel.Win32Exception || e is OperationCanceledException && !ct.IsCancellationRequested)
+        { throw new ArgumentException("Git could not get " + name + " on this computer."); }
+    }
+
     internal static async Task<(bool Ready, string Detail)> ProvisionAsync(string folder, string huddleId, string agentId, CancellationToken ct)
     {
         var path = PathFor(folder, huddleId, agentId);
@@ -61,23 +91,26 @@ internal static class GitWorktrees
         }
     }
 
-    private static async Task<(int Code, string Error)> Git(string folder, CancellationToken ct, params string[] arguments)
+    private static Task<(int Code, string Error, string Output)> Git(string folder, CancellationToken ct, params string[] arguments) => Git(folder, ct, TimeSpan.FromSeconds(60), arguments);
+    private static async Task<(int Code, string Error, string Output)> Git(string folder, CancellationToken ct, TimeSpan limit, params string[] arguments)
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        timeout.CancelAfter(TimeSpan.FromSeconds(60));
+        timeout.CancelAfter(limit);
         var start = new ProcessStartInfo("git")
         {
             WorkingDirectory = folder, UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true
         }.WithUtf8Streams();
         foreach (var argument in new[] { "-c", "safe.directory=*" }.Concat(arguments)) start.ArgumentList.Add(argument);
+        // Nobody can answer a question that Git asks here.
+        start.Environment["GIT_TERMINAL_PROMPT"] = "0";
+        start.Environment["GCM_INTERACTIVE"] = "never";
         using var process = Process.Start(start) ?? throw new IOException("Git executable could not be started.");
         try
         {
             var output = process.StandardOutput.ReadToEndAsync(timeout.Token);
             var error = process.StandardError.ReadToEndAsync(timeout.Token);
             await process.WaitForExitAsync(timeout.Token);
-            await output;
-            return (process.ExitCode, (await error).Trim());
+            return (process.ExitCode, (await error).Trim(), await output);
         }
         catch { try { if (!process.HasExited) process.Kill(true); } catch (InvalidOperationException) { } throw; }
     }

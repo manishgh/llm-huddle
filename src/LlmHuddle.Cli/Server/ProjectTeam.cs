@@ -10,7 +10,7 @@ using Microsoft.Extensions.DependencyInjection;
 
 namespace LlmHuddle.Cli.Server;
 
-/// <summary><paramref name="Computer"/> and <paramref name="Folder"/> are set for a new agent on another computer.</summary>
+/// <summary><paramref name="Computer"/> and <paramref name="Folder"/> are set for a new agent on another computer. <paramref name="Folder"/> alone gives an agent on this computer its own folder.</summary>
 internal sealed record TeamAgent(string Host, string? AgentId = null, string? Computer = null, string? Folder = null);
 internal sealed record TeamSetup(TeamAgent[] Agents, string RequestId, bool UseWorktrees = false, bool AllowWorkspaceEdits = false);
 internal sealed record TeamMember(string AgentId, string DisplayName, string Host, string Status, string Detail, string? Place = null);
@@ -51,6 +51,8 @@ internal sealed partial class ProjectTeam(NativeDestinationService native, Nativ
                 var agent = choice.Computer is null ? await RegisterAsync(choice, ct) : await RegisterRemoteAsync(project, choice, ct);
                 id = agent.AgentId;
                 if (members.Contains(id)) continue;
+                var own = choice.Computer is null && choice.Folder is { } separate ? separate : folder;
+                if (choice.Computer is null && choice.Folder is not null) context?.Store.SetFolder(project, id, own);
                 if (computers?.Place(project, id) is { } place)
                 {
                     // Its tool runs on the other computer. Nothing is needed here.
@@ -70,7 +72,7 @@ internal sealed partial class ProjectTeam(NativeDestinationService native, Nativ
                 }
                 Connect(project, id, choice.Host);
                 if (cli is { Available: true } && destinations.CurrentProjectDefaults(project, [id]).Count == 0)
-                    await native.SetProjectWorkDestinationAsync(project, id, cli.Host, "new", null, folder, StepId(setup.RequestId, id), setup.AllowWorkspaceEdits, ct);
+                    await native.SetProjectWorkDestinationAsync(project, id, cli.Host, "new", null, own, StepId(setup.RequestId, id), setup.AllowWorkspaceEdits, ct);
                 members.Add(id);
             }
             catch (Exception e) when (e is ArgumentException or InvalidOperationException)

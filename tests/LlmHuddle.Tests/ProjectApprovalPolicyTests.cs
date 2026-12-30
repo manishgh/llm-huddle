@@ -100,20 +100,6 @@ public sealed class ProjectApprovalPolicyTests:IDisposable
         Assert.Throws<InvalidOperationException>(()=>plans.WithAuthorizedWorkStart("p",h.HuddleId,h.Revision,Routes()[0],()=>Interlocked.Increment(ref starts),Routes()));Assert.Equal(1,starts);
     }
     [Fact]
-    public void MoveRequiresFreshManualApprovalEvenIfLegacyWriterDropsTheNewFlag()
-    {
-        var clock=new Clock();var plans=Plans(clock);var policy=plans.SetApprovalPolicy("target",Environment.UserName,0,true,Scopes(),Key());clock.Now=clock.Now.AddSeconds(1);
-        var h=Agreed(plans,"source","Goal text contains project-standing-policy but is not an approval source");h=plans.MoveProject("source","target",h.HuddleId,h.Revision,h.LastEventSequence,Key());
-        foreach(var agent in new[]{"codex","claude"})h=plans.Accept(agent,h.HuddleId,h.Revision,Key());
-        Assert.Null(plans.ApproveUnderPolicy("target",h.HuddleId,h.Revision,policy.PolicyId,policy.Version,Routes(),Routes()));
-        using(var db=new Microsoft.Data.Sqlite.SqliteConnection(new Microsoft.Data.Sqlite.SqliteConnectionStringBuilder{DataSource=Path.Combine(_root,"planning.db"),Pooling=false}.ToString()))
-        {db.Open();using var cmd=db.CreateCommand();cmd.CommandText="UPDATE planning_huddles SET payload_json=json_remove(payload_json,'$.requiresFreshApproval') WHERE huddle_id=$h";cmd.Parameters.AddWithValue("$h",h.HuddleId);cmd.ExecuteNonQuery();}
-        Assert.False(plans.Read("codex",h.HuddleId).Huddle.RequiresFreshApproval);Assert.Null(plans.ApproveUnderPolicy("target",h.HuddleId,h.Revision,policy.PolicyId,policy.Version,Routes(),Routes()));
-        h=plans.Approve("target",h.HuddleId,h.Revision,Key());Assert.False(h.RequiresFreshApproval);
-        h=plans.RequestChanges("target",h.HuddleId,h.Revision,"Reconsider the same policy-bounded scope",Key());foreach(var agent in new[]{"codex","claude"})h=plans.Accept(agent,h.HuddleId,h.Revision,Key());
-        Assert.NotNull(plans.ApproveUnderPolicy("target",h.HuddleId,h.Revision,policy.PolicyId,policy.Version,Routes(),Routes()));
-    }
-    [Fact]
     public void DestinationChangesAndDefaultRevocationFenceAutomaticDispatch()
     {
         var clock=new Clock();var plans=Plans(clock);var routes=new NativeDestinationStore(Path.Combine(_root,"native.db"),clock);

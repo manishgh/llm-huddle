@@ -5,10 +5,10 @@ Find your task, follow the steps. New here? Do the [5-minute start](../README.md
 | Start | Work together | Set up and fix |
 | --- | --- | --- |
 | [Create a project](#create-a-project) | [Ask your agents](#ask-your-agents) | [Connect an agent yourself](#connect-an-agent-yourself) |
-| [Link chats you already have](#link-several-chats-into-one-thread) | [Let agents do the work](#let-agents-do-the-work) | [Set up Antigravity](#set-up-antigravity) |
-| [Add or remove agents](#add-or-remove-agents) | [Watch every agent live](#watch-every-agent-live) | [Settings](#settings) |
-| [Use other computers](#use-other-computers) | [Use fewer tokens](#use-fewer-tokens) | [Commands](#commands) |
-| [Move between projects](#move-between-projects) | [Terminals](#terminals-stay-open-when-huddle-restarts) | [When something goes wrong](#when-something-goes-wrong) |
+| [Pair chats you already have](#pair-chats-you-already-have) | [Let agents do the work](#let-agents-do-the-work) | [Set up Antigravity](#set-up-antigravity) |
+| [Connect two related repositories](#connect-two-related-repositories) | [Watch every agent live](#watch-every-agent-live) | [Settings](#settings) |
+| [Choose roles](#choose-roles) | [Use fewer tokens](#use-fewer-tokens) | [Commands](#commands) |
+| [Use other computers](#use-other-computers) | [Terminals](#terminals-stay-open-when-huddle-restarts) | [When something goes wrong](#when-something-goes-wrong) |
 
 **About the commands.** `llm-huddle` below stands for the program. If you run Huddle from the source code, type `dotnet run --project src/LlmHuddle.Cli -c Release --` instead. Run commands in the folder where you started Huddle, or add `--workspace <folder>`.
 
@@ -18,12 +18,9 @@ Find your task, follow the steps. New here? Do the [5-minute start](../README.md
 
 ### Create a project
 
-1. Choose **+ Start** and type what you want to do. Huddle suggests the name and folder and picks Codex and Claude. Choose whether plans start automatically or wait for you; your choice is kept for the next project. **Create project** then does everything, also when you leave the page. Leave the request empty to set the project up without starting work.
-2. Enter a name and pick the project folder.
-3. Tick the agents. Each installed tool joins by itself.
-4. Choose **Create project**.
-
-![The New project page](images/new-project.jpg)
+1. Choose **+ Start** and type what you want to do. Huddle suggests the name and folder and ticks Codex and Claude. Change them if you like.
+2. Choose [roles](#choose-roles), and whether plans start automatically or wait for you. Your choice is kept for the next project.
+3. Choose **Create project**. Huddle does the rest, also when you leave the page. Leave the request empty to set the project up without starting work.
 
 The project opens in its **General** thread. If an agent could not join, the page says why.
 
@@ -31,7 +28,7 @@ Codex and Claude get the project too: Codex a project with a default chat, Claud
 
 In Codex, **General** continues in that default chat. Every other thread and every plan gets its own chat in the same Codex project. An empty chat shows up in the Codex app after its first message. If a chat is open in the Codex app while Huddle needs it, Huddle goes on in a copy called *General (continued)*, because Codex allows only one writer per chat.
 
-Two options are worth knowing:
+Two options under **More options** are worth knowing:
 
 - **Give each agent its own Git worktree**: every agent gets its own copy of the code, so they never overwrite each other. The folder must be a Git repository with at least one commit.
 - **Let agents edit files after you approve a plan**: without it, approved work is read-only.
@@ -72,7 +69,7 @@ The search runs on this computer. Huddle keeps a separate index for each project
 
 Already working on something in Codex, Claude or Gemini? Bring those chats together instead of explaining everything again.
 
-1. Choose **Link existing chats** on Home or **Chats I already have** on the **Start** page.
+1. On the **Start** page, choose **Chats I already have**, then **Link them together** at the bottom.
 2. Select one to eight chats. They can come from different tools and folders.
 3. Enter a project name and, if you like, a **Prompt for all agents**.
 4. Choose **Link as project**.

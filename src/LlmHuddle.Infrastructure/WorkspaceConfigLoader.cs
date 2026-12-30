@@ -5,7 +5,6 @@ namespace LlmHuddle.Infrastructure;
 public static class WorkspaceConfigLoader
 {
     public const string StateDirectoryName = ".llm-huddle";
-    public const string DefaultConfigRelativePath = StateDirectoryName + "/config.json";
 
     public static string GetConfigPath(string? workspaceRoot = null) =>
         Path.Combine(ResolveRoot(workspaceRoot), StateDirectoryName, "config.json");

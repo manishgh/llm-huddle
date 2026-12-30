@@ -359,17 +359,6 @@ public sealed partial class PlanningHuddleStore
         });
     }
 
-    public PlanningHuddle UpdateGoal(string projectId, string huddleId, int expectedRevision, string goal, string requestId)
-    {
-        Text(goal, 20000);
-        return Change("owner.update_goal", requestId, new { projectId, huddleId, expectedRevision, goal }, (db, tx) =>
-        {
-            var huddle = Owner(db, tx, projectId, huddleId); RequirePlanning(huddle); Revision(huddle, expectedRevision);
-            huddle = NewRevision(huddle) with { Goal = goal, Title = null };
-            Save(db, tx, huddle); huddle = Event(db, tx, huddle, PlanningActorKind.Owner, Environment.UserName, "plan.goal_updated", null, PlanData(huddle)); return huddle;
-        });
-    }
-
     public PlanningHuddle SetTitle(string projectId, string huddleId, int expectedRevision, string title)
     {
         Text(title, 120);

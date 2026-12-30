@@ -42,7 +42,7 @@ public sealed class PlanningHuddleTools(PlanningHuddleStore planning, Collaborat
     private const string SummaryKey = "summary";
     // These events store a copy of the whole plan, which the answer already contains.
     private static bool ChangesPlan(PlanningHuddleEvent e) =>
-        e.Kind is "huddle.created" or "plan.role_proposed" or "plan.changes_requested" or "plan.goal_updated" or "work.approved";
+        e.Kind is "huddle.created" or "plan.role_proposed" or "plan.changes_requested" or "work.approved";
 
     /// <summary>Every token here is paid again by each agent that reads, so nothing is repeated that the reader already has.</summary>
     private object CompactRead(string agent, PlanningHuddleConversation full, long? afterSequence)

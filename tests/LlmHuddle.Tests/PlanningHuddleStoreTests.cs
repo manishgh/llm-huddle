@@ -79,8 +79,7 @@ public sealed class PlanningHuddleStoreTests : IDisposable
         Assert.True(saved.AllAccepted);
         Assert.False(saved.WorkAuthorized);
         Assert.Throws<KeyNotFoundException>(() => store.SetTitle("other", agreed.HuddleId, agreed.Revision, "Other title"));
-        var revised = store.UpdateGoal("project", agreed.HuddleId, agreed.Revision, "Review another milestone", Key());
-        Assert.Null(revised.Title);
+        var revised = store.RequestChanges("project", agreed.HuddleId, agreed.Revision, "Review another milestone", Key());
         Assert.Throws<InvalidOperationException>(() => store.SetTitle("project", agreed.HuddleId, agreed.Revision, "Stale title"));
     }
 
@@ -114,15 +113,15 @@ public sealed class PlanningHuddleStoreTests : IDisposable
     }
 
     [Fact]
-    public void RoleGoalAndOwnerRequestedChangesInvalidateAllPreviousAgreementAndApproval()
+    public void RoleAndOwnerRequestedChangesInvalidateAllPreviousAgreementAndApproval()
     {
         var store = Store(); var accepted = AcceptAll(store, ProposeAll(store, Create(store)));
         var edited = store.ProposeRole("carbon", accepted.HuddleId, accepted.Revision, "Revised role", "Narrow the investigation", Key());
         Assert.False(edited.AllAccepted);
         Assert.All(edited.Participants.Where(p => p.AgentId != "carbon"), p => Assert.Null(p.AcceptedRevision));
-        var goalChanged = store.UpdateGoal("project", edited.HuddleId, edited.Revision, "Evaluate another goal", Key());
-        Assert.All(goalChanged.Participants, p => Assert.Null(p.AcceptedRevision));
-        var approved = store.Approve("project", goalChanged.HuddleId, AcceptAll(store, goalChanged).Revision, Key());
+        var changed = store.RequestChanges("project", edited.HuddleId, edited.Revision, "Evaluate another goal", Key());
+        Assert.All(changed.Participants, p => Assert.Null(p.AcceptedRevision));
+        var approved = store.Approve("project", changed.HuddleId, AcceptAll(store, changed).Revision, Key());
         Assert.Throws<InvalidOperationException>(() => store.ProposeRole("carbon", approved.HuddleId, approved.Revision, "Unapproved", "New work", Key()));
         var revised = store.RequestChanges("project", approved.HuddleId, approved.Revision, "Explain rollback and recovery before continuing", Key());
         Assert.Equal(PlanningHuddleState.ChangesRequested, revised.State); Assert.False(revised.WorkAuthorized);

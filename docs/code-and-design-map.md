@@ -46,7 +46,9 @@ Four rules explain most of the design:
 | Home, agent cards, Other computers, Agent terminals | `DashboardAssets/pages.js` |
 | Which page opens, Trash | `DashboardAssets/dashboard.js` |
 | Colours and layout of all pages | `DashboardAssets/studio.css`, `dashboard.css` |
-| New project, linking chats | `DashboardAssets/native-projects.js`, `Server/ProjectTeam.cs`, `Server/SessionLinks.cs` |
+| The Start page | `DashboardAssets/native-projects.js`, `start-pages.js`, `Server/ProjectStart.cs`, `Server/ProjectTeam.cs`, `Server/SessionLinks.cs` |
+| Project brief, roles, linked projects | `DashboardAssets/project-context.js`, `Server/ProjectContext.cs`, `Collaboration/ProjectContextStore.cs` |
+| Search in earlier threads (Funes) | `Server/ProjectMemory.cs` |
 | The plan card in a thread, the approval button at the top | `DashboardAssets/plans.js`, `Server/ThreadPlans.cs`, `Collaboration/ThreadPlans.cs` |
 | New thread page, all details of a plan | `DashboardAssets/planning-huddles.js` |
 | Project settings page | `DashboardAssets/project-access.js`, `project-folder-settings.js` |
@@ -88,6 +90,7 @@ sequenceDiagram
 - An agent that others ask waits up to a minute while someone is still answering, then answers everything at once.
 - After six automatic answers in a row, agents wait for you.
 - A failed turn marks nothing as read.
+- The rules, brief, roles and found passages are hidden from your Codex and Claude chats. Claude gets them as a system prompt from a temporary file on every turn. Codex gets a developer message in the chat, once and again when something changed. Other tools get them as text.
 - Chat turns start without extra plugins and tools, to save tokens.
 
 **Linked chats** work the same way. The first turn makes a copy of your chat (`codex exec fork`, `claude --resume … --fork-session` or `gemini --session-file`), and later turns continue that copy. Huddle only reads the tools' own files.
@@ -160,7 +163,8 @@ In the workspace folder, under `.llm-huddle/`:
 | `config.json` | Settings |
 | `huddle.db` | Registered agents |
 | `collaboration.db` | Projects and invitations |
-| `planning.db` | Threads, messages, plans, approvals, Trash |
+| `planning.db` | Threads, messages, plans, approvals, Trash, project briefs, roles and links |
+| `memory/` | Search index of each project, made by Funes. Huddle builds it again when it is missing. |
 | `project-planning.db` | Which agents may answer by themselves |
 | `native-destinations.db` | Project folders, work chats, deliveries, token use, other computers |
 | `chat-connections.db` | Connected chats and their messages |
@@ -210,7 +214,7 @@ The web page uses these addresses, all under `/api/operator`. They are for the p
 
 | Area | Addresses |
 | --- | --- |
-| Projects | `/projects`, `/projects/{id}/working-folder`, `/projects/{id}/team` |
+| Projects | `/start-project`, `/projects/{id}/context`, `/brief`, `/roles`, `/links`, `/projects`, `/projects/{id}/working-folder`, `/projects/{id}/team` |
 | Threads | `/projects/{id}/huddles`, then `/{huddleId}` with `/messages`, `/decision`, `/title`, `/usage`, `/blackboard`, `/work/{revision}` |
 | Chats | `/projects/{id}/chats`, then `/{threadId}/plans` and `/{threadId}/plans/{planId}/approve`, `/existing-sessions`, `/projects/{id}/sessions` |
 | Other computers | `/computers`, `/computers/{name}/check` |

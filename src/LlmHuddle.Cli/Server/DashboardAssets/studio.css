@@ -68,7 +68,6 @@
 :is(#studio,.hu) .log{font-size:11.5px;padding:6px 9px;margin-top:9px;border-radius:6px;color:#c5c5d0;background:#25252d;border:1px solid #35353e;max-width:100%;flex-wrap:wrap;gap:6px}
 :is(#studio,.hu) .log:hover{border-color:#686485}
 :is(#studio,.hu) .log svg{width:14px;height:14px}
-:is(#studio,.hu) .patchbox{border:1px solid #393942;border-radius:8px;background:#15151a;overflow:hidden;margin-top:10px}
 :is(#studio,.hu) .file{padding:7px 10px;background:#26262e;color:#ceceda;font-size:11px;flex-wrap:wrap}
 :is(#studio,.hu) .file svg{width:14px}
 :is(#studio,.hu) .diff{font:11.5px/1.75 "Cascadia Code",Consolas,monospace;overflow-wrap:anywhere;color:#b4e5cf;padding:7px 10px;background:#1a2c28}
@@ -124,11 +123,7 @@
 :is(#studio,.hu) .muted{color:var(--dim)}
 :is(#studio,.hu) .good{color:var(--ok)}
 :is(#studio,.hu) .agent small{margin-top:1px}
-:is(#studio,.hu) .sub{font-size:11.5px;color:var(--dim)}
 :is(#studio,.hu) .asidefoot{margin-top:auto}
-:is(#studio,.hu) .recap{display:flex;flex-wrap:wrap;gap:5px;align-items:center;font-size:11px;color:var(--dim);padding:0 16px 18px}
-:is(#studio,.hu) .recap svg{width:14px}
-:is(#studio,.hu) .mobiletitle{display:none}
 body:is(.framed,:has(#studio)) > header, body.framed .workspace-sidebar, #workspace:has(#studio) > :is(.workspace-sidebar,.railhost,.framebar,.framecover){display:none}
 #workspace:has(#studio){display:block;min-height:0}
 #main:has(#studio){padding:0}

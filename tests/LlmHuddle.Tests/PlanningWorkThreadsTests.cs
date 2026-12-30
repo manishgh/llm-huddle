@@ -96,7 +96,6 @@ public sealed class PlanningWorkThreadsTests
             Assert.Null(store.Get("wrong-project",plan.HuddleId));
 
             plan=store.RequestChanges("project",plan.HuddleId,revision,"Revise assignment",Id());
-            plan=store.UpdateGoal("project",plan.HuddleId,plan.Revision,"New goal",Id());
             plan=store.ProposeRole("alpha",plan.HuddleId,plan.Revision,"Changed role","Changed contribution",Id());
             foreach(var agent in new[]{"alpha","beta"}) plan=store.Accept(agent,plan.HuddleId,plan.Revision,Id());
             plan=store.Approve("project",plan.HuddleId,plan.Revision,Id());
@@ -110,9 +109,9 @@ public sealed class PlanningWorkThreadsTests
             var summaries=PlanningWorkThreads.List(reopened);
             Assert.Equal(2,summaries.Count);
             Assert.Equal("Original goal",summaries.Single(s=>s.Revision==revision).Goal);
-            Assert.Equal("New goal",summaries.Single(s=>s.Revision==plan.Revision).Goal);
+            Assert.Equal("Original goal",summaries.Single(s=>s.Revision==plan.Revision).Goal);
             var latest=PlanningWorkThreads.Read(reopened,plan.Revision)!;
-            Assert.Equal("New goal",latest.Goal); Assert.Equal("Changed role",latest.Participants[0].Role);
+            Assert.Equal("Original goal",latest.Goal); Assert.Equal("Changed role",latest.Participants[0].Role);
             Assert.Single(latest.Events,e=>e.Kind=="work.progress");
             store.Stop("project",plan.HuddleId,plan.Revision,Id());
             var stopped=PlanningWorkThreads.Read(store.Get("project",plan.HuddleId)!,revision)!;

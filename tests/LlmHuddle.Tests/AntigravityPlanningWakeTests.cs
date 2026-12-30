@@ -161,8 +161,8 @@ public sealed class AntigravityPlanningWakeTests : IDisposable
         var sent = new List<string>();
         Task<PlanningHuddleConversation> Read(CancellationToken _) => Task.FromResult(store.Read("carbon", h.HuddleId));
         Task<bool> Send(string text, CancellationToken _) { sent.Add(text); return Task.FromResult(true); }
-        Assert.True(await AntigravityPlanningWake.ProcessOnceAsync("carbon", NativeId, "project", h, Ledger(), Read, Send));
-        Assert.False(await AntigravityPlanningWake.ProcessOnceAsync("carbon", NativeId, "project", h, Ledger(), Read, Send));
+        Assert.True(await AntigravityPlanningWake.ProcessOnceAsync("carbon", "project", h, Ledger(), Read, Send));
+        Assert.False(await AntigravityPlanningWake.ProcessOnceAsync("carbon", "project", h, Ledger(), Read, Send));
         var message = Assert.Single(sent);
         Assert.Contains(h.HuddleId, message); Assert.Contains("revision 1", message);
         Assert.DoesNotContain("UNTRUSTED", message); Assert.DoesNotContain("$(run)", message);
@@ -173,7 +173,7 @@ public sealed class AntigravityPlanningWakeTests : IDisposable
     public async Task CrossProjectInvitationNeverCausesEvenATranscriptRead()
     {
         var store = Planning(); var other = store.Create("other-project", "Other goal", ["carbon", "codex"], Guid.NewGuid().ToString("N"));
-        Assert.False(await AntigravityPlanningWake.ProcessOnceAsync("carbon", NativeId, "project", other, Ledger(),
+        Assert.False(await AntigravityPlanningWake.ProcessOnceAsync("carbon", "project", other, Ledger(),
             _ => throw new InvalidOperationException("Cross-project read must never run"),
             (_, _) => throw new InvalidOperationException("Cross-project wake must never run")));
     }
@@ -187,12 +187,12 @@ public sealed class AntigravityPlanningWakeTests : IDisposable
         var reads = 0; var sends = 0;
         Task<PlanningHuddleConversation> Read(CancellationToken _) { reads++; return Task.FromResult(store.Read("carbon", target.HuddleId)); }
         Task<bool> Send(string _, CancellationToken __) { sends++; return Task.FromResult(true); }
-        Assert.False(await AntigravityPlanningWake.ProcessOnceAsync("carbon", NativeId, "project", other, Ledger(), Read, Send, boundHuddleId: target.HuddleId));
-        Assert.False(await AntigravityPlanningWake.ProcessOnceAsync("carbon", NativeId, "wrong-project", target, Ledger(), Read, Send, boundHuddleId: target.HuddleId));
+        Assert.False(await AntigravityPlanningWake.ProcessOnceAsync("carbon", "project", other, Ledger(), Read, Send, boundHuddleId: target.HuddleId));
+        Assert.False(await AntigravityPlanningWake.ProcessOnceAsync("carbon", "wrong-project", target, Ledger(), Read, Send, boundHuddleId: target.HuddleId));
         Assert.Equal(0, reads); Assert.Equal(0, sends);
-        Assert.True(await AntigravityPlanningWake.ProcessOnceAsync("carbon", NativeId, "project", target, Ledger(), Read, Send, boundHuddleId: target.HuddleId));
+        Assert.True(await AntigravityPlanningWake.ProcessOnceAsync("carbon", "project", target, Ledger(), Read, Send, boundHuddleId: target.HuddleId));
         Assert.Equal(1, sends);
-        Assert.False(await AntigravityPlanningWake.ProcessOnceAsync("carbon", NativeId, "project", other, Ledger(),
+        Assert.False(await AntigravityPlanningWake.ProcessOnceAsync("carbon", "project", other, Ledger(),
             _ => Task.FromResult(store.Read("carbon", other.HuddleId)), Send, boundHuddleId: target.HuddleId));
         Assert.Equal(1, sends);
     }
@@ -202,7 +202,7 @@ public sealed class AntigravityPlanningWakeTests : IDisposable
     {
         var store = Planning(); var h = store.Create("project", "Goal", ["carbon", "codex"], Guid.NewGuid().ToString("N"));
         var clock = new Clock(); var sends = 0;
-        async Task<bool> Run() => await AntigravityPlanningWake.ProcessOnceAsync("carbon", NativeId, "project", h, Ledger(clock),
+        async Task<bool> Run() => await AntigravityPlanningWake.ProcessOnceAsync("carbon", "project", h, Ledger(clock),
             _ => Task.FromResult(store.Read("carbon", h.HuddleId)), (_, _) => { sends++; return Task.FromResult(true); });
         Assert.True(await Run());
         store.Discuss("carbon", h.HuddleId, "Own planning contribution", Guid.NewGuid().ToString("N")); clock.Now = clock.Now.AddMinutes(2);
@@ -224,7 +224,7 @@ public sealed class AntigravityPlanningWakeTests : IDisposable
     {
         var store = Planning(); var h = store.Create("project", "Goal", ["carbon", "codex"], Guid.NewGuid().ToString("N"));
         var reads = 0;
-        Assert.False(await AntigravityPlanningWake.ProcessOnceAsync("carbon", NativeId, "project", h, Ledger(), _ =>
+        Assert.False(await AntigravityPlanningWake.ProcessOnceAsync("carbon", "project", h, Ledger(), _ =>
         {
             if (++reads == 2) store.Stop("project", h.HuddleId, h.Revision, Guid.NewGuid().ToString("N"));
             return Task.FromResult(store.Read("carbon", h.HuddleId));

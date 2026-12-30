@@ -76,22 +76,11 @@ public sealed partial class PlanningHuddleStore
     private static IReadOnlyList<ProjectApprovalParticipantScope> ScopesFor(PlanningHuddle h,ProjectApprovalPolicy policy)=>
         h.ParentId is null?policy.Participants:policy.Participants.Where(s=>h.Participants.Any(p=>p.AgentId==s.AgentId)).ToArray();
     private static bool SameApprovalParticipants(PlanningHuddle h,ProjectApprovalPolicy policy)=>h.Participants.Select(p=>p.AgentId).Order(StringComparer.Ordinal).SequenceEqual(ScopesFor(h,policy).Select(p=>p.AgentId).Order(StringComparer.Ordinal));
-    private bool MovedWithoutManualApproval(SqliteConnection db,SqliteTransaction tx,PlanningHuddle h)
-    {
-        var events=Conversation(db,tx,h).Events;var move=events.LastOrDefault(e=>e.Kind=="huddle.project_moved");
-        return move is not null&&!events.Any(e=>e.Sequence>move.Sequence&&e.Kind=="work.approved"&&e.ActorKind==PlanningActorKind.Owner&&ManualApprovalSource(e.DataJson));
-    }
-    private static bool ManualApprovalSource(string? json)
-    {
-        try{using var data=JsonDocument.Parse(json??"null");return data.RootElement.ValueKind==JsonValueKind.Object&&
-            (!data.RootElement.TryGetProperty("approvalSource",out var source)||source.ValueKind==JsonValueKind.String&&source.GetString()=="manual-owner");}
-        catch(JsonException){return false;}
-    }
     public PlanningHuddle? ApproveUnderPolicy(string project,string huddleId,int revision,string policyId,int policyVersion,IReadOnlyList<NativeDestination> routing,IReadOnlyList<NativeDestination>? currentDefaults=null)=>Transaction((db,tx)=>
     {
         ApprovalSchema(db,tx);var policy=Policy(db,tx,project);var h=Owner(db,tx,project,huddleId);
         if(policy is not {Enabled:true}||policy.PolicyId!=policyId||policy.Version!=policyVersion||policy.OwnerUserId!=Environment.UserName||h.Revision!=revision||
-            h.State is not (PlanningHuddleState.Planning or PlanningHuddleState.ChangesRequested)||h.PlanningExpiresAtUtc<=_clock.GetUtcNow()||!h.AllAccepted||h.RequireManualApproval||h.RequiresFreshApproval||MovedWithoutManualApproval(db,tx,h)||
+            h.State is not (PlanningHuddleState.Planning or PlanningHuddleState.ChangesRequested)||h.PlanningExpiresAtUtc<=_clock.GetUtcNow()||!h.AllAccepted||h.RequireManualApproval||h.RequiresFreshApproval||
             h.CreatedAtUtc<=policy.EffectiveFromUtc||Conversation(db,tx,h).Events.FirstOrDefault(e=>e.Kind=="huddle.created") is not {} creation||creation.Sequence<=policy.EffectiveAfterSequence||!SameApprovalParticipants(h,policy)||routing.Count!=h.Participants.Count||
             !ScopesFor(h,policy).All(scope=>routing.Any(d=>WithinApprovalScope(scope,d)))||currentDefaults is not null&&!ScopesFor(h,policy).All(scope=>currentDefaults.Any(d=>WithinApprovalScope(scope,d))))return null;
         h=h with{State=PlanningHuddleState.Approved,UpdatedAtUtc=_clock.GetUtcNow()};Save(db,tx,h);

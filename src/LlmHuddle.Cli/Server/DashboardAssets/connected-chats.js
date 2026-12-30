@@ -1,8 +1,5 @@
 'use strict';
 
-function connectedProjectName(projectId) {
-  return workspaceProjectItems.find(project=>project.projectId===projectId)?.name || 'This project';
-}
 function connectionIsRevoked(connection) { return connection.revoked===true || Boolean(connection.revokedAtUtc); }
 function registeredChatLabel(chat, ambiguous=false) {
   return (chat.title || 'Untitled chat')+' · '+(chat.host || 'Unknown host')+' · '+chat.agentId+
@@ -37,26 +34,6 @@ async function connectedChatsProjectPickerPage(version) {
   more.onclick=async()=>{if(next===null)return;more.disabled=true;try{await load(next)}catch(error){notice(error.message)}finally{more.disabled=false}};
   await load(0);if(version!==routeVersion)return;
   view.append(connectedChatRegistrationHelp());
-}
-async function renderProjectChatConnections(projectId,version,mount) {
-  const section=node('section',undefined,'project-chat-connections');
-  const top=node('div',undefined,'connected-chat-section-head'),action=node('a','Connect chats','button-link primary-link');
-  action.href=fragment('project',projectId,'connect-chats');append(top,node('h3','Connected chats'),action);
-  append(section,top,node('p','Project-scoped links between two explicitly registered host chats. Shared messages stay separate from native chat history.','help'));
-  mount.append(section);
-  try {
-    const [result,registered]=await Promise.all([api('/projects/'+encodeURIComponent(projectId)+'/chat-connections'),api('/connected-chats')]);
-    if(version!==routeVersion)return;
-    const byId=new Map(registered.items.map(chat=>[chat.chatId,chat])),list=node('div',undefined,'list-section');section.append(list);
-    result.items.forEach(connection=>{
-      const left=byId.get(connection.leftChatId),right=byId.get(connection.rightChatId),revoked=connectionIsRevoked(connection);
-      const link=node('a',undefined,'conversation-row');link.href=fragment('project',projectId,'chat-connection',connection.connectionId);
-      const text=node('div');append(text,node('h3',(left?.title || connection.leftChatId)+' + '+(right?.title || connection.rightChatId)),
-        node('p',connection.assignment),node('small',connection.leftRole+' ↔ '+connection.rightRole,'meta'));
-      const badge=node('span',revoked?'Revoked':'Connected','tag');badge.setAttribute('data-tone',revoked?'negative':'positive');append(link,text,badge);list.append(link);
-    });
-    if(!result.items.length)empty(list,'No chats connected to this project yet. Choose Connect chats to review two registered chats, set their roles and confirm the assignment.');
-  } catch(error) { if(version===routeVersion)empty(section,error.message); }
 }
 async function connectChatsPage(projectId,version) {
   const [project,registered]=await Promise.all([api('/projects/'+encodeURIComponent(projectId)),api('/connected-chats')]);if(version!==routeVersion)return;

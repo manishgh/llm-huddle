@@ -165,7 +165,7 @@ internal static class AntigravityPlanningWake
                                         throw;
                                     }
                                 }
-                                await ProcessOnceAsync(parts[1], conversationId, projectId, HuddleJson.Deserialize<PlanningHuddle>(item.GetRawText()), ledger, Read,
+                                await ProcessOnceAsync(parts[1], projectId, HuddleJson.Deserialize<PlanningHuddle>(item.GetRawText()), ledger, Read,
                                     SendPlanning, stop.Token, huddleId);
                             }
                             failures = 0;
@@ -192,7 +192,7 @@ internal static class AntigravityPlanningWake
         { Console.Error.WriteLine("Wake sidecar configuration is unavailable. Check its explicit conversation binding, scoped credential and host-provided runtime context."); return 1; }
     }
 
-    internal static async Task<bool> ProcessOnceAsync(string agent, string conversation, string projectId, PlanningHuddle candidate, WakeLedger ledger,
+    internal static async Task<bool> ProcessOnceAsync(string agent, string projectId, PlanningHuddle candidate, WakeLedger ledger,
         Func<CancellationToken, Task<PlanningHuddleConversation>> read, Func<string, CancellationToken, Task<bool>> send, CancellationToken ct = default,
         string? boundHuddleId = null)
     {

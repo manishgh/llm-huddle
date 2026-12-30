@@ -82,12 +82,12 @@ public sealed class NativePlanningListenerTests
             var worker = fixture.Worker(model, restarted, "project-a", config);
             await worker.ProcessAsync(fixture.Items(), default);
             Assert.Equal(1, model.Calls);
-            fixture.Store.UpdateGoal("project-a", plan.HuddleId, plan.Revision, "A revised goal", Id());
+            fixture.Store.RequestChanges("project-a", plan.HuddleId, plan.Revision, "A revised goal", Id());
             await worker.ProcessAsync(fixture.Items(), default);
             Assert.Equal(2, model.Calls);
             Assert.Single(fixture.Store.Read("alpha", plan.HuddleId).Events, e => e.Message == "One concise reply");
             var latest = fixture.Store.Read("alpha", plan.HuddleId).Huddle;
-            fixture.Store.UpdateGoal("project-a", plan.HuddleId, latest.Revision, "Another revision", Id());
+            fixture.Store.RequestChanges("project-a", plan.HuddleId, latest.Revision, "Another revision", Id());
             await worker.ProcessAsync(fixture.Items(), default);
             Assert.Equal(2, model.Calls);
         }

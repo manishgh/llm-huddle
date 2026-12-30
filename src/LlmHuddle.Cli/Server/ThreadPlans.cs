@@ -5,7 +5,8 @@ using LlmHuddle.Infrastructure.Collaboration;
 namespace LlmHuddle.Cli.Server;
 
 /// <param name="AgentIds">Null: every agent of the thread that can work.</param>
-internal sealed record NewPlan(string Goal, string RequestId, string[]? AgentIds = null);
+/// <param name="NeedsApproval">The plan waits for the owner, even when the project approves plans automatically.</param>
+internal sealed record NewPlan(string Goal, string RequestId, string[]? AgentIds = null, bool NeedsApproval = false);
 internal sealed record PlanApproval(int ExpectedRevision, bool AllowEdits, string RequestId);
 /// <param name="Approval">"ask": every plan waits for the owner. "auto": work starts when the agents agree.</param>
 /// <param name="NeedsGit">The folder that must become a Git repository before Codex can edit files in it.</param>
@@ -17,11 +18,16 @@ internal sealed record WorkModeChange(string Approval, bool AllowEdits, string R
 internal static partial class ThreadPlans
 {
     internal const string Marker = "HUDDLE_PLAN:";
+    internal const string ApprovalMarker = "HUDDLE_APPROVAL:";
     internal const string Rule = " If the owner asks for work that changes files or runs commands with an effect, do not do it here. Say in one or two sentences what you suggest, and end with one line \"" + Marker +
-        " \" followed by the goal in one or two sentences. Huddle then lets the agents agree on a plan, and the work starts after approval. Use this line only for work the owner asked for, never for a question. ";
+        " \" followed by the goal in one or two sentences. Huddle then lets the agents agree on a plan, and the work starts after approval. Use this line only for work the owner asked for, never for a question. " +
+        "If the owner must first approve a design or a decision of yours, describe it in your answer and begin that line with \"" + ApprovalMarker + "\" instead. The work then waits for the owner. Do this only for choices that are the owner's to make, not for ordinary steps. ";
 
-    [GeneratedRegex(@"^[\s>*_`-]*HUDDLE_PLAN:[*_`]*[ \t]*(?<goal>[^\r\n]*?)[*_`\s]*$", RegexOptions.Multiline | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"^[\s>*_`-]*HUDDLE_(?<kind>PLAN|APPROVAL):[*_`]*[ \t]*(?<goal>[^\r\n]*?)[*_`\s]*$", RegexOptions.Multiline | RegexOptions.CultureInvariant)]
     private static partial Regex MarkerLine();
+
+    /// <summary>The agent says that the owner must approve this before work starts.</summary>
+    internal static bool AsksApproval(string? reply) => reply is not null && MarkerLine().Matches(reply).Any(m => m.Groups["kind"].Value == "APPROVAL");
 
     /// <summary>Takes the line that suggests a plan out of an answer.</summary>
     internal static (string? Answer, string? Goal) TakeGoal(string? reply)
@@ -68,17 +74,25 @@ internal sealed partial class ProjectTeam
         if (members.Length == 0) throw new InvalidOperationException("No agent of this thread can work now. Its command-line tool is not installed.");
         await PrepareAsync(project, members, plan.RequestId, ct);
         if (plans.GetApprovalPolicy(project) is { Enabled: true, WholeProject: true }) plans.ExtendApprovalPolicy(project, Environment.UserName, Scopes(project, members));
-        return plans.Create(project, plan.Goal, members, plan.RequestId, workspaceMode: destinations.GetProjectWorkspaceMode(project), initiatingAgentId: suggestedBy, parentId: thread);
+        return plans.Create(project, plan.Goal, members, plan.RequestId, workspaceMode: destinations.GetProjectWorkspaceMode(project), initiatingAgentId: suggestedBy, requireManualApproval: plan.NeedsApproval, parentId: thread);
     }
 
     /// <summary>An agent answered that a request of the owner needs a plan. When several agents say so, the first one counts.</summary>
-    internal async Task StartAskedPlanAsync(PlanningHuddle chat, string agent, string goal, PlanningHuddleEvent request, CancellationToken ct)
+    internal async Task StartAskedPlanAsync(PlanningHuddle chat, string agent, string goal, bool needsApproval, PlanningHuddleEvent request, CancellationToken ct)
     {
-        if (plans.PlansOf(chat.ProjectId, chat.HuddleId).Any(p => p.Huddle.CreatedAtUtc > request.CreatedAtUtc)) return;
+        if (AlreadyAsked()) return;
         var members = chat.Participants.Select(p => p.AgentId).Where(id => CanWork(chat.ProjectId, id)).ToArray();
-        try { await StartPlanAsync(chat.ProjectId, chat.HuddleId, new(goal, StepId(request.EventId, "asked-plan"), members), members.Contains(agent) ? agent : null, ct); }
+        try { await StartPlanAsync(chat.ProjectId, chat.HuddleId, new(goal, StepId(request.EventId, "asked-plan"), members, needsApproval), members.Contains(agent) ? agent : null, ct); }
         // Another agent was faster, or a plan is still open. The owner sees the answer and can press "Make a plan".
-        catch (Exception e) when (e is InvalidOperationException or ArgumentException or KeyNotFoundException) { }
+        catch (Exception e) when (e is InvalidOperationException or ArgumentException or KeyNotFoundException) { AlreadyAsked(); }
+
+        // One agent that wants the owner's approval is enough, also when another agent's plan came first.
+        bool AlreadyAsked()
+        {
+            if (plans.PlansOf(chat.ProjectId, chat.HuddleId).LastOrDefault(p => p.Huddle.CreatedAtUtc > request.CreatedAtUtc) is not { } known) return false;
+            if (needsApproval) plans.HoldForOwner(chat.ProjectId, known.Huddle.HuddleId, StepId(request.EventId, "hold:" + agent));
+            return true;
+        }
     }
 
     internal PlanningHuddle ApprovePlan(string project, string plan, PlanApproval approval)

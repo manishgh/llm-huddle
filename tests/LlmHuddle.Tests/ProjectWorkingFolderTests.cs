@@ -61,6 +61,7 @@ public sealed class ProjectWorkingFolderTests:IDisposable
                 Assert.False(Directory.Exists(Path.GetDirectoryName(missingParent)));
                 Assert.Equal(HttpStatusCode.OK,(await http.PutAsJsonAsync(route,new{workspacePath=created,createFolder=true})).StatusCode);
                 Assert.True(Directory.Exists(created));
+                Assert.True(GitWorktrees.Exists(created),"A folder that Huddle creates is a Git repository");
                 Assert.Equal(created,(await http.GetFromJsonAsync<ProjectWorkingFolderEndpoints.WorkingFolder>(route))!.WorkspacePath);
                 var browsed=await http.GetStringAsync("/api/operator/local-directories?path="+Uri.EscapeDataString(_root));
                 using(var listing=JsonDocument.Parse(browsed))

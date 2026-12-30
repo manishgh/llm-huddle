@@ -184,6 +184,26 @@ public sealed class ThreadPlanTests : IDisposable
         Assert.All(_destinations.ListProjectDestinations("p"), d => Assert.False(d.AllowWorkspaceEdits));
     }
 
+    [Theory]
+    [InlineData("HUDDLE_APPROVAL: Build it", "HUDDLE_PLAN: Build it")]
+    [InlineData("HUDDLE_PLAN: Build it", "HUDDLE_APPROVAL: Build it")]
+    [InlineData("HUDDLE_PLAN: Build it", "HUDDLE_PLAN: Build it")]
+    public async Task WorkWaitsForTheOwnerOnlyWhenAnAgentAsksForApproval(string codex, string claude)
+    {
+        await Room();
+        await _team.SetWorkModeAsync("p", new("auto", true, Id()), default);
+        (_codex.Answer, _claude.Answer) = (t => t.Scope.Chat ? "My design.\n" + codex : "Done.", t => t.Scope.Chat ? "My design.\n" + claude : "Done.");
+        _plans.OwnerMessage("p", _chat.HuddleId, "Build an app", Id());
+        await Settle();
+        var plan = Agree(Assert.Single(_plans.PlansOf("p", _chat.HuddleId)).Huddle);
+        var waits = (codex + claude).Contains(ThreadPlans.ApprovalMarker);
+        Assert.Equal(waits, plan.RequireManualApproval);
+        if (!waits) { ApproveAutomatically(); Assert.True(Plan().Huddle.WorkAuthorized); return; }
+        ApproveAutomatically();
+        Assert.False(Plan().Huddle.WorkAuthorized);
+        Assert.True(_team.ApprovePlan("p", plan.HuddleId, new(plan.Revision, true, Id())).WorkAuthorized);
+    }
+
     [Fact]
     public async Task SwitchingBackStopsWorkThatHasNotFinished()
     {

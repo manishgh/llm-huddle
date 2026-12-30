@@ -80,7 +80,7 @@ public static class CollaborationDashboard
             context.HttpContext.Response.Headers.CacheControl = "no-store";
             return await next(context);
         });
-        api.MapGet("/status", () => Results.Json(new { studio = true, operatorUserId = Environment.UserName }, HuddleJson.Options));
+        api.MapGet("/status", (HttpContext context) => Results.Json(new { studio = true, operatorUserId = Environment.UserName, projectsFolder = Directory.GetParent(Path.TrimEndingDirectorySeparator((context.RequestServices.GetService(typeof(LlmHuddle.Core.Configuration.WorkspaceConfig)) as LlmHuddle.Core.Configuration.WorkspaceConfig)?.ResolvedWorkspaceRoot ?? Environment.CurrentDirectory))?.FullName }, HuddleJson.Options));
         api.MapGet("/approval-inbox", async (ICollaborationService service, int? offset, int? limit, bool? pendingOnly, CancellationToken ct) =>
         {
             var projects = await service.ListProjectsAsync(ct: ct);

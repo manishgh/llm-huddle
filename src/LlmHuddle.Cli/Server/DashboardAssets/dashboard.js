@@ -12,8 +12,8 @@ $('skip').onclick=event=>{event.preventDefault();$('main').focus()};
 const notice=message=>{$('notice').textContent=message||''};
 function empty(parent,text){parent.append(node('div',text,'empty'))}
 async function api(path,options={}){const response=await fetch('/api/operator'+path,{...options,cache:'no-store',credentials:'same-origin',headers:{...desktopHeaders,'Content-Type':'application/json',...(options.headers||{})}});if(!response.ok){let message='Request failed ('+response.status+').';try{const body=await response.json();message=body.error||message}catch{}if(response.status===409&&path.endsWith('/decision'))message+=' Refresh the conversation and review its current terms before deciding.';throw new Error(message)}return response.json()}
-let studioEnabled=false, studioOwner="";
-async function openWorkspace(){try{const status=await api('/status');workspaceOpen=true;studioEnabled=Boolean(status.studio)&&typeof studioPage==='function';studioOwner=status.operatorUserId;$('workspace').hidden=false;notice('');await loadProjects(0);await renderRoute();workspaceStartRefresh()}catch(error){notice(error.message)}}
+let studioEnabled=false, studioOwner="", projectsFolder="";
+async function openWorkspace(){try{const status=await api('/status');workspaceOpen=true;studioEnabled=Boolean(status.studio)&&typeof studioPage==='function';studioOwner=status.operatorUserId;projectsFolder=status.projectsFolder||"";$('workspace').hidden=false;notice('');await loadProjects(0);await renderRoute();workspaceStartRefresh()}catch(error){notice(error.message)}}
 async function loadProjects(offset){await workspaceLoadProjects(offset)}
 $('more-projects').onclick=()=>loadProjects(projectOffset).catch(e=>notice(e.message));
 function field(label,value){return append(node('div'),node('span',label,'field-label'),node('div',value||'Not specified','value'))}

@@ -56,6 +56,19 @@ async function verifyDefaultThread() {
  assert.equal(failed.app.location.hash,'#new-project');
  assert(nodes(failed.app).some(item=>item.textContent==='Project created. Claude: Its command-line tool is not installed on this computer. This folder is not a Git repository.'));
 }
+async function verifyOneRequest() {
+ const app=await scenario('#new-project',{projectHosts,participantCatalog,projectsFolder:'C:\\project'}),request=find(app,'What do you want to do?');
+ request.value='Build a small invoice app, please.';request.oninput();
+ assert.equal(find(app,'Project name').value,'Build a small invoice app, please');
+ assert.equal(find(app,'Project folder (optional)').value,'C:\\project\\build-a-small-invoice-app-please');
+ await nodes(app).find(item=>item.tagName==='form').onsubmit({preventDefault(){}});
+ const team=JSON.parse(posts(app).find(call=>call.url.endsWith('/team')).options.body);
+ assert.deepEqual(team.agents.map(a=>a.host),['codex','claude'],'A request starts with Claude and Codex');
+ assert.equal(JSON.parse(app.calls.find(call=>call.url.endsWith('/work-mode')&&call.options.method==='PUT').options.body).approval,'auto');
+ const sent=posts(app).at(-1);
+ assert.equal(sent.url,'/api/operator/projects/created-project/huddles/general/messages');assert.equal(JSON.parse(sent.options.body).message,request.value);
+ assert.equal(app.location.hash,'#project/created-project/huddle/general');
+}
 async function verifyProjectPrompt() {
  const app=await scenario('#project/one',{projectHosts,participantCatalog,team:{defaultThreadId:'general',workspaceMode:'auto',agents:[{agentId:'codex',host:'codex',status:'completed',detail:'Answered.'},{agentId:'claude',host:'claude',status:'failed',detail:'No answer.'}]}});
  assert(nodes(app).some(item=>item.textContent==='Failed · No answer.'));
@@ -135,5 +148,5 @@ async function verifyUncertainNativeSetup() {
    assert.equal(binding.mode,mode);assert.equal(binding.threadId,id2);
    assert.equal(posts(app).filter(c=>c.url.endsWith('/chats')).length,0);
  }
- await verifySharedProject();await verifyDefaultThread();await verifyProjectPrompt();await verifyChatThread();await verifyLinkedSessions();await verifyUncertainNativeSetup();
+ await verifySharedProject();await verifyDefaultThread();await verifyOneRequest();await verifyProjectPrompt();await verifyChatThread();await verifyLinkedSessions();await verifyUncertainNativeSetup();
  console.log('Passed native project UI, shared planning setup, optional native chat, partial-write retries, exact chat selection and unsupported host gates.');})().catch(e=>{console.error(e);process.exitCode=1});

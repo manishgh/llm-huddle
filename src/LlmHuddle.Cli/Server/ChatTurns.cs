@@ -170,7 +170,7 @@ internal sealed partial class NativeDestinationService
                 if (goal is not null && team is not null && turn.Messages.LastOrDefault(e => e.Kind == "owner.message" && PlanningHuddleStore.EventMentionsAgent(e.DataJson, d.AgentId)) is { } request)
                 {
                     FlushReplies();
-                    await team().StartAskedPlanAsync(chat, d.AgentId, goal, request, ct);
+                    await team().StartAskedPlanAsync(chat, d.AgentId, goal, ThreadPlans.AsksApproval(result.Reply), request, ct);
                 }
             }
             else Finish("failed", result.Problem ?? "The command-line tool returned no answer. Check that it is signed in, then send the message again.");
@@ -223,6 +223,6 @@ internal sealed partial class NativeDestinationService
         var notes = new[] { skipped > 0 ? $"{skipped} older ones left out" : null, shortened > 0 ? "older ones shortened" : null }.Where(n => n is not null);
         return prompt + "New messages" + (skipped + shortened > 0 ? $" ({string.Join(", ", notes)})" : "") + ":\n" + string.Join('\n', lines) +
             // A session from before plans existed in threads has not read the rule.
-            (d.NativeId is null ? "" : $"\n(If the owner asks for work that changes something, do not do it. End with one line \"{ThreadPlans.Marker}\" and the goal.)");
+            (d.NativeId is null ? "" : $"\n(If the owner asks for work that changes something, do not do it. End with one line \"{ThreadPlans.Marker}\" and the goal, or \"{ThreadPlans.ApprovalMarker}\" if the owner must approve your design first.)");
     }
 }

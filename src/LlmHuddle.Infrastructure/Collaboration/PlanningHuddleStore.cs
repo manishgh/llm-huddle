@@ -393,6 +393,16 @@ public sealed partial class PlanningHuddleStore
             Save(db, tx, huddle); huddle = Event(db, tx, huddle, PlanningActorKind.Owner, Environment.UserName, "huddle.stopped", reason, null); return huddle;
         });
 
+    /// <summary>The plan waits for the owner, even when the project approves plans automatically. Work that already started goes on.</summary>
+    public PlanningHuddle HoldForOwner(string projectId, string huddleId, string requestId) =>
+        Change("plan.hold", requestId, new { projectId, huddleId }, (db, tx) =>
+        {
+            var huddle = Owner(db, tx, projectId, huddleId);
+            if (huddle.RequireManualApproval || huddle.State is not (PlanningHuddleState.Planning or PlanningHuddleState.ChangesRequested)) return huddle;
+            huddle = huddle with { RequireManualApproval = true, UpdatedAtUtc = _clock.GetUtcNow() };
+            Save(db, tx, huddle); return huddle;
+        });
+
     private PlanningHuddle NewRevision(PlanningHuddle huddle) => huddle with { Revision = checked(huddle.Revision + 1),
         Participants = huddle.Participants.Select(p => p with { AcceptedRevision = null }).ToArray(), UpdatedAtUtc = _clock.GetUtcNow() };
     private static PlanningHuddle Replace(PlanningHuddle huddle, PlanningParticipant participant) => huddle with

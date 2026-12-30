@@ -28,8 +28,13 @@ internal static class ProjectWorkingFolderEndpoints
             catch(IOException){return Results.BadRequest(new{error="This directory is unavailable."});}
         });
         endpoint.MapGet("",(string projectId,NativeDestinationStore store)=>Results.Ok(new WorkingFolder(store.GetProjectWorkingFolder(projectId))));
-        endpoint.MapPut("",(string projectId,SaveWorkingFolder body,NativeDestinationStore store)=>
-            Results.Ok(new WorkingFolder(store.SetProjectWorkingFolder(projectId,body.WorkspacePath,body.CreateFolder))));
+        endpoint.MapPut("",async(string projectId,SaveWorkingFolder body,NativeDestinationStore store,CancellationToken ct)=>
+        {
+            var isNew=body.CreateFolder&&!Directory.Exists(body.WorkspacePath);
+            var folder=store.SetProjectWorkingFolder(projectId,body.WorkspacePath,body.CreateFolder);
+            if(isNew&&folder is not null)await GitWorktrees.InitAsync(folder,ct);
+            return Results.Ok(new WorkingFolder(folder));
+        });
         endpoint.MapGet("/directories",ListDirectories);
         app.MapGet("/api/operator/local-directories",ListDirectories);
         endpoint.MapPut("/change",async(string projectId,FolderChange body,NativeDestinationStore store,NativeDestinationService native,PlanningHuddleStore plans,ProjectApprovalPolicyService policies,CancellationToken ct)=>

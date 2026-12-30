@@ -151,6 +151,8 @@ async function newNativeProjectPage(version) {
   const tip=text=>typeof infoTip==='function'?infoTip(text):node('span','?','info-tip');
   const linkChats=node('a','Already working on this in Codex, Claude or Gemini? Link existing chats','planning-secondary');linkChats.href='#link-sessions';linkChats.hidden=!studioEnabled;
   append(view,heading('New project','Choose a folder and the agents that work on it together.'),linkChats);
+  const request=node('textarea'),requestField=append(node('div',undefined,'guided-field'),append(node('label','What do you want to do?'),request),node('p','The agents start on this right away. They stop only for a plan or design that needs your approval.','help'));
+  request.setAttribute('aria-label','What do you want to do?');request.maxLength=8000;request.rows=4;request.placeholder='e.g. Build a small web app that tracks my invoices.';
   const form=node('form',undefined,'native-project-create'),nameField=node('div',undefined,'guided-field'),nameLabel=node('label','Project name'),name=node('input'),descriptionField=node('div',undefined,'guided-field'),descriptionLabel=node('label','Description (optional)'),description=node('textarea'),folderField=node('div',undefined,'guided-field'),folderLabel=node('label','Project folder (optional)'),folder=node('input'),fieldset=node('fieldset',undefined,'host-fieldset'),hostGrid=node('div',undefined,'host-tile-grid'),submit=node('button','Create project','primary'),status=node('p',undefined,'help'),openProject=node('a','Open project','button-link');
   name.required=true;name.maxLength=200;name.setAttribute('aria-label','Project name');name.placeholder='e.g. Billing API';
   description.maxLength=4000;description.rows=2;description.setAttribute('aria-label','Project description');description.placeholder='Optional notes (e.g. .NET + React API)';
@@ -167,7 +169,7 @@ async function newNativeProjectPage(version) {
   descriptionLabel.append(description);
   append(descriptionField,descriptionLabel);
   folderLabel.append(folder);
-  const {browse,browser,close}=projectDirectoryBrowser(folder,'/local-directories',()=>{});
+  const {browse,browser,close}=projectDirectoryBrowser(folder,'/local-directories',()=>{ownFolder=true});
   browse.className='compact-browse-btn';
   const createLabel=node('label',undefined,'remember'),createFolder=node('input');createFolder.type='checkbox';append(createLabel,createFolder,node('span','Create this folder if missing (the parent folder must exist)'));
   const folderActions=node('div',undefined,'folder-inline-controls');
@@ -193,7 +195,7 @@ async function newNativeProjectPage(version) {
   const choices=[];
   const continueSetup=node('button','Continue after reviewing host setup');
   continueSetup.type='button';continueSetup.hidden=true;
-  let project=null,createRequestId=crypto.randomUUID(),busy=false,folderSaved=false,threadRequest=null,teamRequest=null,reviewedSetup=false;
+  let project=null,createRequestId=crypto.randomUUID(),busy=false,folderSaved=false,threadRequest=null,teamRequest=null,startRequest=null,reviewedSetup=false;
   const current=()=>version===routeVersion&&form.isConnected;
   const selectedHosts=()=>choices.filter(item=>item.check.checked);
   const mappedHosts=()=>selectedHosts().filter(item=>item.participants.length);
@@ -302,15 +304,32 @@ async function newNativeProjectPage(version) {
   continueSetup.onclick=()=>{if(busy)return;reviewedSetup=true;continueSetup.hidden=true;return setup()};
   goal.oninput=updatePlanning;
   updatePlanning();
-  append(form,nameField,folderField,fieldset,team,descriptionField,planning,status,submit,continueSetup,openProject);
+  // The request fills in the rest. What the owner typed or ticked is kept.
+  let ownName=false,ownFolder=false,picked=false;
+  const fill=()=>{
+    if(project)return;
+    if(!ownName)name.value=request.value.trim().split(/\s+/).slice(0,6).join(' ').replace(/[.,;:!?]+$/,'').slice(0,60);
+    const slug=name.value.toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-+|-+$/g,'').slice(0,50);
+    if(!ownFolder&&projectsFolder&&request.value.trim()){folder.value=slug?projectsFolder.replace(/[\\/]+$/,'')+(projectsFolder.includes('\\')?'\\':'/')+slug:'';createFolder.checked=Boolean(slug)}
+  };
+  request.oninput=()=>{
+    if(!picked&&request.value.trim()){
+      picked=true;
+      if(!selectedHosts().length)for(const choice of choices)if(['codex','claude'].includes(choice.host)&&!choice.check.disabled&&hosts.items.find(h=>h.host===choice.host).available){choice.check.checked=true;choice.check.onchange()}
+    }
+    fill();change();
+  };
+  folder.oninput=()=>{ownFolder=true};
+  append(form,requestField,nameField,folderField,fieldset,team,descriptionField,planning,status,submit,continueSetup,openProject);
   view.append(form);
   const change=()=>{if(!project)createRequestId=crypto.randomUUID()};
-  name.oninput=description.oninput=change;
+  name.oninput=()=>{ownName=true;fill();change()};description.oninput=change;
   form.onsubmit=event=>{event.preventDefault();return setup()};
   async function setup(retryChoice) {
     if(busy)return;
     if(!name.value.trim()){status.textContent='Enter a project name.';return}
     const selected=selectedHosts();
+    if(request.value.trim()&&!teamChoices().length){status.textContent='Choose at least one agent for your request.';return}
     const workspacePath=folder.value.trim();
     if(!workspacePath&&(selected.some(choice=>choice.mode.value!=='existing')||createFolder.checked)){
       status.textContent='Enter or browse for a project folder.';
@@ -324,7 +343,7 @@ async function newNativeProjectPage(version) {
       status.textContent='Choose a participant for each selected tool.';
       return;
     }
-    busy=submit.disabled=browse.disabled=folder.readOnly=name.readOnly=description.readOnly=fieldset.disabled=planning.disabled=team.disabled=createFolder.disabled=true;
+    busy=submit.disabled=browse.disabled=folder.readOnly=name.readOnly=request.readOnly=description.readOnly=fieldset.disabled=planning.disabled=team.disabled=createFolder.disabled=true;
     close();
     status.textContent='';
     try{
@@ -335,6 +354,7 @@ async function newNativeProjectPage(version) {
         submit.textContent='Finish project setup';
         if(teamChoices().length)teamRequest={agents:teamChoices().map(choice=>chosenParticipant(choice)?.registered?{host:choice.host,agentId:chosenParticipant(choice).agentId}:{host:choice.host}),
           useWorktrees:worktrees.checked,allowWorkspaceEdits:edits.checked,requestId:crypto.randomUUID()};
+        if(request.value.trim())startRequest={message:request.value.trim(),requestId:crypto.randomUUID(),modeId:crypto.randomUUID()};
         if(participants.length)threadRequest={goal:goal.value.trim(),agentIds:participants.map(item=>item.agentId),requestId:crypto.randomUUID(),requireManualApproval:true};
       }
       const base='/projects/'+encodeURIComponent(project.projectId);
@@ -368,6 +388,11 @@ async function newNativeProjectPage(version) {
         for(const agent of result.agents||[])if(teamProblem(agent))problems.push(agentName(agent.agentId)+': '+agent.detail);
         if(result.warning)problems.push(result.warning);
         if(result.defaultThreadId)destination=fragment('project',project.projectId,'huddle',result.defaultThreadId);
+        if(startRequest&&result.defaultThreadId){
+          // Typing the request here is the approval for the work it leads to.
+          await api(base+'/work-mode',{method:'PUT',body:JSON.stringify({approval:'auto',allowEdits:edits.checked,requestId:startRequest.modeId})}).catch(error=>problems.push('Plans wait for your approval: '+error.message));
+          await api(base+'/huddles/'+encodeURIComponent(result.defaultThreadId)+'/messages',{method:'POST',body:JSON.stringify({message:startRequest.message,requestId:startRequest.requestId})});
+        }
       }
       if(threadRequest){
         const result=await api(base+'/huddles',{method:'POST',body:JSON.stringify(threadRequest)});
@@ -384,7 +409,7 @@ async function newNativeProjectPage(version) {
     }finally{
       busy=submit.disabled=false;
       browse.disabled=folder.readOnly=folderSaved;
-      name.readOnly=description.readOnly=Boolean(project);
+      name.readOnly=request.readOnly=description.readOnly=Boolean(project);
       fieldset.disabled=false;
       planning.disabled=team.disabled=Boolean(project);
       createFolder.disabled=folderSaved;

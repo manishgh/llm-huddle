@@ -27,6 +27,15 @@ internal static class GitWorktrees
         return Directory.Exists(inside) ? inside : worktree;
     }
 
+    /// <summary>Makes a folder that Huddle just created a Git repository, because Codex edits files only in one.</summary>
+    internal static async Task InitAsync(string folder, CancellationToken ct)
+    {
+        if (RepositoryRoot(folder) is not null) return;
+        try { await Git(folder, ct, "init"); }
+        // Without Git the project still works. The page says that Codex cannot edit there.
+        catch (Exception ex) when (!ct.IsCancellationRequested && ex is IOException or InvalidOperationException or System.ComponentModel.Win32Exception or OperationCanceledException) { }
+    }
+
     internal static async Task<(bool Ready, string Detail)> ProvisionAsync(string folder, string huddleId, string agentId, CancellationToken ct)
     {
         var path = PathFor(folder, huddleId, agentId);

@@ -99,6 +99,10 @@ def workflow(n, first, second, provider):
     info = n.request("/api/operator/sessions", start, expected=201)
     session = "/api/operator/sessions/" + info["sessionId"]
     wait(lambda: n.request(session + "/output"), lambda v: "fixture ready" in v["text"])
+    # The terminal stays open while the server restarts.
+    n.stop(keep_terminals=True)
+    n.start(first)
+    assert "fixture ready" in n.request(session + "/output")["text"]
     n.request(session + "/input", dict(input="hello\r", requestId=key()))
     wait(lambda: n.request(session + "/output"), lambda v: "received hello" in v["text"])
     n.request(session + "/resize", dict(columns=96, rows=26))

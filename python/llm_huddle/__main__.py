@@ -25,6 +25,8 @@ def main():
         "wake-chat",
         "antigravity-chat-hook",
         "antigravity-helper",
+        "terminal-host",
+        "stop-terminals",
     ):
         cmd = sub.add_parser(name)
         cmd.add_argument("--workspace", type=Path, default=Path.cwd())
@@ -74,6 +76,20 @@ def main():
         from .owner_cli import shell
 
         shell(args.command, args.url)
+        return
+    if args.command == "terminal-host":
+        import asyncio
+
+        from .terminals import host
+
+        asyncio.run(host(Storage(root)))
+        return
+    if args.command == "stop-terminals":
+        from .terminals import stop_all
+
+        if not (root / ".llm-huddle").is_dir():
+            parser.error("This folder is not a Huddle workspace. Use --workspace.")
+        print(f"Stopped {stop_all(root / '.llm-huddle')} agent terminal(s).")
         return
     if args.command == "antigravity-helper":
         from .antigravity_app import run_helper

@@ -62,13 +62,15 @@ class Node:
                 time.sleep(0.075)
         raise TimeoutError(edition)
 
-    def stop(self):
+    def stop(self, keep_terminals=False):
         if self.process is not None:
             self.process.terminate()
             self.process.wait(timeout=20)
             self.process = None
-            if self.edition == "dotnet" and (self.workspace / ".llm-huddle" / "terminal-host.lock").exists():
-                self.cli("stop-terminals")  # .NET terminals outlive the server and would keep the folder in use.
+            if keep_terminals:
+                return
+            if (self.workspace / ".llm-huddle" / "terminal-host.lock").exists():
+                self.cli("stop-terminals")  # Terminals outlive the server and would keep the folder in use.
 
     def request(self, path, body=None, agent=None, expected=200, method=None, extra_headers=None):
         headers = {

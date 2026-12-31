@@ -3,6 +3,7 @@ from collections import Counter
 from contextlib import asynccontextmanager
 import hashlib
 import json
+import secrets
 from pathlib import Path
 from uuid import UUID
 
@@ -29,8 +30,10 @@ from .memory import ProjectMemory
 from .native import NativeProjects, can_start, command_of, detect_host_surfaces, folder, host_of, public
 from .planning import Plans, ensure_planning_calls, work_thread
 from .security import agent_name
-from .sessions import Sessions, view
+from .plugins import Links, Plugins, Unavailable
+from .sessions import view
 from .team import Team
+from .terminals import terminals
 from .usage import thread_usage
 from . import worktrees
 from .storage import Conflict, OWNER, Storage, bounded, compact
@@ -96,7 +99,8 @@ def create_app(workspace, port, bind="127.0.0.1", scheme="http"):
     plans = Plans(store)
     models = ModelPlanning(store, plans)
     wakes = WakeReceipts(store)
-    sessions = Sessions(store)
+    sessions = terminals(store)
+    plugins, accounts = Plugins(), Links()
     native = NativeProjects(store, sessions)
     deliveries = Deliveries(store, plans, native)
     context, activity = deliveries.context, deliveries.log
@@ -193,8 +197,24 @@ def create_app(workspace, port, bind="127.0.0.1", scheme="http"):
             return dict(
                 projects=[dict(projectId=p["projectId"], name=p["name"]) for p in owned],
                 **plans.studio({p["projectId"] for p in owned}),
-                plugins=[],
+                plugins=plugins.list(),
             )
+        if path[0] == "links":
+            cookie = req.cookies.get(Links.COOKIE)
+            session = cookie and hashlib.sha256(cookie.encode()).hexdigest()
+            if get and len(path) == 1:
+                return dict(items=accounts.list(session))
+            if post and path[2:] == ["connect"]:
+                cookie = cookie or secrets.token_urlsafe(32)
+                reply = JSONResponse(accounts.connect(hashlib.sha256(cookie.encode()).hexdigest(), path[1]))
+                reply.set_cookie(
+                    Links.COOKIE, cookie, path="/api/operator/links", httponly=True, samesite="strict", secure=scheme == "https"
+                )
+                return reply
+            if post and path[2:] == ["disconnect"]:
+                return accounts.disconnect(session, path[1])
+            if post and path[2:] == ["search"]:
+                return await accounts.search(session, path[1], (await json_body(req)).get("query"))
         if get and path == ["live"]:
             return live(req)
         if get and path == ["existing-sessions"]:
@@ -763,6 +783,12 @@ def create_app(workspace, port, bind="127.0.0.1", scheme="http"):
                 sessionId=session["sessionId"],
                 invitationText=f"Read planning huddle {hid} with huddle_plan_read, propose your role and accept the agreed revision. Wait for owner approval before starting work.",
             )
+        if len(path) == 6 and path[4] == "plugins" and post:
+            b = await json_body(req)
+            if b.get("allowRead") is not True:
+                raise ValueError("Allow this read first.")
+            plans.conversation(hid, project)
+            return await plugins.read(path[5], b.get("reference"), native.working_folder(project)["workspacePath"])
         if path[4:] == ["usage"] and get:
             return thread_usage(store, plans, project, hid)
         if path[4:] == ["deliveries"] and get:
@@ -995,6 +1021,8 @@ def create_app(workspace, port, bind="127.0.0.1", scheme="http"):
             if isinstance(exc, Conflict)
             else 429
             if isinstance(exc, TimeoutError)
+            else 502
+            if isinstance(exc, Unavailable)
             else 400
         )
         return error(str(exc), status)
@@ -1003,7 +1031,7 @@ def create_app(workspace, port, bind="127.0.0.1", scheme="http"):
         routes=routes,
         lifespan=lifespan,
         exception_handlers={
-            t: rejected for t in (ValueError, TypeError, LookupError, PermissionError, TimeoutError)
+            t: rejected for t in (Unavailable, ValueError, TypeError, LookupError, PermissionError, TimeoutError)
         },
     )
 

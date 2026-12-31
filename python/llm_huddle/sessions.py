@@ -44,7 +44,8 @@ class Sessions:
     # Terminal input can arrive per key press. Its request IDs only guard retries to a live process, so they stay in memory.
     REMEMBERED_INPUTS = 4096
 
-    def __init__(self, store):
+    def __init__(self, store, observe=True):
+        """`observe` is False while another process owns the terminals."""
         self.store = store
         self.inputs = {}
         config = store.state / "config.json"
@@ -70,7 +71,7 @@ class Sessions:
                 "CREATE TABLE IF NOT EXISTS managed_session_commands(request_key TEXT PRIMARY KEY,fingerprint TEXT NOT NULL,session_id TEXT NOT NULL)"
             )
             for (raw,) in db.execute(
-                "SELECT payload_json FROM managed_sessions WHERE owner_id=?", (OWNER,)
+                "SELECT payload_json FROM managed_sessions WHERE owner_id=? AND ?", (OWNER, observe)
             ).fetchall():
                 info = json.loads(raw)
                 if info["state"] in LIVE:

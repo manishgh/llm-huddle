@@ -48,7 +48,8 @@ internal static class TerminalHost
     {
         var root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(workspace));
         if (OperatingSystem.IsWindows()) root = root.ToUpperInvariant();
-        return "llm-huddle-terminals-" + Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(Environment.UserName + "\n" + root)))[..24];
+        // .NET makes this a socket in the temporary folder. macOS allows 104 bytes for the path, and its temporary folder takes half.
+        return (OperatingSystem.IsMacOS() ? "huddle-" : "llm-huddle-terminals-") + Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(Environment.UserName + "\n" + root)))[..24];
     }
 
     internal static string KeyFor(string operatorKey) =>

@@ -43,6 +43,9 @@ jobs:
         with:
           python-version: '3.13'
       - run: python -m pip install .
+      # The temporary folder of macOS is a symbolic link. Tests compare paths that programs report without it.
+      - run: echo "TMPDIR=$(cd "$TMPDIR" && pwd -P)/" >> "$GITHUB_ENV"
+        if: matrix.os == 'macos-latest'
       - run: dotnet test llm-huddle.slnx -c Release
       - run: node tests/interop/dashboard_ui_smoke.cjs
       - run: node tests/interop/live_view_ui_smoke.cjs

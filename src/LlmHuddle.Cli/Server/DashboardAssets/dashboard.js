@@ -279,7 +279,6 @@ async function trashPage(version){
       await refreshAfterTrash(item.projectId);await renderRoute(false);notice(item.threadId?'Thread restored.':'Project restored.')
     }catch(error){notice(error.message);restore.disabled=false}};
     const actions=append(node('div',undefined,'trash-actions'),restore);
-    // The Python edition can restore but not delete.
     if(studioEnabled){
       const remove=node('button','Delete forever','danger');remove.type='button';
       remove.title='Erases "'+item.title+'"'+(item.threadId?'':' and its threads')+' from Huddle. Files and original chats stay in place.';

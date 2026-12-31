@@ -8,6 +8,7 @@ import sys
 import tempfile
 import threading
 import time
+import urllib.request
 
 from editions import Node, key
 
@@ -103,6 +104,14 @@ def workflow(n, first, second, provider):
     n.stop(keep_terminals=True)
     n.start(first)
     assert "fixture ready" in n.request(session + "/output")["text"]
+    # The page reads it from one open response.
+    live = urllib.request.Request(
+        n.origin + "/api/operator/live?terminals=" + info["sessionId"] + ":0", headers={"X-Huddle-Desktop": "1"}
+    )
+    with n.client.open(live, timeout=15) as lines:
+        assert json.loads(lines.readline())["type"] == "start"
+        shown = json.loads(lines.readline())
+    assert shown["type"] == "terminal" and shown["sessionId"] == info["sessionId"] and shown["text"], shown
     n.request(session + "/input", dict(input="hello\r", requestId=key()))
     wait(lambda: n.request(session + "/output"), lambda v: "received hello" in v["text"])
     n.request(session + "/resize", dict(columns=96, rows=26))

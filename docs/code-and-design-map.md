@@ -33,7 +33,7 @@ Four rules explain most of the design:
 | [`src/LlmHuddle.Cli/Server/DashboardAssets`](../src/LlmHuddle.Cli/Server/DashboardAssets) | The web page: plain JavaScript and CSS, no build step |
 | [`src/LlmHuddle.Infrastructure`](../src/LlmHuddle.Infrastructure) | Databases (`Collaboration/`), terminals (`ManagedSessions/`), API models (`Connectors/`) |
 | [`src/LlmHuddle.Core`](../src/LlmHuddle.Core) | Small shared types and the settings (`Configuration/WorkspaceConfig.cs`) |
-| [`python/llm_huddle`](../python/llm_huddle) | Python edition. Uses the same databases and the same web page. |
+| [`python/llm_huddle`](../python/llm_huddle) | Python edition with the same features. Uses the same databases and the same web page. |
 | [`tests`](../tests) | .NET tests, page tests (`interop/`) and tests that run both editions (`contract/`) |
 
 ## I want to change…
@@ -113,7 +113,7 @@ sequenceDiagram
 - Nothing is installed there except the agent's tool. A small shell script goes through the connection.
 - Huddle's tools travel back with SSH port forwarding (`-R`) to a second local address that serves only `/mcp`. The owner page and its API are not reachable that way.
 - Kubernetes, Gemini and SSH servers that refuse forwarding have no way back. Those agents get the plan as text, and their final answer is saved in the thread.
-- The place of an agent never changes, and nothing falls back to this computer. The Python edition does not start these agents.
+- The place of an agent never changes, and nothing falls back to this computer.
 
 ## How a plan moves
 
@@ -206,8 +206,6 @@ Address: `http://127.0.0.1:5180/mcp?agent=NAME`. Add `&tools=threads` for a shor
 | `huddle_chat_register`, `_inbox`, `_read`, `_send` | Messages between two connected chats |
 | `huddle_collab_*` | Older project invitations between two agents |
 
-`huddle_plan_step`, `huddle_plan_draft` and `huddle_plan_receipt` exist only in the .NET edition.
-
 ## Owner API
 
 The web page uses these addresses, all under `/api/operator`. They are for the page and can change.
@@ -237,4 +235,4 @@ dotnet test llm-huddle.slnx -c Release
 
 Page tests need Node.js, for example `node tests/interop/live_view_ui_smoke.cjs`. The tests in `tests/contract` need the Release build and the Python edition, for example `python tests/contract/editions.py dotnet python`. No test needs an account or costs money. GitHub runs them on Windows and Linux for every pull request ([`editions.yml`](../.github/workflows/editions.yml)).
 
-New features go into the .NET edition. The Python edition gets fixes and stays able to open the same workspace.
+Both editions have the same features and must be able to open each other's workspace. Change both, and cover it with a test in `tests/contract`.

@@ -46,7 +46,7 @@ internal static class LocalHostDiscovery
     internal static bool HasDesktop(string host)
     {
         var profile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-        var local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        var local = Environment.GetEnvironmentVariable("LOCALAPPDATA") ?? Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
         var prog = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
         var prog86 = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86);
         var platform = OperatingSystem.IsWindows() ? "windows" : OperatingSystem.IsMacOS() ? "macos" : OperatingSystem.IsLinux() ? "linux" : "unknown";

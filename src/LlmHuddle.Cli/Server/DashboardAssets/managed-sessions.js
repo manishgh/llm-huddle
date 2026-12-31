@@ -78,7 +78,7 @@ async function managedSessionsPage(version,sessionId,compareId){
   screens.set(id,screen);
   cleanups.push(()=>{stopped=true;if(timer)clearTimeout(timer);onData.dispose();terminal.dispose()});
  }
- // The Python edition has no live connection. Its terminals are read about once a second.
+ // Without a live connection, terminals are read about once a second.
  cleanups.push(openLive(()=>{const open=[...screens].filter(([,s])=>!s.ended);return open.length?'/live?terminals='+open.map(([id,s])=>id+':'+s.cursor).join(','):null},
   line=>{if(line.type==='terminal')screens.get(line.sessionId)?.show(line)},()=>screens.forEach(s=>s.poll())));
 }

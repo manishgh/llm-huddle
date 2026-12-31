@@ -53,7 +53,7 @@ Leave that window open.
 
 ## Python edition
 
-There is also a Python edition (3.11 or newer). It shows the same projects and runs separate plans, but it does not answer in threads and has no Watch agents view. New features go into the .NET edition.
+The Python edition (3.11 or newer) does the same as the .NET edition, with the same page. Use it on macOS or Linux if you do not want to install .NET.
 
 ```sh
 python -m venv .venv

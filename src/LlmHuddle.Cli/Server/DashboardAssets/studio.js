@@ -492,7 +492,7 @@ async function studioPage(version, projectId, huddleId) {
     return rows;
   }
   function tokenUse(){
-    if(!usage)return [box('info',small('Loading token use… Only the .NET edition records it.'))];
+    if(!usage)return [box('info',small('Loading token use…'))];
     const count=n=>Number(n).toLocaleString('en-US'), total=list=>list.reduce((t,u)=>({input:t.input+u.inputTokens,cached:t.cached+u.cachedInputTokens,output:t.output+u.outputTokens}),{input:0,cached:0,output:0});
     const share=t=>t.input?Math.round(100*t.cached/t.input)+'% from cache':'none from cache';
     const line=t=>count(t.input)+' in · '+share(t)+' · '+count(t.output)+' out';

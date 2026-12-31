@@ -1,6 +1,5 @@
 'use strict';
 // What every page shares: icons, agent pictures, and the sidebar with projects, LLMs and plugins.
-// The Python edition has no overview endpoint and keeps the plain sidebar of index.html.
 const framePaths={
   search:'M18 10a8 8 0 1 1-16 0 8 8 0 0 1 16 0M16 16l6 6',
   settings:'M3 7h3m5 0h10M3 17h10m5 0h3M6 4h5v6H6zM13 14h5v6h-5z',

@@ -989,7 +989,7 @@ def create_app(workspace, port, bind="127.0.0.1", scheme="http", agent_port=None
                         del cursors[id]
                         continue
                     if page["text"] or page["state"] != "Running":
-                        found.append(dict(type="terminal", sessionId=id, **page))
+                        found.append(dict(page, type="terminal"))
                         cursors[id] = page["nextCursor"]
                     if page["state"] != "Running" and not page["text"]:
                         del cursors[id]

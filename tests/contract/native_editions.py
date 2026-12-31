@@ -203,8 +203,9 @@ def workflow(node, first, second):
     assert calls[:4] == ["initialize", "project/create", "thread/start", "thread/name/set"]
     # The .NET edition gives each piece of approved work a chat of its own in that project. The project is never made twice.
     opened = ["initialize", "thread/start", "thread/name/set"]
-    # The switch to the other edition can interrupt the last one.
-    assert calls[4:] == (opened * len(calls))[: len(calls) - 4], calls
+    # A stopped server can interrupt one of them. The next server then opens that chat again.
+    chats = " ".join(calls[4:]).split("initialize")
+    assert chats[0] == "" and all(" ".join(opened).startswith(("initialize" + c).strip()) for c in chats[1:]), calls
     print(
         f"PASS {first} -> {second}: Codex default chat and work receipt, hard-kill recovery, Antigravity chat recovery, policy revocation on folder move and workspace exclusion"
     )

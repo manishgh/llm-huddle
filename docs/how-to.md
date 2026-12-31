@@ -397,10 +397,12 @@ Start Huddle in another folder with another port: `llm-huddle serve --port 5181`
 ### Switch between the .NET and Python editions
 
 1. Stop the running edition.
-2. Coming from .NET, run `llm-huddle stop-terminals`.
+2. End its terminals: `llm-huddle stop-terminals`, or `llm-huddle-py stop-terminals` for the Python edition.
 3. Start the other one in the same folder.
 
-Projects, threads, plans and approvals are kept. The Python edition shows chats and lets you add messages, but only the .NET edition answers them.
+Projects, threads, plans and approvals are kept, and the agents continue in the same chats.
+
+In the Python edition, every command starts with `llm-huddle-py` instead of `llm-huddle`. Linking Slack also needs a certificate for `localhost`: set `HUDDLE_LOCALHOST_CERT` and `HUDDLE_LOCALHOST_CERT_KEY` to its two files.
 
 ### Install without the .NET SDK
 

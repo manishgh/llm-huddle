@@ -23,7 +23,7 @@ from .native import can_start, folder, public
 from .planning import AUTOMATIC_TURN_LIMIT, append, is_chat, parse_mentions
 from .storage import Conflict, compact, fingerprint, now
 from .remote import HOSTS as REMOTE_HOSTS, Remote
-from .turn_delivery import HIDES_RULES, ProjectChats, deliver, own_worktree, permissions, plan_instructions
+from .turn_delivery import ProjectChats, deliver, hides_rules, own_worktree, permissions, plan_instructions
 from .turns import IN_USE, Running, Turn, shorten
 
 FAMILY = {
@@ -442,7 +442,7 @@ class Deliveries:
         h, agent, host = conversation["huddle"], d["AgentId"], d["Host"]
         rules, prompt = plan_instructions(conversation, d, after, worktree, bool(place))
         starting = None if d.get("NativeId") or place else self.projects.prepare(h, dict(d, RunFolder=str(path)), False)
-        if host in HIDES_RULES and not place:
+        if hides_rules(host) and not place:
             rules += " " + NOTE_RULE
             option, prompt = deliver(self.context, self.projects, h, d, rules, rules, prompt, starting)
         else:

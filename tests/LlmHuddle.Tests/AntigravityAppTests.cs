@@ -14,6 +14,8 @@ namespace LlmHuddle.Tests;
 /// <summary>Antigravity takes part through its own app: Huddle adds what it needs there, and a helper inside the app opens the chats.</summary>
 public sealed class AntigravityAppTests : IDisposable
 {
+    /// <summary>The chat that the fixture opens.</summary>
+    private const string NewChat = "f3bd92dd-e3a9-4385-98f1-f49690bf07dd";
     private const string Project = "0123456789abcdef";
     private readonly string _root = Directory.CreateTempSubdirectory("huddle-antigravity-").FullName;
     private readonly string _home, _folder, _program;
@@ -47,7 +49,7 @@ public sealed class AntigravityAppTests : IDisposable
         new(_app, _calls, new NoCommand()) { StartWait = start ?? TimeSpan.FromSeconds(20), AnswerWait = answer ?? TimeSpan.FromSeconds(20) };
     private NativeDestination Work(string? chat = null) => new("antigravity", "agy", chat is null ? "new" : "existing", chat, _folder, "ready", "");
     private Task<NativeDispatchResult> Send(AntigravityAdapter adapter, string text, string? chat = null) =>
-        adapter.DispatchAsync(new(Project, "h", "antigravity", 1, Chat: true), Work(chat), text, default);
+        adapter.DispatchAsync(new(Project, "h", "antigravity", 1, Chat: true) { Rules = "Be brief." }, Work(chat), text, default);
 
     [Fact]
     public void AProjectAddsWhatAntigravityNeedsAndKeepsEverythingElse()
@@ -70,6 +72,7 @@ public sealed class AntigravityAppTests : IDisposable
         Assert.Contains(helper["agent_permissions"]!["access_grants"]!.AsArray(), g => g!.GetValue<string>() == "mcp(huddle/huddle_answer)");
         Assert.DoesNotContain(helper["agent_permissions"]!["access_grants"]!.AsArray(), g => g!.GetValue<string>().StartsWith("write", StringComparison.Ordinal));
         Assert.Equal(2, Backups.Length);
+        Assert.EndsWith(" " + AntigravityHook.Command, Json(Settings("hooks.json"))["huddle"]!["PreInvocation"]![0]!["command"]!.GetValue<string>());
         Assert.Contains(Backups, b => File.ReadAllText(b) == own);
 
         // Again: nothing to do. What the owner turned off stays off.
@@ -109,12 +112,23 @@ public sealed class AntigravityAppTests : IDisposable
             }
             var arguments = JsonNode.Parse(Assert.Single(sent))!["arguments"]!.AsArray().Select(a => a!.GetValue<string>()).ToArray();
             File.Delete(output);
-            var call = System.Text.RegularExpressions.Regex.Match(arguments[^1], "callId \"([0-9a-f]{32})\"").Groups[1].Value;
+            var told = arguments[^1];
+            if (text.Length <= 20_000)
+            {
+                // The chat shows the message as it was written. The agent gets the rest from the hook, once.
+                Assert.Equal(text, told);
+                Assert.Equal("{}", await Hook(Guid.NewGuid().ToString("D"), "Something else"));
+                if (chat is not null) Assert.Equal("{}", await Hook(chat, text, invocation: 3));
+                var injected = await Hook(chat ?? NewChat, text);
+                told = JsonNode.Parse(injected)!["injectSteps"]![0]!["systemMessage"]!["systemMessage"]!.GetValue<string>();
+                Assert.StartsWith("Be brief.", told);
+                Assert.Equal("{}", await Hook(chat ?? NewChat, text));
+            }
+            var call = System.Text.RegularExpressions.Regex.Match(told, "callId \"([0-9a-f]{32})\"").Groups[1].Value;
             context.HttpContext!.Items[CollaborationActor.AgentItemKey] = "codex";
             Assert.Throws<McpException>(() => tools.Answer(call, "Not mine"));
             context.HttpContext.Items[CollaborationActor.AgentItemKey] = "antigravity";
             if (text.Length > 20_000) { Assert.DoesNotContain(text, arguments[^1]); Assert.StartsWith(text, tools.Read(call)); }
-            else Assert.StartsWith(text, arguments[^1]);
             Assert.Equal(chat is null ? "new-conversation" : "send-message", arguments[0]);
             Assert.Equal("Delivered.", tools.Answer(call, answer));
             Assert.NotEqual("Delivered.", tools.Answer(call, "Twice"));
@@ -123,8 +137,29 @@ public sealed class AntigravityAppTests : IDisposable
         var first = await Turn("Hello", null, "Hello back");
         Assert.Equal((true, "Hello back"), (first.Success, first.Reply));
         Assert.True(Guid.TryParse(first.NativeId, out _));
+        var next = await Turn("And ä?", first.NativeId, "Fine");
+        Assert.Equal((true, "Fine", first.NativeId), (next.Success, next.Reply, next.NativeId));
         var second = await Turn(new string('x', 30_000), first.NativeId, "Long answer");
         Assert.Equal((true, "Long answer", first.NativeId), (second.Success, second.Reply, second.NativeId));
+    }
+
+    private async Task<string> Hook(string chat, string text, int invocation = 0)
+    {
+        var output = new StringWriter();
+        var input = new JsonObject { ["conversationId"] = chat, ["invocationNum"] = invocation, ["lastUserInput"] = text, ["workspacePaths"] = new JsonArray(_folder) };
+        Assert.Equal(0, await AntigravityHook.RunAsync(new StringReader(input.ToJsonString()), output, Path.Combine(_root, ".llm-huddle", "antigravity-helper-0") + Path.DirectorySeparatorChar));
+        return output.ToString().Trim();
+    }
+
+    [Fact]
+    public void RulesThatNobodyAskedForAreGivenInTheOpenOnce()
+    {
+        var id = _calls.Queue(Project, AntigravityCallStore.Chat, Guid.NewGuid().ToString("D"), _folder, "t", _ => "Hi", i => "rules " + i, i => "all " + i);
+        _calls.Take(Project); _calls.Sent(id, null);
+        Assert.Null(_calls.Unasked(Project, TimeSpan.FromSeconds(45)));
+        Assert.Equal(id, _calls.Unasked(Project, TimeSpan.Zero)!.Id);
+        Assert.Null(_calls.Unasked(Project, TimeSpan.Zero));
+        Assert.Equal("all " + id, _calls.Task(id));
     }
 
     [Fact]
@@ -150,13 +185,14 @@ public sealed class AntigravityAppTests : IDisposable
     }
 
     [Fact]
-    public void ANewChatIsFoundByTheCallInItsFirstMessage()
+    public void ANewChatIsFoundByItsFirstMessage()
     {
         var events = Directory.CreateDirectory(Path.Combine(_root, "events")).FullName;
         var chat = Guid.NewGuid().ToString("D");
-        File.WriteAllText(Path.Combine(events, "1.json"), new JsonObject { ["payload"] = new JsonObject { ["newConversation"] = new JsonObject { ["prompt"] = "Hi call-1", ["conversationId"] = chat } } }.ToJsonString());
+        File.WriteAllText(Path.Combine(events, "1.json"), new JsonObject { ["payload"] = new JsonObject { ["newConversation"] = new JsonObject { ["prompt"] = "Hi", ["conversationId"] = chat } } }.ToJsonString());
         File.WriteAllText(Path.Combine(events, "2.json"), "broken");
-        Assert.Equal(chat, AntigravityHelper.ChatOf(events, "call-1"));
-        Assert.Null(AntigravityHelper.ChatOf(events, "call-2"));
+        Assert.Equal(chat, AntigravityHelper.ChatOf(events, "Hi", DateTime.UtcNow));
+        Assert.Null(AntigravityHelper.ChatOf(events, "Hi there", DateTime.UtcNow));
+        Assert.Null(AntigravityHelper.ChatOf(events, "Hi", DateTime.UtcNow.AddMinutes(1)));
     }
 }

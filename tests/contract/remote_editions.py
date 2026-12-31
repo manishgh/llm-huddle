@@ -52,7 +52,7 @@ def workflow(node, first, second):
     codex.write_text(RECORD + CODEX, newline="\n")
     codex.chmod(0o755)
     # No agent tool is installed on this computer, so nothing can fall back to it.
-    node.env["PATH"] = os.pathsep.join([str(tools), str(Path(shutil.which("dotnet")).parent), str(Path(shutil.which("git")).parent)])
+    node.env["PATH"] = os.pathsep.join([str(tools), str(Path(shutil.which("dotnet")).parent), str(Path(shutil.which("git")).parent), *(["/bin"] if os.name != "nt" else [])])
     for name in ("CODEX_HOME", "CLAUDE_CONFIG_DIR"):
         node.env[name] = str(node.workspace.parent / name.lower())
 

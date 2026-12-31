@@ -9,6 +9,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shlex
 import sqlite3
 import subprocess
 import sys
@@ -21,12 +22,13 @@ from .native import antigravity_home, antigravity_installed
 from .storage import compact, now
 from .turns import Result
 
-SERVER, TASK_TOOL, ANSWER_TOOL = "huddle", "huddle_task", "huddle_answer"
+SERVER, TASK_TOOL, ANSWER_TOOL, HOOK = "huddle", "huddle_task", "huddle_answer", "antigravity-rules-hook"
 # agentapi takes the message as an argument, and Windows allows about 32,000 characters for all of them.
-DIRECT_LIMIT, START_WAIT, ANSWER_WAIT, PLANNING_WAIT = 20_000, 90, 900, 150
+DIRECT_LIMIT, START_WAIT, ANSWER_WAIT, PLANNING_WAIT, HOOK_WAIT = 20_000, 90, 900, 150, 45
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS antigravity_calls(id TEXT PRIMARY KEY,project TEXT NOT NULL,kind TEXT NOT NULL,native_id TEXT,folder TEXT NOT NULL,
     title TEXT NOT NULL,prompt TEXT NOT NULL,task TEXT,status TEXT NOT NULL,reply TEXT,detail TEXT,created INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS antigravity_rules(id TEXT PRIMARY KEY,text TEXT NOT NULL,sent INTEGER);
 CREATE TABLE IF NOT EXISTS antigravity_helpers(project TEXT PRIMARY KEY,seen INTEGER NOT NULL);
 """
 
@@ -51,15 +53,52 @@ class Calls:
             row = db.execute(sql, values).fetchall()
             return dict(row[0]) if row else None
 
-    def queue(self, project, kind, native, folder, title, prompt, task):
-        """`prompt` and `task` get the ID of the call, because the agent needs it to answer."""
+    def queue(self, project, kind, native, folder, title, prompt, rules, task):
+        """`prompt` is what the chat shows, `rules` what the agent gets out of sight, and `task` both together, for an agent
+        that has to ask for it. Each gets the ID of the call. Without rules the message says it all."""
         id, at = uuid4().hex, int(time.time())
         self.run("DELETE FROM antigravity_calls WHERE created<?", at - 7 * 86400)
+        self.run("DELETE FROM antigravity_rules WHERE id NOT IN (SELECT id FROM antigravity_calls)")
+        if rules:
+            self.run("INSERT INTO antigravity_rules VALUES(?,?,NULL)", id, rules(id))
         self.run(
             "INSERT INTO antigravity_calls VALUES(?,?,?,?,?,?,?,?,'queued',NULL,NULL,?)",
-            id, project, kind, native, folder, title, prompt(id), task and task(id), at,
+            id, project, kind, native, folder, title, prompt(id), task(id), at,
         )
         return id
+
+    def take_rules(self, id):
+        row = self.first("DELETE FROM antigravity_rules WHERE id=? RETURNING text", id)
+        return row and row["text"]
+
+    def rules(self, chat, message, folders):
+        """The rules for the message that a chat is about to answer. They are given once. Tells Huddle the ID of a new chat too.
+        Antigravity does not count messages that Huddle sends to an existing chat, so only a new chat is known by its message."""
+        with closing(sqlite3.connect(self.path, timeout=5)) as db:
+            db.row_factory = sqlite3.Row
+            calls = db.execute(
+                """SELECT id,native_id,folder,prompt FROM antigravity_calls WHERE status IN ('sending','sent')
+                AND id IN (SELECT id FROM antigravity_rules) ORDER BY created,rowid"""
+            ).fetchall()
+        for call in calls:
+            if call["native_id"]:
+                its = call["native_id"].lower() == chat.lower()
+            else:
+                same = [os.path.normcase(Path(f).resolve()) for f in folders]
+                its = call["prompt"].split() == message.split() and os.path.normcase(Path(call["folder"]).resolve()) in same
+            if its and (rules := self.take_rules(call["id"])):
+                self.run("UPDATE antigravity_calls SET native_id=coalesce(native_id,?) WHERE id=?", chat, call["id"])
+                return rules
+        return None
+
+    def unasked(self, project):
+        """A message whose chat has not asked for its rules for a while. They are then no longer given out of sight."""
+        call = self.first(
+            """SELECT * FROM antigravity_calls WHERE project=? AND status='sent' AND native_id IS NOT NULL
+            AND id IN (SELECT id FROM antigravity_rules WHERE sent<=?) ORDER BY created,rowid LIMIT 1""",
+            project, int(time.time()) - HOOK_WAIT,
+        )
+        return call if call and self.take_rules(call["id"]) else None
 
     def task(self, id):
         row = self.first("SELECT task FROM antigravity_calls WHERE id=? AND status IN ('sending','sent')", id)
@@ -89,6 +128,7 @@ class Calls:
             status=CASE status WHEN 'sending' THEN 'sent' ELSE status END WHERE id=?""",
             native, id,
         )
+        self.run("UPDATE antigravity_rules SET sent=? WHERE id=?", int(time.time()), id)
 
     def fail(self, id, detail):
         self.run("UPDATE antigravity_calls SET status='failed',detail=? WHERE id=? AND status IN ('sending','sent')", detail, id)
@@ -161,9 +201,13 @@ def failed(problem):
 
 def ending(call):
     return (
-        f"\n\nWhen you are done, hand in your complete final answer with the tool {ANSWER_TOOL} of the MCP server"
+        f"When you are done, hand in your complete final answer with the tool {ANSWER_TOOL} of the MCP server"
         f' "{SERVER}", callId "{call}". Only what you hand in reaches the sender. Do it once.'
     )
+
+
+def pointer(call):
+    return f'Read your task with the tool {TASK_TOOL} of the MCP server "{SERVER}", callId "{call}", and do it.'
 
 
 class AntigravityApp:
@@ -177,6 +221,18 @@ class AntigravityApp:
 
     def program(self, *arguments):
         return dict(command=sys.executable, args=["-m", "llm_huddle", *arguments, "--workspace", str(self.store.workspace)])
+
+    def hook_command(self):
+        """The program and its workspace, for a shell. cmd.exe drops the outer quotes of a line that has several, so there
+        a small file holds the line."""
+        line = [sys.executable, "-m", "llm_huddle", HOOK, "--workspace", str(self.store.workspace)]
+        if os.name != "nt":
+            return shlex.join(line)
+        file = self.store.state / "antigravity-rules-hook.cmd"
+        text = "@chcp 65001 >nul\r\n@" + subprocess.list2cmdline(line).replace("%", "%%") + "\r\n"
+        if not file.is_file() or file.read_bytes() != text.encode():
+            file.write_bytes(text.encode())
+        return f'"{file}"'
 
     def add_project(self, project, folder):
         """What Antigravity needs before its agents can answer. What the owner turned off there stays off."""
@@ -200,12 +256,20 @@ class AntigravityApp:
             server.update(entry)
             return server != before
 
+        # The hook gives an agent Huddle's instructions, so its chat shows only the message itself.
+        hook = dict(type="command", command=self.hook_command(), timeout=10)
+
+        def listen(settings):
+            own = part(settings, SERVER)
+            return own.get("PreInvocation") != [hook] and not own.update(PreInvocation=[hook])
+
         def enable(settings):
             sidecars = part(settings, "sidecars")
             return id not in sidecars and not sidecars.update({id: dict(enabled=True)})
 
         with self.lock:
             change(config / "mcp_config.json", connect)
+            change(config / "hooks.json", listen)
             file = config / "sidecars" / id / "sidecar.json"
             text = json.dumps(manifest, indent=2, ensure_ascii=False)
             if not file.is_file() or file.read_text(encoding="utf-8") != text:
@@ -219,8 +283,8 @@ class AntigravityApp:
             found = read(antigravity_home() / "config/config.json").get("sidecars", {}).get(helper_id(project, folder), {})
             return found.get("projectId")
 
-    def ask(self, project, kind, chat, folder, title, text, wait, stopped):
-        """One message to a chat in the app, and the answer that its agent hands in."""
+    def ask(self, project, kind, chat, folder, title, text, rules, wait, stopped):
+        """One message to a chat in the app, and the answer that its agent hands in. Only the agent reads `rules`."""
         try:
             self.add_project(project, folder)
         except OSError:
@@ -228,14 +292,16 @@ class AntigravityApp:
         except ValueError as problem:
             return failed(str(problem))
 
-        def whole(call):
-            return text + ending(call)
-
-        def pointer(call):
-            return f'Read your task with the tool {TASK_TOOL} of the MCP server "{SERVER}", callId "{call}", and do it.'
+        def hidden(call):
+            return (rules + "\n\n" + ending(call)).lstrip()
 
         long = len(text) > DIRECT_LIMIT
-        id = self.calls.queue(project, kind, chat, str(folder), title, pointer if long else whole, whole if long else None)
+        id = self.calls.queue(
+            project, kind, chat, str(folder), title,
+            pointer if long else lambda call: text,
+            None if long else pointer if len(rules) > DIRECT_LIMIT else hidden,
+            lambda call: text + "\n\n" + hidden(call),
+        )
         started = time.monotonic()
         while True:
             time.sleep(0.4)
@@ -273,14 +339,14 @@ class AntigravityApp:
         """A turn of an agent, in place of a started command."""
         if not turn.native and turn.fork:
             return failed("Antigravity cannot copy a chat.")
-        binding, text = self.binding(turn.project), turn.prompt
+        binding, rules = self.binding(turn.project), turn.rules or ""
         folder = binding["WorkspacePath"] if binding else turn.folder
         if Path(folder).resolve() != Path(turn.folder).resolve():
-            text = f"Work in the folder {turn.folder}.\n\n{text}"
+            rules = f"Work in the folder {turn.folder}.\n\n{rules}"
         steps = self.log and TurnSteps(self.log, turn.project, turn.shown_in or turn.huddle, turn.agent, "agy")
         result = failed("The answer took too long or Huddle stopped. Send the message again.")
         try:
-            result = self.ask(turn.project, "chat", turn.native, folder, "Huddle", text, ANSWER_WAIT, stopped)
+            result = self.ask(turn.project, "chat", turn.native, folder, "Huddle", turn.prompt, rules, ANSWER_WAIT, stopped)
         finally:
             if steps:
                 steps.end(result.success, "Answered." if result.success else result.detail)
@@ -303,21 +369,24 @@ class AntigravityApp:
 
     def plan(self, project, prompt, folder, stopped):
         """Planning questions go to one chat of the project."""
-        text = prompt + "\n\nThis is a new question. Hand in the JSON object as your final answer."
+        rules = prompt + "\n\nThis is a new question. Hand in the JSON object as your final answer."
         return self.ask(
-            project, "planning", self.calls.planning_chat(project), folder, "Huddle planning", text, PLANNING_WAIT, stopped
+            project, "planning", self.calls.planning_chat(project), folder, "Huddle planning", "Planning question from LLM Huddle",
+            rules, PLANNING_WAIT, stopped,
         )
 
 
 # The helper runs inside Antigravity, one for each project.
 
 
-def chat_of(events, call):
-    """Antigravity records every new chat with its first message, which holds the ID of the call."""
+def chat_of(events, message, since):
+    """Antigravity records every new chat with its first message. An earlier chat can start with the same words."""
     for file in sorted(Path(events).glob("*.json"), reverse=True)[:50]:
         with suppress(OSError, ValueError, KeyError, TypeError):
+            if file.stat().st_mtime < since - 1:
+                continue
             created = json.loads(file.read_text(encoding="utf-8"))["payload"]["newConversation"]
-            if call in created["prompt"]:
+            if created["prompt"] == message:
                 return str(UUID(created["conversationId"]))
     return None
 
@@ -325,17 +394,23 @@ def chat_of(events, call):
 def hand_over(calls, project, command, events, pause=0.5):
     from .antigravity import child_env, returned_id
 
-    calls.beat(project)
-    while call := calls.take(project):
+    def send(call, text):
         native = call["native_id"]
-        arguments = ["send-message", native, call["prompt"]]
-        if not native:
-            arguments = ["new-conversation", "--title=" + call["title"], call["prompt"]]
+        arguments = ["send-message", native, text] if native else ["new-conversation", "--title=" + call["title"], text]
+        return subprocess.run(
+            [*command, *arguments], cwd=call["folder"], env=child_env(), stdin=subprocess.DEVNULL, capture_output=True, timeout=20,
+            creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
+        )
+
+    calls.beat(project)
+    if late := calls.unasked(project):
+        # The hook is off or not loaded yet. One short visible message replaces it.
+        with suppress(OSError, ValueError, subprocess.SubprocessError):
+            send(late, pointer(late["id"]))
+    while call := calls.take(project):
+        native, taken = call["native_id"], time.time()
         try:
-            done = subprocess.run(
-                [*command, *arguments], cwd=call["folder"], env=child_env(), stdin=subprocess.DEVNULL, capture_output=True, timeout=20,
-                creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
-            )
+            done = send(call, call["prompt"])
         except (OSError, ValueError, subprocess.SubprocessError):
             calls.fail(call["id"], "Antigravity could not start the chat. Look in Antigravity before you send the message again.")
             continue
@@ -344,7 +419,7 @@ def hand_over(calls, project, command, events, pause=0.5):
             continue
         chat = native or returned_id(done.stdout)
         for _ in range(20):
-            chat = chat or chat_of(events, call["id"])
+            chat = chat or chat_of(events, call["prompt"], taken) or calls.find(call["id"])["native_id"]
             if chat:
                 break
             time.sleep(pause)
@@ -367,3 +442,20 @@ def run_helper(root, project):
         while True:
             hand_over(calls, project, command, Path(data).parent / "events")
             time.sleep(1)
+
+
+def run_hook(root, source, output):
+    """Antigravity runs this before each call of a model, in every chat. A chat that is about to answer Huddle gets its rules
+    here, as a system message that is not part of the visible one. All other chats get nothing."""
+    answer = {}
+    # If this fails the chat goes on, and the helper notices that nobody asked for the rules.
+    with suppress(OSError, ValueError, TypeError, AttributeError, sqlite3.Error):
+        asked, file = json.loads(source.read()), root / ".llm-huddle/antigravity-calls.db"
+        chat = asked["conversationId"] if "conversationId" in asked else ""
+        # A helper of the agent, with a chat of its own, does not answer Huddle. Later calls belong to a message in work.
+        if chat and (asked.get("rootConversationId") or chat) == chat and not asked.get("invocationNum") and file.is_file():
+            rules = Calls(file).rules(chat, asked.get("lastUserInput") or "", asked.get("workspacePaths") or [])
+            if rules:
+                step = dict(systemMessage=rules, metadata=dict(source="llm-huddle"))
+                answer = dict(injectSteps=[dict(systemMessage=step)])
+    output.write(json.dumps(answer) + "\n")

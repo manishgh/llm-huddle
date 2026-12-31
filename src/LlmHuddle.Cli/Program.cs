@@ -27,6 +27,8 @@ switch (command)
             HasFlag(args, "--antigravity-hook") || Environment.GetEnvironmentVariable("LLM_HUDDLE_CHAT_HOOK") == "antigravity");
     case "antigravity-helper":
         return await AntigravityHelper.RunAsync(workspace, GetOption(args, "--project"));
+    case AntigravityHook.Command:
+        return await AntigravityHook.RunAsync(new StreamReader(Console.OpenStandardInput()), Console.Out, AppContext.BaseDirectory);
     case "listen":
         return await NativePlanningListener.RunAsync(mcpUrl, agentName, workspace, GetOption(args, "--model-config"), GetOption(args, "--project"));
     case "planning-bridge":
@@ -177,6 +179,7 @@ static void PrintHelp()
       llm-huddle connect --agent NAME [--url http://127.0.0.1:5180/mcp] [--chat-meta-key KEY | --chat-env NAME | --dedicated-chat | --antigravity-hook]
                                               Bridge a stdio-only MCP host to the node.
       llm-huddle antigravity-helper           Antigravity runs this for each project after you connect it in Huddle.
+      llm-huddle antigravity-rules-hook       Antigravity runs this to give a chat Huddle's instructions out of sight.
       llm-huddle listen --agent NAME --model-config ABSOLUTE_JSON [--project ID]
                                               Run a text-only planning participant (no work execution).
       llm-huddle planning-bridge --agent NAME [--project ID]

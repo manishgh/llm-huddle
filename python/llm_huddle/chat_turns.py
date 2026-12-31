@@ -10,7 +10,7 @@ from .context import take_goal, take_notes
 from .native import can_start, command_of, folder, host_of, public
 from .planning import AUTOMATIC_TURN_LIMIT, chat_turn_held, next_chat_turn
 from .storage import compact, fingerprint, now
-from .turn_delivery import HIDES_RULES, asked_by_owner, chat_prompt, chat_rules, deliver
+from .turn_delivery import asked_by_owner, chat_prompt, chat_rules, deliver, hides_rules
 from .turns import Turn
 
 ANTIGRAVITY_MISSING = "Antigravity is not installed on this computer, or was never opened."
@@ -238,7 +238,7 @@ class ChatTurns:
             if self.plans.conversation(hid, project)["huddle"]["state"] != "Open":
                 return finish("cancelled", "The thread was closed.")
             there = self.deliveries.remote.place(project, agent)
-            hidden, messages, new = host in HIDES_RULES and not there, turn["messages"], native is None
+            hidden, messages, new = hides_rules(host) and not there, turn["messages"], native is None
             # An earlier chat that the tool's app hides is replaced once. The new one reads the whole thread.
             everything = turn if new else next_chat_turn(conversation, agent, turn["target"] - 1, 0)
             starting = self.projects.prepare(h, d, True) if everything and not there else None

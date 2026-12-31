@@ -3,6 +3,7 @@ from contextlib import closing
 import os
 from pathlib import Path
 import sqlite3
+import sys
 
 from .storage import Storage
 
@@ -24,6 +25,7 @@ def main():
         "work-bridge",
         "wake-chat",
         "antigravity-chat-hook",
+        "antigravity-rules-hook",
         "antigravity-helper",
         "terminal-host",
         "stop-terminals",
@@ -95,6 +97,13 @@ def main():
         from .antigravity_app import run_helper
 
         run_helper(root, args.project)
+        return
+    if args.command == "antigravity-rules-hook":
+        import io
+
+        from .antigravity_app import run_hook
+
+        run_hook(root, io.TextIOWrapper(sys.stdin.buffer, encoding="utf-8"), sys.stdout)
         return
     if args.command == "antigravity-chat-hook":
         from .hook import run

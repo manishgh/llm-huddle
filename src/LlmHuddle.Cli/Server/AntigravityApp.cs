@@ -15,7 +15,7 @@ internal sealed class AntigravityApp(string home, string root, Func<string> node
 {
     internal const string Server = "huddle", Identity = "antigravity", TaskTool = "huddle_task", AnswerTool = "huddle_answer";
     /// <summary>Raise this when the helper changes. Antigravity keeps the copy open, so it cannot be replaced in place.</summary>
-    private const string HelperVersion = "1";
+    private const string HelperVersion = "3";
     internal const string Missing = "Antigravity is not installed on this computer, or was never opened.";
 
     private static readonly JsonSerializerOptions Readable = new() { WriteIndented = true, Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
@@ -23,6 +23,7 @@ internal sealed class AntigravityApp(string home, string root, Func<string> node
     private readonly string _root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(root));
     private string Config => Path.Combine(home, "config");
     private string McpFile => Path.Combine(Config, "mcp_config.json");
+    private string HooksFile => Path.Combine(Config, "hooks.json");
     private string SettingsFile => Path.Combine(Config, "config.json");
     private string Helper => Path.Combine(_root, ".llm-huddle", "antigravity-helper-" + HelperVersion);
 
@@ -43,6 +44,23 @@ internal sealed class AntigravityApp(string home, string root, Func<string> node
             entry["enabledTools"] = new JsonArray(TaskTool, AnswerTool);
             return entry.ToJsonString() != before;
         });
+        // The hook gives an agent Huddle's instructions, so its chat shows only the message itself.
+        var hook = HookCommand();
+        Change(HooksFile, hooks =>
+        {
+            if (hooks[Server] is not JsonObject entry) hooks[Server] = entry = [];
+            var before = entry.ToJsonString();
+            entry["PreInvocation"] = new JsonArray(new JsonObject { ["type"] = "command", ["command"] = hook, ["timeout"] = 10 });
+            return entry.ToJsonString() != before;
+        });
+    }
+
+    /// <summary>Only the program is in quotes: cmd.exe drops the outer ones of a line that has more. The program knows its workspace from its own folder.</summary>
+    private string HookCommand()
+    {
+        var (command, args) = Program(AntigravityHook.Command);
+        return string.Join(' ', args.Select(a => a!.GetValue<string>()).Prepend(command).Select(part => part.Any(c => !char.IsAsciiLetterOrDigit(c) && c is not ('-' or '_' or '.' or '/' or '\\' or ':'))
+            ? OperatingSystem.IsWindows() ? "\"" + part + "\"" : "'" + part.Replace("'", "'\\''") + "'" : part));
     }
 
     /// <summary>Adds the helper of a project. A helper that the owner turned off in Antigravity stays off.</summary>
@@ -165,7 +183,8 @@ internal sealed class AntigravityAdapter(AntigravityApp app, AntigravityCallStor
 
     public NativeHostInfo Info => app.Installed ? new("agy", "Antigravity", true, true, true, "Chats appear in the Antigravity app. It asks you before it changes files.", true) : command.Info;
     public ModelFamily Family => ModelFamily.Gemini;
-    // Everything the agent needs is in the message, and its answer comes back through one tool.
+    public bool HidesRules => app.Installed;
+    // Huddle gives the agent everything it needs, and its answer comes back through one tool.
     public bool HasTools => !app.Installed && command.HasTools;
     public bool VerifyExisting(string nativeId, string workspace) => app.Installed ? Guid.TryParse(nativeId, out _) : command.VerifyExisting(nativeId, workspace);
 
@@ -179,8 +198,9 @@ internal sealed class AntigravityAdapter(AntigravityApp app, AntigravityCallStor
         var result = Failed("The answer took too long or Huddle stopped. Send the message again.");
         try
         {
-            if (!NativeDestinationService.SameFolder(d.SessionFolder, folder)) instruction = "Work in the folder " + d.SessionFolder + ".\n\n" + instruction;
-            result = await AskAsync(scope.ProjectId, AntigravityCallStore.Chat, scope.StartIn ?? d.NativeId, folder, "Huddle", instruction, AnswerWait, ct);
+            var rules = scope.Rules ?? "";
+            if (!NativeDestinationService.SameFolder(d.SessionFolder, folder)) rules = "Work in the folder " + d.SessionFolder + ".\n\n" + rules;
+            result = await AskAsync(scope.ProjectId, AntigravityCallStore.Chat, scope.StartIn ?? d.NativeId, folder, "Huddle", instruction, rules, AnswerWait, ct);
         }
         finally { steps.End(result.Success, result.Success ? "Answered." : result.Detail); }
         if (result is { Success: true, NativeId: { } chat } && binding is { DefaultThreadId: null } && app.ProjectOf(scope.ProjectId, folder) is { } native) projects!.LinkDesktopChat(binding, native, chat);
@@ -188,14 +208,16 @@ internal sealed class AntigravityAdapter(AntigravityApp app, AntigravityCallStor
     }
 
     /// <summary>One message to a chat in the app, and the answer that its agent hands in.</summary>
-    internal async Task<NativeDispatchResult> AskAsync(string project, string kind, string? chat, string folder, string title, string text, TimeSpan wait, CancellationToken ct)
+    /// <param name="text">What the chat shows.</param>
+    /// <param name="rules">What only the agent reads.</param>
+    internal async Task<NativeDispatchResult> AskAsync(string project, string kind, string? chat, string folder, string title, string text, string rules, TimeSpan wait, CancellationToken ct)
     {
         try { app.AddProject(project, folder); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return Failed("Huddle could not write Antigravity's settings."); }
         catch (InvalidOperationException e) { return Failed(e.Message); }
-        var id = calls.Queue(project, kind, chat, folder, title, call => text.Length > DirectLimit
-            ? $"Read your task with the tool {AntigravityApp.TaskTool} of the MCP server \"{AntigravityApp.Server}\", callId \"{call}\", and do it." : text + Ending(call));
-        if (text.Length > DirectLimit) calls.SetTask(id, text + Ending(id));
+        string Hidden(string call) => (rules + "\n\n" + Ending(call)).TrimStart();
+        var id = calls.Queue(project, kind, chat, folder, title, call => text.Length > DirectLimit ? Pointer(call) : text,
+            text.Length > DirectLimit ? null : call => rules.Length > DirectLimit ? Pointer(call) : Hidden(call), call => text + "\n\n" + Hidden(call));
         var started = DateTimeOffset.UtcNow;
         try
         {
@@ -223,7 +245,8 @@ internal sealed class AntigravityAdapter(AntigravityApp app, AntigravityCallStor
         catch (OperationCanceledException) { calls.Withdraw(id); throw; }
     }
 
-    private static string Ending(string call) => $"\n\nWhen you are done, hand in your complete final answer with the tool {AntigravityApp.AnswerTool} of the MCP server \"{AntigravityApp.Server}\", callId \"{call}\". Only what you hand in reaches the sender. Do it once.";
+    internal static string Pointer(string call) => $"Read your task with the tool {AntigravityApp.TaskTool} of the MCP server \"{AntigravityApp.Server}\", callId \"{call}\", and do it.";
+    private static string Ending(string call) => $"When you are done, hand in your complete final answer with the tool {AntigravityApp.AnswerTool} of the MCP server \"{AntigravityApp.Server}\", callId \"{call}\". Only what you hand in reaches the sender. Do it once.";
     private static NativeDispatchResult Failed(string problem) => new(false, null, problem) { Problem = problem };
 }
 
@@ -242,7 +265,7 @@ internal sealed class AntigravityAppPlanningCaller(AntigravityApp app, Antigravi
         var project = question.RootElement.GetProperty("huddle").GetProperty("projectId").GetString()!;
         if (destinations.GetProjectWorkingFolder(project) is not { } folder) return new(false, null, "Choose the project folder first.");
         var result = await adapter().AskAsync(project, AntigravityCallStore.Planning, calls.PlanningChat(project), folder, "Huddle planning",
-            input + "\n\nThis is a new question. Hand in the JSON object as your final answer.", Limit, ct);
+            "Planning question from LLM Huddle", input + "\n\nThis is a new question. Hand in the JSON object as your final answer.", Limit, ct);
         return result is { Success: true, Reply: { } reply } ? new(true, Json(reply), "Antigravity answered the planning question.") : new(false, null, result.Detail);
     }
 
@@ -283,15 +306,19 @@ internal static class AntigravityHelper
     internal static async Task HandOverAsync(AntigravityCallStore calls, string project, AntigravityPlanningWake.AgentApiCommand command, string events, CancellationToken ct)
     {
         calls.Beat(project);
+        // The hook is off or not loaded yet. One short visible message replaces it.
+        if (calls.Unasked(project, HookWait) is { } unasked)
+            try { await SendAsync(command, unasked, AntigravityAdapter.Pointer(unasked.Id), ct); }
+            catch (Exception e) when (Broken(e)) { if (ct.IsCancellationRequested) throw; }
         while (calls.Take(project) is { } call)
         {
+            var taken = DateTime.UtcNow;
             NativeDispatchResult result;
             try
             {
-                result = await AntigravityDestinationHost.SendAsync(command, new("antigravity", "antigravity", call.NativeId is null ? "new" : "existing", call.NativeId, call.Folder, "ready", ""),
-                    call.Prompt, ct, call.Title);
+                result = await SendAsync(command, call, call.Prompt, ct);
             }
-            catch (Exception e) when (e is IOException or InvalidOperationException or ArgumentException or OperationCanceledException or System.ComponentModel.Win32Exception)
+            catch (Exception e) when (Broken(e))
             {
                 calls.Fail(call.Id, "Antigravity could not start the chat. Look in Antigravity before you send the message again.");
                 if (ct.IsCancellationRequested) throw;
@@ -299,23 +326,66 @@ internal static class AntigravityHelper
             }
             if (!result.Success) { calls.Fail(call.Id, "Antigravity did not accept the message. Check that you are signed in there."); continue; }
             var chat = result.NativeId;
-            for (var tries = 0; chat is null && (chat = ChatOf(events, call.Id)) is null && tries < 20; tries++) await Task.Delay(TimeSpan.FromMilliseconds(500), ct);
+            for (var tries = 0; chat is null && (chat = ChatOf(events, call.Prompt, taken) ?? calls.Find(call.Id)?.NativeId) is null && tries < 20; tries++) await Task.Delay(TimeSpan.FromMilliseconds(500), ct);
             calls.Sent(call.Id, chat);
             calls.Beat(project);
         }
     }
 
-    /// <summary>Antigravity records every new chat with its first message, which holds the ID of the call.</summary>
-    internal static string? ChatOf(string events, string call)
+    internal static TimeSpan HookWait { get; set; } = TimeSpan.FromSeconds(45);
+    private static bool Broken(Exception e) => e is IOException or InvalidOperationException or ArgumentException or OperationCanceledException or System.ComponentModel.Win32Exception;
+    private static Task<NativeDispatchResult> SendAsync(AntigravityPlanningWake.AgentApiCommand command, AntigravityCall call, string text, CancellationToken ct) =>
+        AntigravityDestinationHost.SendAsync(command, new("antigravity", "antigravity", call.NativeId is null ? "new" : "existing", call.NativeId, call.Folder, "ready", ""), text, ct, call.Title);
+
+    /// <summary>Antigravity records every new chat with its first message.</summary>
+    internal static string? ChatOf(string events, string message, DateTime since)
     {
         if (!Directory.Exists(events)) return null;
         foreach (var file in Directory.EnumerateFiles(events, "*.json").OrderDescending().Take(50))
             try
             {
+                // An earlier chat can start with the same words.
+                if (File.GetLastWriteTimeUtc(file) < since.AddSeconds(-1)) continue;
                 var created = JsonNode.Parse(File.ReadAllText(file))?["payload"]?["newConversation"];
-                if (created?["prompt"]?.GetValue<string>().Contains(call, StringComparison.Ordinal) == true && Guid.TryParse(created["conversationId"]?.GetValue<string>(), out var id)) return id.ToString("D");
+                if (created?["prompt"]?.GetValue<string>() == message && Guid.TryParse(created["conversationId"]?.GetValue<string>(), out var id)) return id.ToString("D");
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException or InvalidOperationException) { }
         return null;
+    }
+}
+
+/// <summary>Antigravity runs this before each call of a model, in every chat. A chat that is about to answer Huddle gets its rules here, as a system message
+/// that is not part of the visible one. All other chats get nothing.</summary>
+internal static class AntigravityHook
+{
+    internal const string Command = "antigravity-rules-hook";
+
+    /// <param name="program">The folder of this program: the helper's copy in the workspace.</param>
+    internal static async Task<int> RunAsync(TextReader input, TextWriter output, string program)
+    {
+        var answer = "{}";
+        try
+        {
+            var state = Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(program));
+            var file = state is null ? "" : Path.Combine(state, "antigravity-calls.db");
+            using var asked = JsonDocument.Parse(await input.ReadToEndAsync());
+            string Text(string name) => asked.RootElement.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString()! : "";
+            var chat = Text("conversationId");
+            var folders = asked.RootElement.TryGetProperty("workspacePaths", out var paths) && paths.ValueKind == JsonValueKind.Array
+                ? paths.EnumerateArray().Select(p => p.GetString()).OfType<string>().Where(p => p.Length > 0).ToArray() : [];
+            // A helper of the agent, with a chat of its own, does not answer Huddle.
+            var own = Text("rootConversationId") is not { Length: > 0 } root || root == chat;
+            // Later calls belong to a message that the chat is already working on.
+            var first = !asked.RootElement.TryGetProperty("invocationNum", out var number) || number.ValueKind == JsonValueKind.Number && number.GetInt32() == 0;
+            if (own && first && chat.Length > 0 && File.Exists(file) && new AntigravityCallStore(file).Rules(chat, Text("lastUserInput"), folders) is { } rules)
+                answer = new JsonObject
+                {
+                    ["injectSteps"] = new JsonArray(new JsonObject { ["systemMessage"] = new JsonObject { ["systemMessage"] = rules, ["metadata"] = new JsonObject { ["source"] = "llm-huddle" } } })
+                }.ToJsonString();
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException or InvalidOperationException or ArgumentException or Microsoft.Data.Sqlite.SqliteException)
+        { /* The chat goes on. The helper notices that nobody asked for the rules. */ }
+        await output.WriteLineAsync(answer);
+        return 0;
     }
 }

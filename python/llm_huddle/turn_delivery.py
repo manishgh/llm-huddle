@@ -5,11 +5,16 @@ from pathlib import Path
 
 from . import worktrees
 from .context import APPROVAL_MARKER, MARKER, NOTE_RULE, PLAN_RULE, quoted, stamp
+from .native import antigravity_installed
 from .planning import from_plan, mentions_of
 from .turns import session_file
 
 CONTEXT_LIMIT, SHORTENED_MESSAGE, SHORTENED_LIMIT = 16000, 240, 4000
-HIDES_RULES = ("codex", "claude")
+
+
+def hides_rules(host):
+    """Whether the tool takes Huddle's rules apart from the message."""
+    return host in ("codex", "claude") or host == "agy" and antigravity_installed()
 
 
 def join(first, second):
@@ -285,7 +290,10 @@ def deliver(context, chats, h, d, rules, current_rules, prompt, starting=None, f
     else:
         news = "This replaces the project brief, roles and links that you got earlier.\n" + shared
     news, option = join(news, found), None
-    if host == "codex" and not remote:
+    if host == "agy" and hides_rules(host):
+        # Antigravity takes them with every message.
+        option = join(rules, news)
+    elif host == "codex" and not remote:
         hidden, chat = join(rules, news), starting or d.get("NativeId")
         if hidden and not (chat and chats.tell(d, chat, hidden)):
             # A chat that starts empty takes the rules as an option. One with a history ignores that option.

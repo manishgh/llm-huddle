@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import subprocess
 import sys
 import tempfile
 import threading
@@ -41,10 +42,23 @@ def workflow(node, first, second):
 
     calls, stop = Calls(node.workspace / ".llm-huddle/antigravity-calls.db"), threading.Event()
 
+    seen, hook = [], json.loads((home / "config/hooks.json").read_text())["huddle"]["PreInvocation"][0]["command"]
+
+    def ask_hook(chat, text):
+        asked = dict(conversationId=chat, rootConversationId=chat, invocationNum=0, lastUserInput=text, workspacePaths=[str(node.workspace)])
+        done = subprocess.run(
+            hook, shell=True, input=json.dumps(asked), capture_output=True, text=True, encoding="utf-8", timeout=30, env=dict(os.environ, **node.env)
+        )
+        assert done.returncode == 0, done
+        steps = json.loads(done.stdout).get("injectSteps", [])
+        return steps and steps[0]["systemMessage"]["systemMessage"]
+
     def inside_the_app():
         while not stop.wait(0.3):
             hand_over(calls, made["projectId"], [sys.executable, "-c", API], home / "events")
             while row := calls.first("SELECT id,prompt FROM antigravity_calls WHERE status='sent'"):
+                # The chat shows the owner's words only. The app asks the hook for the rest.
+                seen.append((row["prompt"], ask_hook(CHAT, "Hello app"), ask_hook(CHAT, "Hello app")))
                 done = tool_text(node, "huddle_answer", callId=row["id"], answer="Hello from the app")
                 assert done == "Delivered.", done
 
@@ -57,6 +71,9 @@ def workflow(node, first, second):
     until(replies, lambda r: r == ["Hello from the app"])
     stop.set()
     worker.join()
+    (shown, rules, again), = seen
+    assert shown == "Hello app" and not again, seen
+    assert 'You are "antigravity"' in rules and "huddle_answer" in rules and "Hello app" not in rules, rules
     assert calls.first("SELECT native_id FROM antigravity_calls")["native_id"] == CHAT
 
     node.start(second)

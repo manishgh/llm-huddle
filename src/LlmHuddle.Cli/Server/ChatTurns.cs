@@ -205,7 +205,9 @@ internal sealed partial class NativeDestinationService
         var news = known == stamp || known is null && shared.Length == 0 ? "" : rules is not null ? shared :
             shared.Length == 0 ? "The project brief, roles and links that you got earlier no longer apply." : "This replaces the project brief, roles and links that you got earlier.\n" + shared;
         news = Join(news, found);
-        if (adapter.HidesRules)
+        // Antigravity takes them with every message.
+        if (adapter.HidesRules && d.Host is "agy" or "antigravity") scope = scope with { Rules = Join(rules, news) };
+        else if (adapter.HidesRules)
         {
             var hidden = Join(rules, news);
             if (hidden.Length > 0 && !((scope.StartIn ?? d.NativeId) is { } chat && await adapter.TellAsync(d.SessionFolder, chat, hidden, ct)))

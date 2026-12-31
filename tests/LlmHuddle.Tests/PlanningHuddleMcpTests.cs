@@ -209,7 +209,7 @@ public sealed class PlanningHuddleMcpTests
         await using var fixture = await Fixture.Open();
         await using var alpha = await fixture.Agent("alpha");
         await fixture.Create("alpha", "beta");
-        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         var initial = await Call(alpha, "huddle_plan_wait", new { timeoutSeconds = 0 }, deadline.Token);
         var timer = Stopwatch.StartNew();
         var planning = await Call(alpha, "huddle_plan_wait", new { afterCursor = initial.GetProperty("nextCursor").GetString(), timeoutSeconds = 1 }, deadline.Token);

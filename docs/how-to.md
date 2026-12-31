@@ -291,8 +291,9 @@ There is nothing to set up. Choose **Antigravity** when you create a project, an
 - Its chats appear in the app, in a project named after your folder, such as `huddle-shop-1a2b3c4d`.
 - It answers in Huddle threads like the other agents. Before it changes files, it asks you in the app.
 - If the first message gets no answer, restart Antigravity once.
+- Its chat shows only the message itself. Huddle's instructions reach the agent out of sight.
 
-With the first project, Huddle adds two things to Antigravity's settings in `~/.gemini/config`: an MCP server called `huddle` and one small helper (a [sidecar](https://antigravity.google/docs/sidecars)) for each project. It keeps a copy of each file it changes, and leaves your other entries alone. If you turn the helper off in Antigravity, it stays off.
+With the first project, Huddle adds three things to Antigravity's settings in `~/.gemini/config`: an MCP server and a [hook](https://antigravity.google/docs/hooks), both called `huddle`, and one small helper (a [sidecar](https://antigravity.google/docs/sidecars)) for each project. It keeps a copy of each file it changes, and leaves your other entries alone. If you turn the helper off in Antigravity, it stays off. If you turn the hook off, each message is followed by a short second one that tells the agent where to read the instructions.
 
 ### Let two existing chats write to each other
 

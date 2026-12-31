@@ -20,18 +20,21 @@ public sealed class LocalHubCredentialCollection;
 [Collection("Local hub credentials")]
 public sealed class SharedHttpNodeTests
 {
-    private const string OtherNodeKey = "other-node-key-very-secret-1234567890";
     private const string HumanKey = "test-human-key-very-secret-9876543210";
 
-    [Fact]
-    public void AgentCredentialsAreUniqueAndBoundToIssuerAndIdentity()
+    [Theory]
+    [InlineData("codex", "", "codex", AgentToolSet.All)]
+    [InlineData("", "?agent=claude-2&tools=threads", "claude-2", AgentToolSet.Threads)]
+    [InlineData("Codex.work", "?agent=claude", "codex", AgentToolSet.Work)]
+    [InlineData("", "?agent=@role:Reviewer", null, AgentToolSet.All)]
+    [InlineData("a.b.c", "", null, AgentToolSet.All)]
+    [InlineData("", "", null, AgentToolSet.All)]
+    public void AnAgentSaysItsNameInTheAddressOrAHeader(string header, string query, string? agent, AgentToolSet tools)
     {
-        var token = CollaborationActor.IssueAgentToken("agent-one", HumanKey);
-        Assert.Equal("agent-one", CollaborationActor.VerifyAgentToken(token, HumanKey));
-        Assert.NotEqual(token, CollaborationActor.IssueAgentToken("agent-one", HumanKey));
-        Assert.Null(CollaborationActor.VerifyAgentToken(token, OtherNodeKey));
-        Assert.Null(CollaborationActor.VerifyAgentToken(token.Replace("agent-one", "agent-two"), HumanKey));
-        Assert.Throws<ArgumentException>(() => CollaborationActor.IssueAgentToken("@role:Reviewer", HumanKey));
+        var context = new DefaultHttpContext();
+        if (header.Length > 0) context.Request.Headers["X-Huddle-Agent"] = header;
+        context.Request.QueryString = new(query);
+        Assert.Equal(agent is null ? null : (agent, tools), AgentIdentity.Read(context.Request));
     }
 
     [Fact]
@@ -106,18 +109,18 @@ public sealed class SharedHttpNodeTests
         HuddleServer.BuildWebApplication(new(), address, securityOptions: new(HumanKey)));
 
     [Fact]
-    public async Task NodeWithoutCredentialsServesNoMcpOrOwnerApi()
+    public async Task NodeWithoutAKeyServesNoMcpOrOwnerApi()
     {
         await using var app = HuddleServer.BuildWebApplication(new(), "http://127.0.0.1:0");
         await app.StartAsync();
         using var http = new HttpClient { BaseAddress = new Uri(app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.Single()) };
-        Assert.Equal(HttpStatusCode.Unauthorized, (await http.PostAsync("/mcp", new StringContent("{}"))).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await http.PostAsync("/mcp?agent=codex", new StringContent("{}"))).StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, (await http.GetAsync("/api/operator/status")).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await http.GetAsync("/")).StatusCode);
     }
 
     [Fact]
-    public async Task HttpNodeSeparatesOwnerAndScopedAgentIdentityAndRedactsLogs()
+    public async Task HttpNodeSeparatesOwnerAndAgentsAndRedactsLogs()
     {
         await using var app = HuddleServer.BuildWebApplication(new(), "http://127.0.0.1:0", securityOptions: new(HumanKey));
         app.MapGet("/api/operator/security-probe", () => Results.Ok(new { secure = true }));
@@ -133,12 +136,15 @@ public sealed class SharedHttpNodeTests
         Assert.DoesNotContain(HumanKey, deniedBody);
         using (var metadata = System.Text.Json.JsonDocument.Parse(deniedBody))
             Assert.False(string.IsNullOrWhiteSpace(metadata.RootElement.GetProperty("traceId").GetString()));
-        http.DefaultRequestHeaders.Authorization = new("Bearer", HumanKey);
-        Assert.Equal(HttpStatusCode.Unauthorized, (await http.PostAsync("/mcp", new StringContent("{}"))).StatusCode);
-        Assert.Equal(HttpStatusCode.Forbidden, (await http.GetAsync("/api/operator/security-probe")).StatusCode);
-        var scoped = CollaborationActor.IssueAgentToken("agent-one", HumanKey);
-        http.DefaultRequestHeaders.Authorization = new("Bearer", scoped);
-        Assert.Equal(HttpStatusCode.Forbidden, (await http.GetAsync("/api/operator/security-probe")).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await http.PostAsync("/mcp", new StringContent("{}"))).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await http.GetAsync("/api/operator/security-probe?agent=agent-one")).StatusCode);
+        // A website in the owner's browser cannot speak as an agent.
+        foreach (var (name, value) in new[] { ("Origin", "https://attacker.invalid"), ("Sec-Fetch-Site", "cross-site"), ("Sec-Fetch-Site", "same-site"), ("X-Forwarded-For", "192.0.2.1") })
+        {
+            using var website = new HttpRequestMessage(HttpMethod.Post, "/mcp?agent=agent-one") { Content = new StringContent("{}") };
+            website.Headers.Add(name, value);
+            Assert.Equal(HttpStatusCode.Forbidden, (await http.SendAsync(website)).StatusCode);
+        }
         using (var wrongHost = new HttpRequestMessage(HttpMethod.Get, "/"))
         {
             wrongHost.Headers.Host = "rebinding.invalid";
@@ -150,7 +156,7 @@ public sealed class SharedHttpNodeTests
             Assert.Equal(HttpStatusCode.Forbidden, (await http.SendAsync(wrongOrigin)).StatusCode);
         }
         await using var mcp = await McpClient.CreateAsync(new HttpClientTransport(new() {
-            Endpoint = new Uri(address + "/mcp"), AdditionalHeaders = new Dictionary<string, string> { ["Authorization"] = "Bearer " + scoped } }));
+            Endpoint = new Uri(address + "/mcp?agent=agent-one") }));
         var tools = await mcp.ListToolsAsync();
         Assert.Contains(tools, t => t.Name == "huddle_register");
         Assert.DoesNotContain(tools, t => t.Name == "huddle_ask_model");
@@ -161,10 +167,8 @@ public sealed class SharedHttpNodeTests
         Assert.False(registered.IsError ?? false);
         await app.StopAsync();
         var logs = string.Join('\n', captured.Messages);
-        Assert.Contains("Status=401", logs);
-        Assert.DoesNotContain(OtherNodeKey, logs);
+        Assert.Contains("Status=400", logs);
         Assert.DoesNotContain(HumanKey, logs);
-        Assert.DoesNotContain(scoped, logs);
         Assert.DoesNotContain("never-log-this", logs);
     }
 

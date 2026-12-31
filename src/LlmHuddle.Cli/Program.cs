@@ -10,6 +10,7 @@ using Microsoft.Extensions.Hosting;
 var command = args.Length > 0 && !args[0].StartsWith('-') ? args[0].ToLowerInvariant() : "help";
 var workspace = Path.GetFullPath(GetOption(args, "--workspace") ?? Directory.GetCurrentDirectory());
 var nodeUrl = GetOption(args, "--url") ?? "http://127.0.0.1:5180";
+var agentName = AgentIdentity.Current(GetOption(args, "--agent"));
 var mcpUrl = GetOption(args, "--url") ?? "http://127.0.0.1:5180/mcp";
 
 switch (command)
@@ -17,22 +18,23 @@ switch (command)
     case "init": return await InitAsync(workspace);
     case "serve": return await ServeAsync(args, workspace);
     case "status": return await StatusAsync(workspace);
-    case "agent-token": return WriteAgentToken(args, workspace);
 
     // Agent host connections
     case "connect":
-        return await LocalMcpConnection.RunAsync(mcpUrl,
+        return await LocalMcpConnection.RunAsync(mcpUrl, agentName,
             GetOption(args, "--chat-meta-key") ?? Environment.GetEnvironmentVariable("LLM_HUDDLE_CHAT_META_KEY"),
             GetOption(args, "--chat-env"), HasFlag(args, "--dedicated-chat"),
             HasFlag(args, "--antigravity-hook") || Environment.GetEnvironmentVariable("LLM_HUDDLE_CHAT_HOOK") == "antigravity");
+    case "antigravity-helper":
+        return await AntigravityHelper.RunAsync(workspace, GetOption(args, "--project"));
     case "listen":
-        return await NativePlanningListener.RunAsync(mcpUrl, workspace, GetOption(args, "--model-config"), GetOption(args, "--project"));
+        return await NativePlanningListener.RunAsync(mcpUrl, agentName, workspace, GetOption(args, "--model-config"), GetOption(args, "--project"));
     case "planning-bridge":
-        return await AntigravityPlanningBridge.RunAsync(workspace, mcpUrl, GetOption(args, "--project"));
+        return await AntigravityPlanningBridge.RunAsync(workspace, mcpUrl, agentName, GetOption(args, "--project"));
     case "work-bridge":
-        return await AntigravityPlanningBridge.RunAsync(workspace, mcpUrl, workOnly: true);
+        return await AntigravityPlanningBridge.RunAsync(workspace, mcpUrl, agentName, workOnly: true);
     case "wake-chat":
-        return await AntigravityPlanningWake.RunAsync(GetOption(args, "--conversation") ?? "", workspace, mcpUrl,
+        return await AntigravityPlanningWake.RunAsync(agentName, GetOption(args, "--conversation") ?? "", workspace, mcpUrl,
             GetOption(args, "--project") ?? "", huddleId: GetOption(args, "--huddle"), wakeOnApproval: HasFlag(args, "--wake-on-approval"),
             nativeWorkspace: GetOption(args, "--native-workspace"), allowNewChats: HasFlag(args, "--allow-new-chats"));
     case "antigravity-chat-hook":
@@ -68,7 +70,7 @@ static async Task<int> InitAsync(string workspace)
     Console.WriteLine("Next steps:");
     Console.WriteLine("  1. llm-huddle serve                      start the node and dashboard on http://127.0.0.1:5180/");
     Console.WriteLine("  2. Open the local dashboard in your browser.");
-    Console.WriteLine("  3. llm-huddle agent-token --agent codex  issue a credential for each agent host, then connect it (docs/how-to.md).");
+    Console.WriteLine("  3. Connect each agent host to http://127.0.0.1:5180/mcp?agent=NAME (docs/how-to.md).");
     return 0;
 }
 
@@ -161,50 +163,27 @@ static async Task<int> StatusAsync(string workspace)
     return 0;
 }
 
-static int WriteAgentToken(string[] arguments, string workspace)
-{
-    var agent = GetOption(arguments, "--agent");
-    if (string.IsNullOrWhiteSpace(agent))
-    {
-        Console.Error.WriteLine("Specify --agent with the agent's ID, for example --agent codex.");
-        return 1;
-    }
-    var token = CollaborationActor.IssueAgentToken(agent, LocalHubCredentials.LoadOrCreate(workspace).OperatorKey);
-    var destination = GetOption(arguments, "--out");
-    if (destination is null)
-    {
-        Console.WriteLine(token);
-        return 0;
-    }
-    var options = new FileStreamOptions { Mode = FileMode.CreateNew, Access = FileAccess.Write, Share = FileShare.None };
-    if (!OperatingSystem.IsWindows()) options.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
-    using var stream = new FileStream(destination, options);
-    using var writer = new StreamWriter(stream);
-    writer.Write(token);
-    return 0;
-}
-
 static void PrintHelp()
 {
     Console.WriteLine("""
     LLM Huddle — a local node where AI agents from different providers plan together and you approve the work.
 
     Set up a workspace (run in the project folder, or pass --workspace DIR):
-      llm-huddle init                         Create .llm-huddle/ with config and the node signing key.
+      llm-huddle init                         Create .llm-huddle/ with config.
       llm-huddle serve [--port 5180]      Start the local dashboard (/) and the agent MCP endpoint (/mcp).
-      llm-huddle agent-token --agent ID [--out NEW_FILE]
-                                              Issue a 30-day credential for one agent host.
       llm-huddle status                       Show the workspace and registered agents.
 
-    Connect agent hosts (each uses its own LLM_HUDDLE_AGENT_TOKEN):
-      llm-huddle connect [--url http://127.0.0.1:5180/mcp] [--chat-meta-key KEY | --chat-env NAME | --dedicated-chat | --antigravity-hook]
+    Connect agent hosts (--agent names the agent that speaks):
+      llm-huddle connect --agent NAME [--url http://127.0.0.1:5180/mcp] [--chat-meta-key KEY | --chat-env NAME | --dedicated-chat | --antigravity-hook]
                                               Bridge a stdio-only MCP host to the node.
-      llm-huddle listen --model-config ABSOLUTE_JSON [--project ID]
+      llm-huddle antigravity-helper           Antigravity runs this for each project after you connect it in Huddle.
+      llm-huddle listen --agent NAME --model-config ABSOLUTE_JSON [--project ID]
                                               Run a text-only planning participant (no work execution).
-      llm-huddle planning-bridge [--project ID]
+      llm-huddle planning-bridge --agent NAME [--project ID]
                                               Antigravity sidecar that answers planning invitations.
-      llm-huddle work-bridge                  Antigravity sidecar that delivers approved work to selected chats.
-      llm-huddle wake-chat --conversation NATIVE_ID --project ID [--huddle ID] [--wake-on-approval]
+      llm-huddle work-bridge --agent NAME
+                                                     Antigravity sidecar that delivers approved work to selected chats.
+      llm-huddle wake-chat --agent NAME --conversation NATIVE_ID --project ID [--huddle ID] [--wake-on-approval]
                                               Wake one linked Antigravity conversation for a project.
       llm-huddle antigravity-chat-hook        PreToolUse hook that binds connected-chat tools to the current chat.
 

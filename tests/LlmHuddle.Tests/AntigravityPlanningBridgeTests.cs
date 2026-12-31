@@ -32,7 +32,7 @@ public sealed class AntigravityPlanningBridgeTests
             var plans=new PlanningHuddleStore(Path.Combine(root,"plans.db"));
             var plan=plans.Create("news","Goal",["carbon","claude"],Id());
             var context=new HttpContextAccessor{HttpContext=new DefaultHttpContext()};context.HttpContext.Items[CollaborationActor.AgentItemKey]="carbon";
-            var tools=new PlanningHuddleTools(plans,new CollaborationActor(context,new(),requireHttpAgent:true),new PlanningListenerPresence());
+            var tools=new PlanningHuddleTools(plans,new CollaborationActor(context,requireHttpAgent:true),new PlanningListenerPresence());
             var reads=0;var creates=0;var wakes=0;var requestedRevision=0;
             async Task<JsonElement> Tool(string name,object arguments,CancellationToken ct)
             {
@@ -80,12 +80,11 @@ public sealed class AntigravityPlanningBridgeTests
             var binding=connections.Set(project.ProjectId,"carbon","antigravity",root,true);
             var ignored=connections.Set("influence","carbon","antigravity",root,true);
             var output=Path.Combine(root,"native-argv.jsonl");
-            var runtime=new AntigravityPlanningWake.WakeRuntimeOptions(CollaborationActor.IssueAgentToken("carbon",key),Path.Combine(root,"sidecar-data"),
+            var runtime=new AntigravityPlanningWake.WakeRuntimeOptions(Path.Combine(root,"sidecar-data"),
                 new(PtyManagedSessionManager.ResolveExecutable("dotnet")!,[typeof(FixtureAnchor).Assembly.Location,"--antigravity-planning-fixture",output]));
-            Assert.Equal(1,await AntigravityPlanningBridge.RunAsync(root,address,project.ProjectId,stop.Token,
-                runtime with {ScopedToken=CollaborationActor.IssueAgentToken("carbon","wrong-disposable-key")}));
+            Assert.Equal(1,await AntigravityPlanningBridge.RunAsync(root,address,null,project.ProjectId,stop.Token,runtime));
             Assert.False(connections.Find(binding.ConnectionId)!.Ready);Assert.False(File.Exists(output));
-            bridge=AntigravityPlanningBridge.RunAsync(root,address,project.ProjectId,stop.Token,runtime);
+            bridge=AntigravityPlanningBridge.RunAsync(root,address,"carbon",project.ProjectId,stop.Token,runtime);
             var presence=app.Services.GetRequiredService<PlanningListenerPresence>();
             await Until(()=>connections.Find(binding.ConnectionId)!.Ready&&presence.IsListening("carbon",project.ProjectId),stop.Token);
             Assert.False(File.Exists(output));Assert.False(connections.Find(ignored.ConnectionId)!.Ready);
@@ -103,7 +102,7 @@ public sealed class AntigravityPlanningBridgeTests
             await Until(()=>presence.IsListening("carbon",project.ProjectId),stop.Token);
             await Task.Delay(350,stop.Token);Assert.Single(File.ReadAllLines(output));
             Assert.DoesNotContain("Private goal",File.ReadAllText(output));
-            Assert.All(lines,line=>Assert.False(line.GetProperty("tokenPresent").GetBoolean()));
+            Assert.All(lines,line=>Assert.False(line.GetProperty("agentPresent").GetBoolean()));
             connections.Set(project.ProjectId,"carbon","antigravity",root,false);
             await Until(()=>!presence.IsListening("carbon",project.ProjectId),stop.Token);
             var count=File.ReadAllLines(output).Length;

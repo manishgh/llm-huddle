@@ -143,7 +143,7 @@ internal sealed class NativePlanningRunner : BackgroundService
             var steps = new AgentTurnActivity(_activity, c.ProjectId, h.ParentId ?? h.HuddleId, c.AgentId, c.Host, "Planning");
             try
             {
-                using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct); timeout.CancelAfter(TimeSpan.FromSeconds(60));
+                using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct); timeout.CancelAfter(c.Host == "agy" ? AntigravityAppPlanningCaller.Limit : TimeSpan.FromSeconds(60));
                 using var monitorStop = new CancellationTokenSource();
                 var monitor = Monitor();
                 async Task Monitor()

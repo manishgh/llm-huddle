@@ -1,4 +1,5 @@
 using System.Text.Json;
+using LlmHuddle.Cli.Security;
 using LlmHuddle.Infrastructure;
 using ModelContextProtocol.Client;
 using ModelContextProtocol.Protocol;
@@ -7,7 +8,7 @@ namespace LlmHuddle.Cli.Worker;
 
 internal static class NativePlanningListener
 {
-    internal static async Task<int> RunAsync(string address, string workspace, string? modelConfig, string? projectId = null)
+    internal static async Task<int> RunAsync(string address, string? agentName, string workspace, string? modelConfig, string? projectId = null)
     {
         using var stop = new CancellationTokenSource();
         ConsoleCancelEventHandler handler = (_, args) => { args.Cancel = true; stop.Cancel(); };
@@ -30,12 +31,10 @@ internal static class NativePlanningListener
                 throw new InvalidDataException("Supply a valid planning project ID.");
             var workspaceRoot = Path.GetFullPath(workspace);
             if (!Directory.Exists(workspaceRoot)) throw new InvalidDataException("Supply an existing workspace directory.");
-            var token = Environment.GetEnvironmentVariable("LLM_HUDDLE_AGENT_TOKEN");
-            var agent = Principal(token);
+            var agent = AgentIdentity.Require(agentName).Split('.')[0];
             using var http = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false, UseProxy = false }) { Timeout = TimeSpan.FromSeconds(45) };
             await using var client = await McpClient.CreateAsync(new HttpClientTransport(new() {
-                Endpoint = node, TransportMode = HttpTransportMode.StreamableHttp,
-                AdditionalHeaders = new Dictionary<string, string> { ["Authorization"] = "Bearer " + token }
+                Endpoint = new(AgentIdentity.Address(address, agent)), TransportMode = HttpTransportMode.StreamableHttp
             }, http), cancellationToken: stop.Token);
             var tools = await client.ListToolsAsync(cancellationToken: stop.Token);
             foreach (var name in new[] { "huddle_plan_wait", "huddle_plan_inbox", "huddle_plan_read", "huddle_plan_role", "huddle_plan_accept", "huddle_plan_discuss","huddle_plan_delivery" })
@@ -61,18 +60,9 @@ internal static class NativePlanningListener
         catch (OperationCanceledException) when (stop.IsCancellationRequested) { return 0; }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or InvalidOperationException or ArgumentException or HttpRequestException or ModelContextProtocol.McpException or OperationCanceledException)
         {
-            Console.Error.WriteLine("Planning listener stopped. Check the local node, scoped credential, trusted model configuration and private listener state. No uncertain generation is retried automatically.");
+            Console.Error.WriteLine("Planning listener stopped. Check the local node, agent name, trusted model configuration and private listener state. No uncertain generation is retried automatically.");
             return 1;
         }
         finally { Console.CancelKeyPress -= handler; }
-    }
-
-    internal static string Principal(string? token)
-    {
-        var parts = token?.Split('.');
-        if (parts is not { Length: 5 } || parts[0] != "lha1" || parts[1].Length is < 1 or > 64 ||
-            parts[1].StartsWith("api-", StringComparison.OrdinalIgnoreCase) || parts[1].Any(c => c is not (>= 'a' and <= 'z' or >= '0' and <= '9' or '-' or '_')))
-            throw new InvalidDataException("Supply this native participant's scoped agent credential through its environment.");
-        return parts[1]; // The HTTP MCP handshake verifies the signature and expiry before any model call.
     }
 }

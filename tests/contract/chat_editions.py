@@ -20,7 +20,6 @@ def workflow(node):
         node.env[name] = str(node.workspace.parent / name.lower())
     (node.workspace / ".fixture-host").touch()
     node.edition = "dotnet"
-    token = node.cli("agent-token", "--agent", "codex")
     node.start("dotnet")
     p = node.request("/api/operator/projects", dict(name="Chat fixture", requestId=key()))
     project = "/api/operator/projects/" + p["projectId"]
@@ -43,7 +42,7 @@ def workflow(node):
     assert chat["huddle"]["state"] == "Open" and chat["huddle"]["kind"] == "chat"
     node.request(url + "/deliveries")
     note = dict(huddleId=chat["huddle"]["huddleId"], message="From Python", requestId=key())
-    node.tool(token, "huddle_plan_discuss", **note)
+    node.tool("codex", "huddle_plan_discuss", **note)
     node.request(url + "/messages", dict(message="And to all from Python", requestId=key()))
     decision = dict(decision="RequestChanges", feedback="x", expectedRevision=1, requestId=key())
     node.request(url + "/decision", decision, expected=409)

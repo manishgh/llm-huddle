@@ -54,7 +54,7 @@ public static class HuddleServer
         builder.Services.AddLlmHuddleCore(config, activeSecurity?.OperatorKey, activeSecurity is null ? null : agentPort);
         if (activeSecurity is not null) { builder.Services.AddHostedService<PlanningModelRunner>(); builder.Services.AddHostedService<NativeDestinationRunner>(); builder.Services.AddHostedService<NativePlanningRunner>(); builder.Services.AddHostedService<ProjectApprovalPolicyRunner>(); }
         builder.Services.AddHttpContextAccessor();
-        builder.Services.AddScoped(sp => new CollaborationActor(sp.GetRequiredService<IHttpContextAccessor>(), config, requireHttpAgent: true));
+        builder.Services.AddScoped(sp => new CollaborationActor(sp.GetRequiredService<IHttpContextAccessor>(), requireHttpAgent: true));
         builder.Services.AddMcpServer().WithHttpTransport(options => options.SessionMode = HttpServerSessionMode.Stateless)
             .WithToolsFromAssembly().WithHuddleAgentPolicy();
 
@@ -96,24 +96,30 @@ public static class HuddleServer
                 var publicRoute = !operatorRoute && (path == "/" && HubSecurityOptions.IsFromThisComputer(ctx, listener) || dashboardAsset);
                 if (publicRoute) { await next(); return; }
                 if (activeSecurity is null && !operatorRoute && !mcpRoute) { await next(); return; }
-                var auth = ctx.Request.Headers.Authorization.ToString();
-                var token = auth.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase) ? auth[7..] : "";
                 var isOwner = operatorRoute && activeSecurity is not null && HubSecurityOptions.IsOwner(ctx, listener);
-                var scopedAgent = !operatorRoute && (mcpRoute || path == ConnectedChatEndpoints.EnrollmentPath) && activeSecurity is not null
-                    ? CollaborationActor.VerifyAgentToken(token, activeSecurity.OperatorKey) : null;
-                if (scopedAgent is not null) ctx.Items[CollaborationActor.AgentItemKey] = scopedAgent;
                 if (operatorRoute && !isOwner)
                 {
                     ctx.Response.StatusCode = StatusCodes.Status403Forbidden;
                     await ctx.Response.WriteAsJsonAsync(new { error = "Open Huddle on the computer it runs on.", traceId = ctx.TraceIdentifier });
                     return;
                 }
-                if (!isOwner && scopedAgent is null)
+                if (!isOwner)
                 {
-                    ctx.Response.StatusCode = StatusCodes.Status401Unauthorized;
-                    ctx.Response.Headers.WWWAuthenticate = "Bearer";
-                    await ctx.Response.WriteAsJsonAsync(new { error = "Unauthorized", traceId = ctx.TraceIdentifier });
-                    return;
+                    // A website in the owner's browser reaches this address too, so only programs of this computer may speak as an agent.
+                    if (!(mcpRoute || path == ConnectedChatEndpoints.EnrollmentPath) || activeSecurity is null || ctx.Request.Headers["Sec-Fetch-Site"] is [{ } site] && site != "same-origin" ||
+                        !agentAddress && !HubSecurityOptions.IsFromThisComputer(ctx, listener))
+                    {
+                        ctx.Response.StatusCode = StatusCodes.Status403Forbidden;
+                        await ctx.Response.WriteAsJsonAsync(new { error = "Forbidden", traceId = ctx.TraceIdentifier });
+                        return;
+                    }
+                    if (AgentIdentity.Read(ctx.Request) is not { } agent)
+                    {
+                        ctx.Response.StatusCode = StatusCodes.Status400BadRequest;
+                        await ctx.Response.WriteAsJsonAsync(new { error = "Add your agent name to the address, such as /mcp?agent=codex.", traceId = ctx.TraceIdentifier });
+                        return;
+                    }
+                    ctx.Items[CollaborationActor.AgentItemKey] = agent.Agent;
                 }
                 await next();
             }

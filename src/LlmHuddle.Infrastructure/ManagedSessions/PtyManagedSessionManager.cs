@@ -19,7 +19,7 @@ public sealed class PtyManagedSessionManager : IManagedSessionManager
     private readonly Dictionary<string, Entry> _entries = new(StringComparer.Ordinal);
     private readonly SemaphoreSlim _gate = new(1, 1);
     private readonly int _maxLive, _outputCapacity, _historyCapacity;
-    private readonly Func<string, string, IReadOnlyDictionary<string, string>>? _credentials;
+    private readonly Func<string, string, IReadOnlyDictionary<string, string>>? _agentEnvironment;
     // Terminal input can arrive per key press. Its request IDs only guard retries to a live process, so they stay in memory.
     private const int RememberedInputs = 4096, RememberedCommands = 2000;
     private readonly Dictionary<string, (string Fingerprint, string SessionId)> _inputs = new(StringComparer.Ordinal);
@@ -40,9 +40,9 @@ public sealed class PtyManagedSessionManager : IManagedSessionManager
 
     public PtyManagedSessionManager(string workspaceRoot, string ownerUserId, IEnumerable<ManagedCliProvider> providers,
         int maxLiveSessions = 8, int outputCapacity = 262144, int historyCapacity = 100,
-        Func<string, string, IReadOnlyDictionary<string, string>>? credentials = null)
+        Func<string, string, IReadOnlyDictionary<string, string>>? agentEnvironment = null)
     {
-        _credentials = credentials;
+        _agentEnvironment = agentEnvironment;
         _workspace = Path.GetFullPath(workspaceRoot); _owner = Required(ownerUserId, 256);
         UseProviders(providers);
         if (maxLiveSessions is < 1 or > 32 || outputCapacity is < 1024 or > 4_194_304 || historyCapacity < maxLiveSessions || historyCapacity > 1000)
@@ -262,7 +262,7 @@ public sealed class PtyManagedSessionManager : IManagedSessionManager
                 Save(entry, "session.launch_requested");
                 CommandRetry("start", requestId, terms, entry.Info.SessionId);
                 var options = new PtyOptions { App = app, CommandLine = provider.Arguments.ToArray(), Cwd = launchWorkspace,
-                    Name = "xterm-256color", Cols = columns, Rows = rows, Environment = connection ? OwnerEnvironment() : ChildEnvironment(agentId is null ? null : _credentials?.Invoke(providerId, agentId)),
+                    Name = "xterm-256color", Cols = columns, Rows = rows, Environment = connection ? OwnerEnvironment() : ChildEnvironment(agentId is null ? null : _agentEnvironment?.Invoke(providerId, agentId)),
                     UseAsyncIo = !OperatingSystem.IsLinux() || Environment.OSVersion.Version >= new Version(5, 3) };
                 if (OperatingSystem.IsWindows() && (Path.GetExtension(app).Equals(".cmd", StringComparison.OrdinalIgnoreCase) ||
                     Path.GetExtension(app).Equals(".bat", StringComparison.OrdinalIgnoreCase)))
@@ -533,14 +533,14 @@ public sealed class PtyManagedSessionManager : IManagedSessionManager
             .Where(copy => copy.Version is not null).OrderByDescending(copy => copy.Version)
             .SelectMany(copy => Folders(copy.Folder)).Select(build => Path.Combine(build, "claude.exe"));
     }
-    // The node's own secrets never reach a terminal. A chosen agent gets a credential issued for that agent only.
-    internal static Dictionary<string, string> ChildEnvironment(IReadOnlyDictionary<string, string>? credentials)
+    // The node's own secrets never reach a terminal. A chosen agent is told its own name only.
+    internal static Dictionary<string, string> ChildEnvironment(IReadOnlyDictionary<string, string>? agentEnvironment)
     {
         var environment = new Dictionary<string, string>(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
         foreach (DictionaryEntry variable in Environment.GetEnvironmentVariables())
             environment[(string)variable.Key] = TerminalCommand.IsAllowed((string)variable.Key) ? variable.Value?.ToString() ?? "" : "";
         environment["TERM"] = "xterm-256color"; environment["COLORTERM"] = "truecolor";
-        foreach (var (key, value) in credentials ?? new Dictionary<string, string>()) environment[key] = value;
+        foreach (var (key, value) in agentEnvironment ?? new Dictionary<string, string>()) environment[key] = value;
         return environment;
     }
     private static Dictionary<string, string> OwnerEnvironment()

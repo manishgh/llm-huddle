@@ -128,7 +128,7 @@ public sealed class AntigravityDestinationHostTests
             Assert.Equal(root,captured.RootElement.GetProperty("cwd").GetString());
             Assert.Equal(new[]{"new-conversation","--title=Huddle approved milestone",instruction},
                 captured.RootElement.GetProperty("arguments").EnumerateArray().Select(x=>x.GetString()));
-            Assert.False(captured.RootElement.GetProperty("tokenPresent").GetBoolean());
+            Assert.False(captured.RootElement.GetProperty("agentPresent").GetBoolean());
         }
         finally{Directory.Delete(root,true);}
     }

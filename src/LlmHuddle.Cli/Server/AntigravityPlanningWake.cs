@@ -15,8 +15,8 @@ namespace LlmHuddle.Cli.Server;
 internal static class AntigravityPlanningWake
 {
     internal sealed record AgentApiCommand(string Executable, IReadOnlyList<string> PrefixArguments);
-    internal sealed record WakeRuntimeOptions(string ScopedToken, string RuntimeDataDirectory, AgentApiCommand NativeCommand);
-    internal static async Task<int> RunAsync(string conversationId, string workspaceRoot, string address, string projectId,
+    internal sealed record WakeRuntimeOptions(string RuntimeDataDirectory, AgentApiCommand NativeCommand);
+    internal static async Task<int> RunAsync(string? agentName, string conversationId, string workspaceRoot, string address, string projectId,
         CancellationToken cancellationToken = default, WakeRuntimeOptions? runtime = null, string? huddleId = null, bool wakeOnApproval = false,
         string? nativeWorkspace = null, bool allowNewChats = false,Func<bool>? routeEnabled=null)
     {
@@ -35,18 +35,14 @@ internal static class AntigravityPlanningWake
             if (!Uri.TryCreate(address, UriKind.Absolute, out var endpoint) || !endpoint.IsLoopback || endpoint.Scheme is not ("http" or "https") ||
                 endpoint.UserInfo.Length != 0 || endpoint.AbsolutePath != "/mcp" || endpoint.Query.Length != 0 || endpoint.Fragment.Length != 0)
                 throw new ArgumentException("Use the local loopback /mcp endpoint.");
-            var token = runtime?.ScopedToken ?? Environment.GetEnvironmentVariable("LLM_HUDDLE_AGENT_TOKEN") ?? "";
-            var parts = token.Split('.');
-            if (parts.Length != 5 || parts[0] != "lha1" || parts[1].StartsWith("api-", StringComparison.OrdinalIgnoreCase) ||
-                parts[1].Length is < 1 or > 64 || parts[1].Any(c => !(c is >= 'a' and <= 'z' or >= '0' and <= '9' or '-' or '_')))
-                throw new ArgumentException("Supply the sidecar's scoped native-agent credential through its private wrapper.");
+            var agent = LlmHuddle.Cli.Security.AgentIdentity.Require(agentName).Split('.')[0];
             var data = runtime?.RuntimeDataDirectory ?? Environment.GetEnvironmentVariable("ANTIGRAVITY_EXECUTABLE_DATA_DIR");
             if (string.IsNullOrWhiteSpace(data) || !Path.IsPathFullyQualified(data))
                 throw new ArgumentException("Launch this command as an explicitly configured Antigravity sidecar.");
             var executable = runtime?.NativeCommand ?? ResolveAgentApi(Environment.GetEnvironmentVariable("PATH") ?? "", workspace)
                 ?? throw new ArgumentException("The Antigravity sidecar did not supply a trusted native agentapi executable.");
-            var ledger = new WakeLedger(Path.Combine(data, "llm-huddle-planning-wakes.db"), endpoint.GetLeftPart(UriPartial.Authority), parts[1], conversationId, projectId);
-            var approvalLedger = new WakeLedger(Path.Combine(data, "llm-huddle-planning-wakes.db"), endpoint.GetLeftPart(UriPartial.Authority), parts[1], conversationId, projectId, purpose: "approval");
+            var ledger = new WakeLedger(Path.Combine(data, "llm-huddle-planning-wakes.db"), endpoint.GetLeftPart(UriPartial.Authority), agent, conversationId, projectId);
+            var approvalLedger = new WakeLedger(Path.Combine(data, "llm-huddle-planning-wakes.db"), endpoint.GetLeftPart(UriPartial.Authority), agent, conversationId, projectId, purpose: "approval");
             var destinationHost=nativeWorkspace is null?null:new AntigravityDestinationHost(workspace);
             var destinations=new NativeDestinationStore(Path.Combine(workspace,".llm-huddle","native-destinations.db"));
             using var stop = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
@@ -60,8 +56,7 @@ internal static class AntigravityPlanningWake
                     try
                     {
                         using var http = new HttpClient(new HttpClientHandler { UseProxy = false, AllowAutoRedirect = false });
-                        var transport = new HttpClientTransport(new() { Endpoint = endpoint, TransportMode = HttpTransportMode.StreamableHttp,
-                            AdditionalHeaders = new Dictionary<string, string> { ["Authorization"] = "Bearer " + token } }, http);
+                        var transport = new HttpClientTransport(new() { Endpoint = new(LlmHuddle.Cli.Security.AgentIdentity.Address(address, agent)), TransportMode = HttpTransportMode.StreamableHttp }, http);
                         await using var client = await McpClient.CreateAsync(transport, cancellationToken: stop.Token);
                         async Task<JsonElement> Tool(string name, object arguments, CancellationToken ct)
                         {
@@ -77,11 +72,11 @@ internal static class AntigravityPlanningWake
                         {
                             if(destinationHost is not null)
                             {
-                                destinationHost.Heartbeat(projectId,huddleId??"",parts[1],nativeWorkspace!,conversationId,allowNewChats);
+                                destinationHost.Heartbeat(projectId,huddleId??"",agent,nativeWorkspace!,conversationId,allowNewChats);
                                 foreach(var pending in destinations.Pending().Where(p=>p.Project==projectId&&(huddleId is null||p.Huddle==huddleId)))
                                 {
-                                    if(!destinations.List(projectId,pending.Huddle).Any(d=>d.AgentId==parts[1]))continue;
-                                    await destinationHost.ProcessOnceAsync(projectId,pending.Huddle,parts[1],nativeWorkspace!,destinations,async ct=>
+                                    if(!destinations.List(projectId,pending.Huddle).Any(d=>d.AgentId==agent))continue;
+                                    await destinationHost.ProcessOnceAsync(projectId,pending.Huddle,agent,nativeWorkspace!,destinations,async ct=>
                                     {
                                         var response=await Tool("huddle_plan_read",new {huddleId=pending.Huddle,compact=false},ct);
                                         return HuddleJson.Deserialize<PlanningHuddleConversation>(response.GetProperty("conversation").GetRawText());
@@ -89,8 +84,8 @@ internal static class AntigravityPlanningWake
                                     choice=>choice.Mode=="new"?allowNewChats:choice.NativeId==conversationId);
                                 }
                             }
-                            if (wakeOnApproval && !destinations.List(projectId,huddleId!).Any(d=>d.AgentId==parts[1]))
-                                await ProcessApprovalOnceAsync(parts[1], projectId, huddleId!, approvalLedger, async ct =>
+                            if (wakeOnApproval && !destinations.List(projectId,huddleId!).Any(d=>d.AgentId==agent))
+                                await ProcessApprovalOnceAsync(agent, projectId, huddleId!, approvalLedger, async ct =>
                                 {
                                     var response = await Tool("huddle_plan_read", new { huddleId,compact=false}, ct);
                                     return HuddleJson.Deserialize<PlanningHuddleConversation>(response.GetProperty("conversation").GetRawText());
@@ -142,14 +137,14 @@ internal static class AntigravityPlanningWake
                                     if(!(routeEnabled?.Invoke()??true))return false;
                                     var current=await Read(ct);
                                     var revision=current.Huddle.Revision;
-                                    var requestId=WakeRequestId(id,WakeKey(parts[1],current)!);
+                                    var requestId=WakeRequestId(id,WakeKey(agent,current)!);
                                     var claimed=await Tool("huddle_plan_delivery",new {huddleId=id,expectedRevision=revision,requestId,mode="antigravity",status="attempted"},ct);
                                     if(!claimed.GetProperty("acquired").GetBoolean())return false;
                                     var lease=claimed.GetProperty("lease").GetString();
                                     try
                                     {
                                         var latest=await Read(ct);
-                                        if(!(routeEnabled?.Invoke()??true)||latest.Huddle.ProjectId!=projectId||latest.Huddle.Revision!=revision||WakeKey(parts[1],latest) is null||message!=Invitation(id,revision))
+                                        if(!(routeEnabled?.Invoke()??true)||latest.Huddle.ProjectId!=projectId||latest.Huddle.Revision!=revision||WakeKey(agent,latest) is null||message!=Invitation(id,revision))
                                         {
                                             await Tool("huddle_plan_delivery",new {huddleId=id,expectedRevision=revision,requestId,mode="antigravity",status="failed",lease},ct);
                                             return false;
@@ -165,7 +160,7 @@ internal static class AntigravityPlanningWake
                                         throw;
                                     }
                                 }
-                                await ProcessOnceAsync(parts[1], projectId, HuddleJson.Deserialize<PlanningHuddle>(item.GetRawText()), ledger, Read,
+                                await ProcessOnceAsync(agent, projectId, HuddleJson.Deserialize<PlanningHuddle>(item.GetRawText()), ledger, Read,
                                     SendPlanning, stop.Token, huddleId);
                             }
                             failures = 0;
@@ -189,7 +184,7 @@ internal static class AntigravityPlanningWake
         }
         catch (OperationCanceledException) { return 0; }
         catch (Exception ex) when (ex is ArgumentException or IOException or UnauthorizedAccessException or InvalidOperationException or SqliteException)
-        { Console.Error.WriteLine("Wake sidecar configuration is unavailable. Check its explicit conversation binding, scoped credential and host-provided runtime context."); return 1; }
+        { Console.Error.WriteLine("Wake sidecar configuration is unavailable. Check its explicit conversation binding, agent name and host-provided runtime context."); return 1; }
     }
 
     internal static async Task<bool> ProcessOnceAsync(string agent, string projectId, PlanningHuddle candidate, WakeLedger ledger,
@@ -345,7 +340,7 @@ internal static class AntigravityPlanningWake
             CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true }.WithUtf8Streams();
         foreach (var argument in executable.PrefixArguments) start.ArgumentList.Add(argument);
         start.ArgumentList.Add("send-message"); start.ArgumentList.Add(conversation); start.ArgumentList.Add(message);
-        // agentapi needs Antigravity's sidecar runtime environment, but not Huddle's scoped bearer token.
+        // agentapi needs Antigravity's sidecar runtime environment, but none of Huddle's settings.
         foreach (var key in start.Environment.Keys.Where(k => k.StartsWith("LLM_HUDDLE_", StringComparison.OrdinalIgnoreCase) ||
             k.EndsWith("_API_KEY", StringComparison.OrdinalIgnoreCase) || k is "NODE_OPTIONS" or "BASH_ENV" or "ENV").ToArray()) start.Environment.Remove(key);
         using var process = Process.Start(start) ?? throw new IOException("Host command unavailable.");

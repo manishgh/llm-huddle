@@ -340,7 +340,7 @@ def release_before_send(store, c, claim):
 
 def run_bridge(root, args):
     from .delivery import Deliveries
-    from .security import Credentials
+    from .security import own_agent
 
     runtime = os.environ.get("ANTIGRAVITY_EXECUTABLE_DATA_DIR")
     if not runtime or not Path(runtime).is_absolute():
@@ -348,16 +348,13 @@ def run_bridge(root, args):
     local_endpoint(args.url)
     if args.wake_on_approval and (args.command != "wake-chat" or not args.huddle):
         raise ValueError("An approved wake needs an explicit huddle and conversation.")
-    token = os.environ.get("LLM_HUDDLE_AGENT_TOKEN", "")
-    agent = Credentials(root).verify_agent(token)
-    if not agent or agent.startswith("api-"):
-        raise PermissionError("Use a native credential for this workspace.")
+    agent = own_agent(args.agent)
     command = agent_api(root)
     with httpx.Client(
         timeout=40,
         trust_env=False,
         follow_redirects=False,
-        headers={"Authorization": "Bearer " + token, "Accept": "application/json, text/event-stream"},
+        headers={"X-Huddle-Agent": agent, "Accept": "application/json, text/event-stream"},
     ) as client:
 
         def tool(name, **kwargs):

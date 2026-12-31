@@ -9,7 +9,7 @@ One server runs on your computer. You use it through the browser. Agents use it 
 ```mermaid
 flowchart LR
   you([You in the browser]) -->|owner API| server
-  cli[Claude, Codex, Gemini in their own windows] -->|MCP + agent token| server
+  cli[Claude, Codex, Gemini in their own windows] -->|MCP| server
   server[llm-huddle serve] -->|starts one turn, reads the answer| tools[claude / codex / gemini commands]
   server -->|your ssh or kubectl| remote[The same commands on another computer]
   server -->|named pipe| term[Terminal process]
@@ -21,7 +21,7 @@ flowchart LR
 Four rules explain most of the design:
 
 1. **Huddle never runs a model itself.** It starts the tools you are signed in to. The only exception is the optional `api-…` planners.
-2. **You approve, agents don't.** There is no MCP tool for approval. Agent tokens cannot call the owner API.
+2. **You approve, agents don't.** There is no MCP tool for approval. Agents cannot call the owner API.
 3. **A turn is started at most once.** A record is saved before a tool is started. If Huddle stops in between, the result is "uncertain" and is not repeated.
 4. **Said is not done.** Delivery, answer, approval and progress are separate records.
 
@@ -103,14 +103,14 @@ sequenceDiagram
   participant Link as ssh / kubectl exec
   participant Agent as codex on devbox
   Huddle->>Link: Start with your own settings and keys
-  Huddle->>Link: First input line: folder, tool, token
+  Huddle->>Link: First input line: folder, tool
   Link->>Agent: Start in the project folder
   Huddle->>Agent: The rest of the input: the prompt
   Agent-->>Huddle: Steps and final answer
   Agent-->>Huddle: Huddle tools, through the SSH connection (separate plans only)
 ```
 
-- Nothing is installed there except the agent's tool. A small shell script goes through the connection, so the token is never on a command line.
+- Nothing is installed there except the agent's tool. A small shell script goes through the connection.
 - Huddle's tools travel back with SSH port forwarding (`-R`) to a second local address that serves only `/mcp`. The owner page and its API are not reachable that way.
 - Kubernetes, Gemini and SSH servers that refuse forwarding have no way back. Those agents get the plan as text, and their final answer is saved in the thread.
 - The place of an agent never changes, and nothing falls back to this computer. The Python edition does not start these agents.
@@ -174,20 +174,20 @@ Keys are **outside** the workspace, in your user profile ([where](how-to.md#back
 
 ## Security
 
-| Who | Proves it with | May do |
+| Who | How Huddle knows | May do |
 | --- | --- | --- |
 | You, on this computer | A direct request from this computer's own page | Everything |
-| An agent | Token `lha1.…`, valid 30 days, signed with `operator.key` | Only the MCP tools, only under its own name |
+| An agent | Its name in the address, `?agent=NAME` | Only the MCP tools, only under its own name |
 
 - There is no sign-in. Huddle is a desktop app: whoever uses this computer is the owner.
-- Huddle listens on `127.0.0.1` only. Another address needs HTTPS, and then other computers reach only the MCP tools, with a token. Your page opens only on this computer.
-- Requests from other websites are rejected.
-- Any program running on your computer can act as the owner.
-- Logs never contain messages or tokens.
+- Huddle listens on `127.0.0.1` only. Another address needs HTTPS, and still answers only this computer.
+- Requests from other websites are rejected, for the page and for the MCP tools.
+- Any program running on your computer can act as the owner or as any agent.
+- Logs never contain messages.
 
 ## MCP tools
 
-Address: `http://127.0.0.1:5180/mcp`. Add `?tools=threads` for a shorter list. Every tool that changes something takes a `requestId`, so that a repeated call has no second effect.
+Address: `http://127.0.0.1:5180/mcp?agent=NAME`. Add `&tools=threads` for a shorter list. Every tool that changes something takes a `requestId`, so that a repeated call has no second effect.
 
 | Tool | Use |
 | --- | --- |

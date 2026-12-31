@@ -1,5 +1,7 @@
 using Microsoft.Extensions.DependencyInjection;
 using LlmHuddle.Cli.Security;
+using Microsoft.AspNetCore.Hosting.Server;
+using Microsoft.AspNetCore.Hosting.Server.Features;
 using LlmHuddle.Cli.Server;
 using LlmHuddle.Core.Collaboration;
 using LlmHuddle.Core.Configuration;
@@ -22,13 +24,11 @@ public static class ServiceRegistration
 
         services.AddSingleton(config);
         services.AddSingleton(_ => new AgentRegistry(State(AgentRegistry.DefaultFileName)));
-        var credentials = new AgentLaunchCredentials(operatorKey);
-        services.AddSingleton(credentials);
         services.AddSingleton<AgentActivityLog>();
-        IReadOnlyDictionary<string, string> TerminalCredentials(string host, string agent) => credentials.For(host, agent, AgentLaunchCredentials.Terminal);
+        static IReadOnlyDictionary<string, string> TerminalAgent(string host, string agent) => AgentIdentity.Environment(agent);
         services.AddSingleton<IManagedSessionManager>(_ => config.KeepTerminalsRunning && !string.IsNullOrEmpty(operatorKey)
-            ? new TerminalHostClient(root, TerminalHost.KeyFor(operatorKey), config.ManagedCliProviders, TerminalCredentials)
-            : new PtyManagedSessionManager(root, Environment.UserName, config.ManagedCliProviders, credentials: TerminalCredentials));
+            ? new TerminalHostClient(root, TerminalHost.KeyFor(operatorKey), config.ManagedCliProviders, TerminalAgent)
+            : new PtyManagedSessionManager(root, Environment.UserName, config.ManagedCliProviders, agentEnvironment: TerminalAgent));
 
         var planningDatabase = State("planning.db");
         services.AddSingleton(_ => new PlanningHuddleStore(planningDatabase));
@@ -67,7 +67,8 @@ public static class ServiceRegistration
         services.AddSingleton<INativePlanningCaller, CodexPlanningCaller>();
         services.AddSingleton<INativePlanningCaller, ClaudePlanningCaller>();
         services.AddSingleton<INativePlanningCaller>(_ => new GeminiCliPlanningCaller());
-        services.AddSingleton<INativePlanningCaller>(_ => new AntigravityPlanningCaller());
+        services.AddSingleton<INativePlanningCaller>(provider => new AntigravityAppPlanningCaller(provider.GetRequiredService<AntigravityApp>(), provider.GetRequiredService<AntigravityCallStore>(),
+            provider.GetRequiredService<AntigravityAdapter>, provider.GetRequiredService<NativeDestinationStore>(), new AntigravityPlanningCaller()));
         static string ToolHome(string variable, string folder) =>
             Environment.GetEnvironmentVariable(variable) ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), folder);
         services.AddSingleton(new ExistingSessionCatalog(ToolHome("CODEX_HOME", ".codex"), ToolHome("CLAUDE_CONFIG_DIR", ".claude"), ToolHome("GEMINI_CONFIG_DIR", ".gemini"),
@@ -75,22 +76,27 @@ public static class ServiceRegistration
         services.AddSingleton<SessionLinks>();
         services.AddSingleton<INativeHostAdapter>(provider => new InstalledCliNativeAdapter("codex", InstalledCliNativeAdapter.ResolveInstalled("codex"),
             Path.Combine(ToolHome("CODEX_HOME", ".codex"), "sessions"),
-            allowsProgress: provider.GetRequiredService<NativeDestinationStore>().AllowsCodexProgress, credentials: credentials,
+            allowsProgress: provider.GetRequiredService<NativeDestinationStore>().AllowsCodexProgress,
             activity: provider.GetRequiredService<AgentActivityLog>(),
             projectChats: new CodexProjectChats(provider.GetRequiredService<HostProjectStore>(), provider.GetRequiredService<PlanningHuddleStore>(),
                 () => InstalledCliNativeAdapter.ResolveInstalled("codex"))));
         services.AddSingleton<INativeHostAdapter>(provider => new InstalledCliNativeAdapter("claude", InstalledCliNativeAdapter.ResolveInstalled("claude"),
-            Path.Combine(ToolHome("CLAUDE_CONFIG_DIR", ".claude"), "projects"), credentials: credentials,
+            Path.Combine(ToolHome("CLAUDE_CONFIG_DIR", ".claude"), "projects"),
             activity: provider.GetRequiredService<AgentActivityLog>(),
             projectChats: new ClaudeProjectChats(provider.GetRequiredService<HostProjectStore>(), provider.GetRequiredService<PlanningHuddleStore>(),
                 Path.Combine(ToolHome("CLAUDE_CONFIG_DIR", ".claude"), "projects"))));
         services.AddSingleton<INativeHostAdapter>(provider => new InstalledCliNativeAdapter("gemini",
             InstalledCliNativeAdapter.ResolveInstalled("gemini"),
-            Path.Combine(ToolHome("GEMINI_CONFIG_DIR", ".gemini"), "sessions"), credentials: credentials,
+            Path.Combine(ToolHome("GEMINI_CONFIG_DIR", ".gemini"), "sessions"),
             sessionFile: provider.GetRequiredService<ExistingSessionCatalog>().GeminiFile, activity: provider.GetRequiredService<AgentActivityLog>()));
-        services.AddSingleton<INativeHostAdapter>(provider => new InstalledCliNativeAdapter("agy", InstalledCliNativeAdapter.ResolveInstalled("agy"),
-            Path.Combine(ToolHome("GEMINI_CONFIG_DIR", ".gemini"), "antigravity-cli"), credentials: credentials, activity: provider.GetRequiredService<AgentActivityLog>(),
-            nativeProject: (scope, d, ct) => AntigravityHostProjectAdapter.ProjectForChatAsync(provider.GetRequiredService<HostProjectStore>(), scope.ProjectId, d.WorkspacePath, ct)));
+        services.AddSingleton(provider => new AntigravityApp(ToolHome("GEMINI_CONFIG_DIR", ".gemini"), root, () => provider.GetService<IServer>()?.Features.Get<IServerAddressesFeature>()?.Addresses.FirstOrDefault() ?? "http://127.0.0.1:5180"));
+        services.AddSingleton(_ => new AntigravityCallStore(State("antigravity-calls.db")));
+        services.AddSingleton(provider => new AntigravityAdapter(provider.GetRequiredService<AntigravityApp>(), provider.GetRequiredService<AntigravityCallStore>(),
+            new InstalledCliNativeAdapter("agy", InstalledCliNativeAdapter.ResolveInstalled("agy"), Path.Combine(ToolHome("GEMINI_CONFIG_DIR", ".gemini"), "antigravity-cli"),
+                activity: provider.GetRequiredService<AgentActivityLog>(),
+                nativeProject: (scope, d, ct) => AntigravityHostProjectAdapter.ProjectForChatAsync(provider.GetRequiredService<HostProjectStore>(), scope.ProjectId, d.WorkspacePath, ct)),
+            provider.GetRequiredService<HostProjectStore>(), provider.GetRequiredService<AgentActivityLog>()));
+        services.AddSingleton<INativeHostAdapter>(provider => provider.GetRequiredService<AntigravityAdapter>());
         services.AddSingleton<INativeHostAdapter>(_ => new AntigravityDestinationHost(root));
         services.AddSingleton<IAntigravityDesktopLauncher, AntigravityDesktopLauncher>();
         services.AddSingleton<NativeDestinationService>();

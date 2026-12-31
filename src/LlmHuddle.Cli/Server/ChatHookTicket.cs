@@ -6,7 +6,7 @@ using System.Text.Json;
 
 namespace LlmHuddle.Cli.Server;
 
-/// <summary>Local host-hook attestations. These are never a substitute for the scoped agent credential.</summary>
+/// <summary>Local host-hook attestations. These are never a substitute for the agent name.</summary>
 internal static class ChatHookTicket
 {
     internal const string ArgumentName = "huddleHostTicket";

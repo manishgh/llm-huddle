@@ -28,7 +28,7 @@ public sealed class ConnectedChatTools(ChatConnectionStore store, CollaborationA
         });
 
     [McpServerTool(Name = "huddle_chat_inbox")]
-    [Description("List the active assignments approved for this enrolled chat. An agent account credential alone cannot open them.")]
+    [Description("List the active assignments approved for this enrolled chat. The agent name alone cannot open them.")]
     public string Inbox(RequestContext<CallToolRequestParams> request, [Description("Reserved for the host adapter. Leave unset.")] string? huddleHostTicket = null) =>
         Use(request, (agent, id, proof) => new { items = store.Inbox(agent, id, proof) });
 

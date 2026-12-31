@@ -1,6 +1,6 @@
 namespace LlmHuddle.Core.Protocol;
 
-/// <summary>An agent host that called <c>huddle_register</c> with its own credential.
+/// <summary>An agent host that called <c>huddle_register</c> under its own name.
 /// The node matches <see cref="Family"/> and <see cref="WorkspaceRoot"/> before it connects a host for planning or work.</summary>
 public sealed record AgentRegistration(
     string AgentId,

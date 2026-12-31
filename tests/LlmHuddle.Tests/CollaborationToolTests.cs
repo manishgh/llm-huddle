@@ -14,7 +14,7 @@ namespace LlmHuddle.Tests;
 public sealed class CollaborationToolTests
 {
     [Fact]
-    public async Task ToolsBindEveryActionToCredentialAndRestrictConversationAndProjectVisibility()
+    public async Task ToolsBindEveryActionToTheAgentAndRestrictConversationAndProjectVisibility()
     {
         var directory = Path.Combine(Path.GetTempPath(), "llm-huddle-collab-tools-" + Guid.NewGuid().ToString("N"));
         var service = new SqliteCollaborationService(Path.Combine(directory, "collaboration.db"));
@@ -24,7 +24,7 @@ public sealed class CollaborationToolTests
             new("researcher", "reviewer", "Compare options"), Guid.NewGuid().ToString("N")));
         var http = new HttpContextAccessor { HttpContext = new DefaultHttpContext() };
         http.HttpContext.Items[CollaborationActor.AgentItemKey] = "agent-a";
-        var tools = new CollaborationMcpTools(service, new CollaborationActor(http, new WorkspaceConfig { ResolvedWorkspaceRoot = directory }, requireHttpAgent: true));
+        var tools = new CollaborationMcpTools(service, new CollaborationActor(http, requireHttpAgent: true));
         await Assert.ThrowsAsync<McpException>(() => tools.AcceptAsync(invitation.InvitationId, "agent-b", 1, Guid.NewGuid().ToString("N")));
         await Assert.ThrowsAsync<McpException>(() => tools.InboxAsync("agent-b"));
         await Assert.ThrowsAsync<McpException>(() => tools.CreateProjectAsync("agent-b", "Spoof", CollaborationProjectKind.Research,

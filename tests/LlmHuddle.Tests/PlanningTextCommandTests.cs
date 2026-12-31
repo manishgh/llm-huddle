@@ -21,7 +21,7 @@ public sealed class PlanningTextCommandTests
             var cwd = probe.RootElement.GetProperty("cwd").GetString()!;
             Assert.False(cwd.StartsWith(project.FullName, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal));
             Assert.Equal(0, probe.RootElement.GetProperty("files").GetInt32());
-            Assert.False(probe.RootElement.GetProperty("credentialVisible").GetBoolean());
+            Assert.False(probe.RootElement.GetProperty("agentVisible").GetBoolean());
             Assert.False(Directory.Exists(cwd));
             var start = model.StartInfo(project.FullName);
             Assert.False(start.UseShellExecute);

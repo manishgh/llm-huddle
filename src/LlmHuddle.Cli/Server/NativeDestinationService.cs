@@ -345,14 +345,14 @@ internal sealed class NativeDestinationRunner(NativeDestinationService service):
 }
 /// <summary>Official persistent CLI turn interfaces. Does not open or impersonate a desktop window.</summary>
 internal sealed class InstalledCliNativeAdapter(string host,string? executable,string sessionRoot,IReadOnlyList<string>? prefixArguments=null,
-    Func<string,string,string,bool>? allowsProgress=null,LlmHuddle.Cli.Security.AgentLaunchCredentials? credentials=null,Func<string,string?>? sessionFile=null,AgentActivityLog? activity=null,
+    Func<string,string,string,bool>? allowsProgress=null,Func<string,string?>? sessionFile=null,AgentActivityLog? activity=null,
     IProjectChats? projectChats=null,Func<NativeDispatchScope,NativeDestination,CancellationToken,Task<string?>>? nativeProject=null):INativeHostAdapter
 {
     private RemotePlace? _place;
     private RemoteComputers? _remote;
     /// <summary>The same tool on another computer.</summary>
     internal InstalledCliNativeAdapter At(RemotePlace place,RemoteComputers remote)=>
-        new(host,executable,sessionRoot,null,allowsProgress,credentials,sessionFile,activity){_place=place,_remote=remote};
+        new(host,executable,sessionRoot,null,allowsProgress,sessionFile,activity){_place=place,_remote=remote};
     public bool IsRemote=>_place is not null;
     public bool HasTools=>_place is null||_remote!.HasTools(_place,host);
 
@@ -538,10 +538,8 @@ internal sealed class InstalledCliNativeAdapter(string host,string? executable,s
         if(_place!.Problem is {} problem)return new(false,d.NativeId,problem){Problem=problem};
         var arguments=Arguments(d,null,scope);
         int? port=!scope.Chat&&HasTools?RemoteComputers.NewPort():null;
-        var command=new RemoteCommand(host,port is {} p?[..RemoteComputers.ToolArguments(host,p),..arguments]:arguments,_place.Folder)
+        var command=new RemoteCommand(host,port is {} p?[..RemoteComputers.ToolArguments(host,p,LlmHuddle.Cli.Security.AgentIdentity.Value(scope.AgentId,LlmHuddle.Cli.Security.AgentToolSet.Work)),..arguments]:arguments,_place.Folder)
         {
-            // An agent that cannot reach Huddle gets no credential either.
-            Environment=port is null?new Dictionary<string,string>():credentials?.For(host,scope.AgentId,LlmHuddle.Cli.Security.AgentLaunchCredentials.Turn,LlmHuddle.Cli.Security.AgentToolSet.Work)??new Dictionary<string,string>(),
             Session=d.NativeId,Worktree=scope.RemoteWorktree
         };
         var start=_remote!.Start(_place.Computer!,command,port);
@@ -560,8 +558,8 @@ internal sealed class InstalledCliNativeAdapter(string host,string? executable,s
         var allowed=new HashSet<string>(["PATH","SystemRoot","WINDIR","COMSPEC","PATHEXT","TEMP","TMP","TMPDIR","HOME","USERPROFILE","APPDATA","LOCALAPPDATA",
             "XDG_CONFIG_HOME","XDG_DATA_HOME","XDG_CACHE_HOME","LANG","LC_ALL","LC_CTYPE","USER","LOGNAME","CODEX_HOME","CLAUDE_CONFIG_DIR","GEMINI_CONFIG_DIR"],StringComparer.OrdinalIgnoreCase);
         foreach(var key in start.Environment.Keys.Where(k=>!allowed.Contains(k)).ToArray())start.Environment.Remove(key);
-        foreach(var (key,value) in credentials?.For(host,scope.AgentId,LlmHuddle.Cli.Security.AgentLaunchCredentials.Turn,
-            scope.Chat?LlmHuddle.Cli.Security.AgentToolSet.Chat:LlmHuddle.Cli.Security.AgentToolSet.Work)??new Dictionary<string,string>())start.Environment[key]=value;
+        foreach(var (key,value) in LlmHuddle.Cli.Security.AgentIdentity.Environment(scope.AgentId,
+            scope.Chat?LlmHuddle.Cli.Security.AgentToolSet.Chat:LlmHuddle.Cli.Security.AgentToolSet.Work))start.Environment[key]=value;
         return (start,arguments);
     }
     private async Task<NativeDispatchResult> RunAsync(ProcessStartInfo start,IReadOnlyList<string> arguments,NativeDispatchScope scope,NativeDestination d,string input,

@@ -79,9 +79,8 @@ def workflow(n, first, second, provider):
     ]
     config_file.write_text(json.dumps(cfg))
     n.env["HUDDLE_FIXTURE_KEY"] = "fixture-only"
-    token = n.cli("agent-token", "--agent", "neon")
     n.start(first)
-    n.tool(token, "huddle_register", modelFamily="Gemini", modelId="fixture")
+    n.tool("neon", "huddle_register", modelFamily="Gemini", modelId="fixture")
     p = n.request("/api/operator/projects", dict(name="Metered fixture", requestId=key()))
     base = "/api/operator/projects/" + p["projectId"] + "/huddles"
     h = n.request(
@@ -110,7 +109,7 @@ def workflow(n, first, second, provider):
     assert n.request(session + "/output")["text"] == ""
     # Change the revision on the replacement server and confirm it recognizes the original price/model binding.
     n.tool(
-        token,
+        "neon",
         "huddle_plan_role",
         huddleId=h["huddleId"],
         expectedRevision=2,

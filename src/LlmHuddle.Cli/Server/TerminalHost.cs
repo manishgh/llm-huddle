@@ -31,8 +31,8 @@ internal sealed record TerminalRequest(string Op, string Owner)
     public Dictionary<string, ManagedSessionPosition>? Seen { get; init; }
     /// <summary>The CLIs this node may start, sent when it connects. Its settings can be newer than this process.</summary>
     public ManagedCliProvider[]? Providers { get; init; }
-    /// <summary>The credential of the terminal's own agent. The node issues it, so this process never holds the node's key.</summary>
-    public Dictionary<string, string>? Credentials { get; init; }
+    /// <summary>Tells the terminal's tool which agent it is.</summary>
+    public Dictionary<string, string>? AgentEnvironment { get; init; }
 }
 
 /// <summary>Owns the agent terminals of one workspace in a process of its own, so they stay open while the node restarts.
@@ -42,7 +42,7 @@ internal static class TerminalHost
 {
     internal const string Command = "terminal-host";
     private static readonly TimeSpan Grace = TimeSpan.FromSeconds(5);
-    private static readonly AsyncLocal<Dictionary<string, string>?> Credentials = new();
+    private static readonly AsyncLocal<Dictionary<string, string>?> AgentEnvironment = new();
 
     internal static string PipeName(string workspace)
     {
@@ -77,7 +77,7 @@ internal static class TerminalHost
         using var owned = held;
         if (held is null) { await output.WriteLineAsync("busy"); return 1; }
         await using var sessions = new PtyManagedSessionManager(workspace, Environment.UserName, [],
-            credentials: (_, _) => Credentials.Value ?? []);
+            agentEnvironment: (_, _) => AgentEnvironment.Value ?? []);
         using var stop = new CancellationTokenSource();
         await ServeAsync(workspace, key, sessions, stop, () => { output.WriteLine("ready"); output.Flush(); });
         return 0;
@@ -160,7 +160,7 @@ internal static class TerminalHost
 
     private static async Task<object?> RunAsync(IManagedSessionManager sessions, TerminalRequest r, CancellationToken ct)
     {
-        Credentials.Value = r.Credentials;
+        AgentEnvironment.Value = r.AgentEnvironment;
         string Id() => r.Id ?? throw new ArgumentException("A terminal ID is required.");
         string RequestId() => r.RequestId ?? throw new ArgumentException("A request ID is required.");
         return r.Op switch

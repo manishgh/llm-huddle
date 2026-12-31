@@ -9,7 +9,7 @@ public sealed record ManagedSessionInfo(string SessionId, string OwnerUserId, st
     DateTimeOffset CreatedAtUtc, DateTimeOffset? ExitedAtUtc, long FirstCursor, long NextCursor)
 {
     public string? NativeChatId {get;init;}
-    /// <summary>Agent whose Huddle credential this terminal received, when one was chosen.</summary>
+    /// <summary>Agent that this terminal speaks as, when one was chosen.</summary>
     public string? AgentId {get;init;}
     /// <summary>Huddle project this terminal was opened for.</summary>
     public string? ProjectId {get;init;}
@@ -31,7 +31,7 @@ public interface IManagedSessionManager : IAsyncDisposable
         string name,string requestId,int columns=100,int rows=30,CancellationToken ct=default,string? agentId=null,string? projectId=null)=>
         throw new NotSupportedException("This managed session provider does not support native chat launch.");
     /// <summary>Starts a connection to an agent on another computer. The command comes from the node, never from a request. It keeps the owner's
-    /// environment, because ssh and kubectl need their agents and settings, but gets no Huddle credential here.</summary>
+    /// environment, because ssh and kubectl need their agents and settings, but is told no agent name here.</summary>
     Task<ManagedSessionInfo> StartConnectionAsync(string ownerUserId, ManagedCliProvider command, string name, string requestId,
         int columns, int rows, string agentId, string projectId, CancellationToken ct = default) => throw new NotSupportedException("This terminal provider starts no connections.");
     Task<ManagedSessionInfo?> GetAsync(string ownerUserId, string sessionId, CancellationToken ct = default);

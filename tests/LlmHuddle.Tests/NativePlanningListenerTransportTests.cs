@@ -61,11 +61,10 @@ public sealed class NativePlanningListenerTransportTests
         File.WriteAllText(configPath, JsonSerializer.Serialize(configuration, HuddleJson.Options));
         var start = new ProcessStartInfo(dotnet) { WorkingDirectory = root, RedirectStandardOutput = true,
             RedirectStandardError = true, UseShellExecute = false, CreateNoWindow = true };
-        foreach (var arg in new[] { typeof(ServiceRegistration).Assembly.Location, "listen", "--model-config", configPath,
+        foreach (var arg in new[] { typeof(ServiceRegistration).Assembly.Location, "listen", "--agent", "alpha", "--model-config", configPath,
             "--workspace", root, "--project", "target-project", "--url", origin + "/mcp" }) start.ArgumentList.Add(arg);
         start.Environment.Clear();
         foreach (var pair in StdioClientTransportOptions.GetDefaultEnvironmentVariables()) start.Environment[pair.Key] = pair.Value;
-        start.Environment["LLM_HUDDLE_AGENT_TOKEN"] = CollaborationActor.IssueAgentToken("alpha", ownerKey);
         using var process = Process.Start(start)!;
         var stdout = process.StandardOutput.ReadToEndAsync();
         var stderr = process.StandardError.ReadToEndAsync();

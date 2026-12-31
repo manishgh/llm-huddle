@@ -124,7 +124,7 @@ def build_mcp(store, plans, wakes, listeners, hosts, scheme):
     def agent():
         identity = principal.get()
         if identity.startswith("api-"):
-            raise PermissionError("Use a native participant credential.")
+            raise PermissionError("Use a native agent.")
         return identity
 
     def receipt_json(h, is_compact=False):
@@ -154,7 +154,7 @@ def build_mcp(store, plans, wakes, listeners, hosts, scheme):
         billingMode: str = "SubscriptionInteractive",
         displayName: str | None = None,
     ) -> str:
-        """Register this host with the identity in its bearer credential."""
+        """Register this host under the agent name of its connection."""
         if agentId is not None and agentId.lower() != principal.get():
             raise PermissionError("Agent identity mismatch.")
         return compact_json(store.register(principal.get(), modelFamily, modelId, billingMode, displayName))

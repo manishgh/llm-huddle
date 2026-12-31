@@ -69,15 +69,15 @@ class Node:
             if self.edition == "dotnet" and (self.workspace / ".llm-huddle" / "terminal-host.lock").exists():
                 self.cli("stop-terminals")  # .NET terminals outlive the server and would keep the folder in use.
 
-    def request(self, path, body=None, token=None, expected=200, method=None, extra_headers=None):
+    def request(self, path, body=None, agent=None, expected=200, method=None, extra_headers=None):
         headers = {
             "Origin": self.origin,
             "X-Huddle-Desktop": "1",
             "Content-Type": "application/json",
             "Accept": "application/json, text/event-stream",
         }
-        if token:
-            headers["Authorization"] = "Bearer " + token
+        if agent:
+            headers["X-Huddle-Agent"] = agent
             del headers["X-Huddle-Desktop"]
         headers.update(extra_headers or {})
         req = urllib.request.Request(
@@ -99,7 +99,7 @@ class Node:
                 raw = next(line[6:] for line in raw.splitlines() if line.startswith("data: "))
             return json.loads(raw)
 
-    def tool(self, token, tool_name, meta=None, denied=False, **args):
+    def tool(self, agent, tool_name, meta=None, denied=False, **args):
         result = self.request(
             "/mcp",
             {
@@ -108,7 +108,7 @@ class Node:
                 "method": "tools/call",
                 "params": {"name": tool_name, "arguments": args, **({"_meta": meta} if meta else {})},
             },
-            token,
+            agent,
         )["result"]
         if denied:
             assert result.get("isError"), tool_name
@@ -119,7 +119,7 @@ class Node:
 
 def workflow(node, first, second):
     node.edition = first
-    tokens = {a: node.cli("agent-token", "--agent", a) for a in ["codex", "neon"]}
+    agents = ["codex", "neon"]
     node.start(first)
     # The owner is whoever uses this computer. There is no sign-in, and nobody else gets in.
     node.request("/api/operator/projects")
@@ -129,17 +129,18 @@ def workflow(node, first, second):
         {"X-Forwarded-For": "192.0.2.1"},
         {"Origin": "http://example.invalid"},
         {"Sec-Fetch-Site": "cross-site"},
-        {"Authorization": "Bearer " + tokens["codex"]},
     ):
         node.request("/api/operator/projects", extra_headers=refused, expected=403)
-    node.request("/mcp", {}, expected=401)
+    node.request("/mcp", {}, expected=400)
+    node.request("/mcp", {}, "codex", expected=403, extra_headers={"Origin": "http://example.invalid"})
+    node.request("/mcp", {}, "codex", expected=403, extra_headers={"Sec-Fetch-Site": "same-site"})
     for agent, family in [("codex", "CodexGpt"), ("neon", "Gemini")]:
-        node.tool(tokens[agent], "huddle_register", modelFamily=family, modelId="fixture")
+        node.tool(agent, "huddle_register", modelFamily=family, modelId="fixture")
     project_body = {"name": "Fixture", "description": "Review R&D, C++ and Grüße.", "requestId": key()}
     project = node.request("/api/operator/projects", project_body)
     owner = project["requestedByUserId"]
     legacy = node.tool(
-        tokens["codex"],
+        "codex",
         "huddle_collab_create_project",
         agentId="codex",
         name="Review",
@@ -149,7 +150,7 @@ def workflow(node, first, second):
         requestId=key(),
     )
     invitation = node.tool(
-        tokens["codex"],
+        "codex",
         "huddle_collab_invite",
         projectId=legacy["projectId"],
         requestedByUserId=owner,
@@ -161,9 +162,9 @@ def workflow(node, first, second):
         requestId=key(),
     )["invitation"]
     iid = invitation["invitationId"]
-    for agent, token in tokens.items():
+    for agent in agents:
         node.tool(
-            token,
+            agent,
             "huddle_collab_accept",
             invitationId=iid,
             agentId=agent,
@@ -171,10 +172,10 @@ def workflow(node, first, second):
             requestId=key(),
         )
     enrolled = {}
-    for agent, token in tokens.items():
+    for agent in agents:
         chat, proof = uuid4().hex, uuid4().hex + uuid4().hex
         node.request(
-            "/api/chat-endpoints/enroll", dict(chatId=chat, proof=proof, host=agent, title="Fixture"), token
+            "/api/chat-endpoints/enroll", dict(chatId=chat, proof=proof, host=agent, title="Fixture"), agent
         )
         enrolled[agent] = {"llm-huddle/chat-id": chat, "llm-huddle/chat-proof": proof}
     chats = "/api/operator/projects/" + project["projectId"] + "/chat-connections"
@@ -192,9 +193,9 @@ def workflow(node, first, second):
     create = {"goal": "Review notifications", "agentIds": ["codex", "neon"], "requestId": key()}
     hid = node.request(base, create)["huddleId"]
     url = base + "/" + hid
-    for rev, agent in enumerate(tokens, 1):
+    for rev, agent in enumerate(agents, 1):
         node.tool(
-            tokens[agent],
+            agent,
             "huddle_plan_role",
             huddleId=hid,
             expectedRevision=rev,
@@ -202,7 +203,7 @@ def workflow(node, first, second):
             contribution="Review retry behavior",
             requestId=key(),
         )
-    node.tool(tokens["codex"], "huddle_plan_accept", huddleId=hid, expectedRevision=3, requestId=key())
+    node.tool("codex", "huddle_plan_accept", huddleId=hid, expectedRevision=3, requestId=key())
     node.request(
         url + "/decision",
         {
@@ -218,7 +219,7 @@ def workflow(node, first, second):
         dict(decision="Approve", scope="Once", expectedRevision=1, requestId=key()),
     )
     assert node.tool(
-        tokens["neon"],
+        "neon",
         "huddle_collab_start",
         invitationId=iid,
         agentId="neon",
@@ -226,46 +227,46 @@ def workflow(node, first, second):
         requestId=key(),
     )["workAuthorized"]
     node.tool(
-        tokens["codex"],
+        "codex",
         "huddle_chat_send",
         meta=enrolled["codex"],
         connectionId=connection,
         message="Ready for review",
     )
     node.tool(
-        tokens["neon"], "huddle_chat_read", meta=enrolled["codex"], connectionId=connection, denied=True
+        "neon", "huddle_chat_read", meta=enrolled["codex"], connectionId=connection, denied=True
     )
     assert node.request("/api/operator/projects", project_body)["projectId"] == project["projectId"]
     assert node.request(base, create)["huddleId"] == hid
     node.request(
         url + "/decision", {"decision": "Approve", "expectedRevision": 3, "requestId": key()}, expected=409
     )
-    for token in tokens.values():
-        node.tool(token, "huddle_plan_accept", huddleId=hid, expectedRevision=4, requestId=key())
+    for agent in agents:
+        node.tool(agent, "huddle_plan_accept", huddleId=hid, expectedRevision=4, requestId=key())
     approval = node.request(
         url + "/decision", {"decision": "Approve", "expectedRevision": 4, "requestId": key()}
     )
     assert approval["workAuthorized"]
     wake = dict(huddleId=hid, expectedRevision=4, requestId=key(), mode="antigravity-approved")
-    claim = node.tool(tokens["neon"], "huddle_plan_delivery", **wake, status="attempted")
+    claim = node.tool("neon", "huddle_plan_delivery", **wake, status="attempted")
     assert claim["acquired"] and claim["lease"]
     progress = dict(huddleId=hid, approvedRevision=4, message="Fixture verified", requestId=key())
-    node.tool(tokens["neon"], "huddle_plan_discuss", **progress)
+    node.tool("neon", "huddle_plan_discuss", **progress)
     node.start(first)
     transcript = node.tool(
-        tokens["neon"], "huddle_chat_read", meta=enrolled["neon"], connectionId=connection
+        "neon", "huddle_chat_read", meta=enrolled["neon"], connectionId=connection
     )
     assert [m["message"] for m in transcript["messages"]] == ["Ready for review"]
     node.request(chats + "/" + connection + "/revoke", {})
     node.tool(
-        tokens["neon"], "huddle_chat_read", meta=enrolled["neon"], connectionId=connection, denied=True
+        "neon", "huddle_chat_read", meta=enrolled["neon"], connectionId=connection, denied=True
     )
     node.request(
         "/api/operator/conversations/" + iid + "/decision",
         dict(decision="Revoke", scope="Once", expectedRevision=1, requestId=key()),
     )
     node.tool(
-        tokens["neon"],
+        "neon",
         "huddle_collab_start",
         invitationId=iid,
         agentId="neon",
@@ -273,13 +274,13 @@ def workflow(node, first, second):
         requestId=key(),
         denied=True,
     )
-    replay = node.tool(tokens["neon"], "huddle_plan_delivery", **wake, status="attempted")
+    replay = node.tool("neon", "huddle_plan_delivery", **wake, status="attempted")
     assert not replay["acquired"] and not replay["lease"]
     outcome = node.tool(
-        tokens["neon"], "huddle_plan_delivery", **wake, status="uncertain", lease=claim["lease"]
+        "neon", "huddle_plan_delivery", **wake, status="uncertain", lease=claim["lease"]
     )
     assert outcome["status"] == "uncertain"
-    node.tool(tokens["neon"], "huddle_plan_discuss", **progress)
+    node.tool("neon", "huddle_plan_discuss", **progress)
     work = node.request(url + "/work/4")
     assert [e["kind"] for e in work["events"]] == ["work.approved", "work.progress"], work
     assert work["participants"][1]["agentId"] == "neon"
@@ -292,7 +293,7 @@ def workflow(node, first, second):
     node.request(trash + "/restore" + item, {})
     assert node.request(url)["huddle"]["state"] == "Stopped"
     print(
-        f"PASS {first} -> {second} -> {first}: session, tokens, approvals, delivery lease, retries and work history"
+        f"PASS {first} -> {second} -> {first}: session, approvals, delivery lease, retries and work history"
     )
 
 

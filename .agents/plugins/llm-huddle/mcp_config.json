@@ -1,15 +1,7 @@
 {
   "mcpServers": {
     "bus": {
-      "serverUrl": "http://127.0.0.1:5180/mcp",
-      "headers": { "Authorization": "Bearer ${LLM_HUDDLE_CARBON_TOKEN}" },
-      "variables": [
-        {
-          "name": "LLM_HUDDLE_CARBON_TOKEN",
-          "title": "Huddle agent token",
-          "description": "Enter the token issued for this Antigravity participant."
-        }
-      ]
+      "serverUrl": "http://127.0.0.1:5180/mcp?agent=carbon"
     }
   }
 }

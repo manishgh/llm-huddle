@@ -1,10 +1,10 @@
-using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using LlmHuddle.Cli.McpTools;
+using LlmHuddle.Cli.Security;
 using ModelContextProtocol;
 using ModelContextProtocol.Protocol;
 
@@ -14,20 +14,20 @@ namespace LlmHuddle.Cli.Server;
 internal sealed class ChatEndpointAdapter
 {
     private readonly Uri _node;
-    private readonly string _agentToken;
+    private readonly string _agent;
     private readonly string _metadataKey;
     private readonly string? _isolatedId;
     private readonly string _source;
     private readonly Lazy<byte[]> _key;
     private readonly bool _antigravityHook;
 
-    internal ChatEndpointAdapter(Uri node, string agentToken, string? metadataKey, string? environmentKey,
+    internal ChatEndpointAdapter(Uri node, string agent, string? metadataKey, string? environmentKey,
         bool dedicated, Func<byte[]>? keyLoader = null, bool antigravityHook = false)
     {
         if ((metadataKey is null ? 0 : 1) + (environmentKey is null ? 0 : 1) + (dedicated ? 1 : 0) + (antigravityHook ? 1 : 0) > 1)
             throw new ArgumentException("Choose one chat identity source.");
         _node = node;
-        _agentToken = agentToken;
+        _agent = agent;
         _metadataKey = metadataKey ?? "openai/session";
         if (_metadataKey.StartsWith("llm-huddle/", StringComparison.OrdinalIgnoreCase) || string.IsNullOrWhiteSpace(_metadataKey))
             throw new ArgumentException("Use a metadata key supplied by the host.");
@@ -55,11 +55,9 @@ internal sealed class ChatEndpointAdapter
         else nativeId = _isolatedId ?? ConnectedChatTools.Value(request.Meta, _metadataKey);
         if (string.IsNullOrWhiteSpace(nativeId) || nativeId.Length > 1024)
             throw new McpException("The host did not supply a per-chat identity. Use a verified host metadata key, or launch a separate llm-huddle connect --dedicated-chat process exclusively for this chat.");
-        var agent = _agentToken.Split('.');
-        if (agent.Length != 5 || agent[0] != "lha1") throw new McpException("A scoped agent credential is required.");
         var subject = !_antigravityHook && _isolatedId is null ? ConnectedChatTools.Value(request.Meta,"openai/subject") : null;
         string Derive(string purpose) => Convert.ToHexStringLower(HMACSHA256.HashData(_key.Value,
-            JsonSerializer.SerializeToUtf8Bytes(new[] { purpose, _node.AbsoluteUri, agent[1], _source, subject, nativeId })));
+            JsonSerializer.SerializeToUtf8Bytes(new[] { purpose, _node.AbsoluteUri, _agent.Split('.')[0], _source, subject, nativeId })));
         var id = Derive("huddle-chat-id-v1")[..32];
         var proof = Derive("huddle-chat-proof-v1");
 
@@ -67,8 +65,7 @@ internal sealed class ChatEndpointAdapter
         {
             string? Argument(string name) => request.Arguments?.TryGetValue(name, out var value) == true
                 && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
-            using var enroll = new HttpRequestMessage(HttpMethod.Post, new Uri(_node, ConnectedChatEndpoints.EnrollmentPath));
-            enroll.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _agentToken);
+            using var enroll = new HttpRequestMessage(HttpMethod.Post, new Uri(_node, AgentIdentity.Address(ConnectedChatEndpoints.EnrollmentPath, _agent)));
             enroll.Content = JsonContent.Create(new { host = Argument("host"), title = Argument("title"),
                 projectHint = Argument("projectHint"), chatId = id, proof });
             using var result = await http.SendAsync(enroll, ct);

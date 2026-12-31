@@ -50,15 +50,15 @@ async def chat(node, issuer, bridge, conversation):
 def workflow(n, server, bridge):
     n.edition = server
     n.cli("init")
-    tokens = {a: n.cli("agent-token", "--agent", a) for a in ("neon", "codex")}
+    agents = ["neon", "codex"]
     n.env.update(
-        LLM_HUDDLE_AGENT_TOKEN=tokens["neon"],
+        LLM_HUDDLE_AGENT="neon",
         LLM_HUDDLE_CHAT_ADAPTER_KEY_DIR=str(n.workspace.parent / "keys"),
         LLM_HUDDLE_HOOK_TICKET_ROOT=str(n.workspace.parent / "tickets"),
     )
     n.start(server)
-    for a, t in tokens.items():
-        n.tool(t, "huddle_register", modelFamily="google" if a == "neon" else "openai", modelId="fixture")
+    for a in agents:
+        n.tool(a, "huddle_register", modelFamily="google" if a == "neon" else "openai", modelId="fixture")
     conversation = key()
     a = asyncio.run(chat(n, server, bridge, conversation))
     b = asyncio.run(chat(n, bridge, server, conversation))
@@ -66,9 +66,9 @@ def workflow(n, server, bridge):
     p = n.request("/api/operator/projects", dict(name="Adapter fixture", requestId=key()))
     project = p["projectId"]
     base = "/api/operator/projects/" + project + "/huddles"
-    h = n.request(base, dict(goal="Review this fixture", agentIds=list(tokens), requestId=key()))
+    h = n.request(base, dict(goal="Review this fixture", agentIds=agents, requestId=key()))
     config = n.workspace.parent / "model.json"
-    code = "import json,os,sys; p=json.load(sys.stdin); assert 'LLM_HUDDLE_AGENT_TOKEN' not in os.environ; assert p['participantAgentId']=='neon'; print(json.dumps(dict(action='role',role='Reviewer',contribution='Check the fixture')))"
+    code = "import json,os,sys; p=json.load(sys.stdin); assert 'LLM_HUDDLE_AGENT' not in os.environ; assert p['participantAgentId']=='neon'; print(json.dumps(dict(action='role',role='Reviewer',contribution='Check the fixture')))"
     config.write_text(
         json.dumps(
             dict(

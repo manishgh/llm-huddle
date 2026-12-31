@@ -11,7 +11,7 @@ from uuid import uuid4
 
 import httpx
 
-from .security import private_write
+from .security import own_agent, private_write
 from .hook import consume, private_dir
 from .storage import Conflict, compact
 
@@ -69,12 +69,9 @@ def call_tool(client, url, name, arguments):
     return json.loads(value["content"][0]["text"])
 
 
-def connect(url, meta_key, env_key, dedicated, hook=False):
+def connect(url, agent, meta_key, env_key, dedicated, hook=False):
     address = local_endpoint(url)
-    token = os.environ.get("LLM_HUDDLE_AGENT_TOKEN", "")
-    parts = token.split(".")
-    if len(parts) != 5 or parts[0] != "lha1":
-        raise ValueError("Set the host's LLM_HUDDLE_AGENT_TOKEN.")
+    agent = own_agent(agent)
     key = meta_key or "openai/session"
     if key.lower().startswith("llm-huddle/"):
         raise ValueError("Choose a metadata key supplied by the host.")
@@ -94,7 +91,7 @@ def connect(url, meta_key, env_key, dedicated, hook=False):
         timeout=65,
         trust_env=False,
         follow_redirects=False,
-        headers={"Authorization": "Bearer " + token, "Accept": "application/json, text/event-stream"},
+        headers={"X-Huddle-Agent": agent, "Accept": "application/json, text/event-stream"},
     ) as client:
         for line in sys.stdin:
             msg = {}
@@ -114,7 +111,7 @@ def connect(url, meta_key, env_key, dedicated, hook=False):
                     subject = None if assigned or hook else meta.get("openai/subject")
 
                     def derive(purpose):
-                        terms = [purpose, url, parts[1], source, subject, native]
+                        terms = [purpose, url, agent, source, subject, native]
                         from .storage import encoded
 
                         return hmac.digest(bridge_key(), encoded(terms).encode(), "sha256").hex()
@@ -156,7 +153,7 @@ def connect(url, meta_key, env_key, dedicated, hook=False):
                     id=msg["id"],
                     error=dict(
                         code=-32603,
-                        message="Local MCP call failed. Check the host credential and chat binding.",
+                        message="Local MCP call failed. Check the agent name and chat binding.",
                     ),
                 )
             print(compact(reply), flush=True)

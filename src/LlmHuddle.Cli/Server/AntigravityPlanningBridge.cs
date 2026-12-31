@@ -12,7 +12,7 @@ namespace LlmHuddle.Cli.Server;
 /// <summary>Opt-in host process. Browser configuration can select connections, never executable commands.</summary>
 internal static class AntigravityPlanningBridge
 {
-    internal static async Task<int> RunAsync(string workspace,string address,string? projectId=null,
+    internal static async Task<int> RunAsync(string workspace,string address,string? agentName,string? projectId=null,
         CancellationToken ct=default,AntigravityPlanningWake.WakeRuntimeOptions? runtime=null,bool workOnly=false)
     {
         using var stop=CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -27,17 +27,16 @@ internal static class AntigravityPlanningBridge
             if(!Uri.TryCreate(address,UriKind.Absolute,out var endpoint)||!endpoint.IsLoopback||endpoint.Scheme is not ("http" or "https")||
                 endpoint.AbsolutePath!="/mcp"||endpoint.UserInfo.Length!=0||endpoint.Query.Length!=0||endpoint.Fragment.Length!=0)
                 throw new ArgumentException("Use a local node /mcp endpoint.");
-            var token=runtime?.ScopedToken??Environment.GetEnvironmentVariable("LLM_HUDDLE_AGENT_TOKEN");
-            var agent=NativePlanningListener.Principal(token);
+            var agent=LlmHuddle.Cli.Security.AgentIdentity.Require(agentName).Split('.')[0];
             var data=runtime?.RuntimeDataDirectory??Environment.GetEnvironmentVariable("ANTIGRAVITY_EXECUTABLE_DATA_DIR");
             if(string.IsNullOrWhiteSpace(data)||!Path.IsPathFullyQualified(data))throw new ArgumentException("Run inside the configured Antigravity sidecar.");
             var command=runtime?.NativeCommand??AntigravityPlanningWake.ResolveAgentApi(Environment.GetEnvironmentVariable("PATH")??"",root)
                 ??throw new ArgumentException("The sidecar did not supply a trusted native agentapi command.");
-            var actualRuntime=new AntigravityPlanningWake.WakeRuntimeOptions(token!,data,command);
+            var actualRuntime=new AntigravityPlanningWake.WakeRuntimeOptions(data,command);
             using var http=new HttpClient(new HttpClientHandler{UseProxy=false,AllowAutoRedirect=false}){Timeout=TimeSpan.FromSeconds(45)};
-            await using var client=await McpClient.CreateAsync(new HttpClientTransport(new(){Endpoint=endpoint,
-                TransportMode=HttpTransportMode.StreamableHttp,AdditionalHeaders=new Dictionary<string,string>{{"Authorization","Bearer "+token}}},http),cancellationToken:stop.Token);
-            // Authenticate before reading owner connection rows or advertising host availability.
+            await using var client=await McpClient.CreateAsync(new HttpClientTransport(new(){Endpoint=new(LlmHuddle.Cli.Security.AgentIdentity.Address(address,agent)),
+                TransportMode=HttpTransportMode.StreamableHttp},http),cancellationToken:stop.Token);
+            // Reach the node before reading owner connection rows or advertising host availability.
             await client.ListToolsAsync(cancellationToken:stop.Token);
             async Task<JsonElement> Tool(string name,object args,CancellationToken cancellation)
             {
@@ -103,7 +102,7 @@ internal static class AntigravityPlanningBridge
                         (binding,instruction,cancellation)=>AntigravityDestinationHost.SendAsync(command,
                             new(agent,"antigravity","new",null,binding.WorkspacePath,"planning","Dedicated project planning chat"),
                             instruction,cancellation,"Huddle project planning"),
-                        (binding,nativeId,cancellation)=>AntigravityPlanningWake.RunAsync(nativeId,root,address,binding.ProjectId,cancellation,actualRuntime,
+                        (binding,nativeId,cancellation)=>AntigravityPlanningWake.RunAsync(agent,nativeId,root,address,binding.ProjectId,cancellation,actualRuntime,
                             routeEnabled:()=>Active(store,binding)),workerStop.Token,Recover);
                     workers[current.ConnectionId]=(current.Generation,workerStop,task);
                 }
@@ -113,7 +112,7 @@ internal static class AntigravityPlanningBridge
         }
         catch(OperationCanceledException)when(stop.IsCancellationRequested){return 0;}
         catch(Exception ex)when(ex is ArgumentException or InvalidDataException or IOException or UnauthorizedAccessException or InvalidOperationException or HttpRequestException or JsonException or ModelContextProtocol.McpException or Microsoft.Data.Sqlite.SqliteException or System.ComponentModel.Win32Exception)
-        {Console.Error.WriteLine("Planning bridge is unavailable. Check the scoped credential, local node, owner project connection and Antigravity sidecar configuration.");return 1;}
+        {Console.Error.WriteLine("Planning bridge is unavailable. Check the agent name, local node, owner project connection and Antigravity sidecar configuration.");return 1;}
         finally
         {
             stop.Cancel();foreach(var worker in workers.Values)worker.Stop.Cancel();

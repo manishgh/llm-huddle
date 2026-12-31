@@ -22,7 +22,7 @@ internal sealed record PlanningParticipant(string AgentId, string DisplayName, b
 }
 
 internal sealed class PlanningParticipantCatalog(WorkspaceConfig config, AgentRegistry bus, IManagedSessionManager sessions,
-    PlanningListenerPresence presence, NativeDestinationStore? destinations = null)
+    PlanningListenerPresence presence, NativeDestinationStore? destinations = null, AntigravityApp? antigravity = null)
 {
     internal const int MaxCalls = 12;
     internal const int OutputCap = 512;
@@ -72,7 +72,7 @@ internal sealed class PlanningParticipantCatalog(WorkspaceConfig config, AgentRe
             ("gemini", "Gemini CLI", ModelFamily.Gemini)
         };
         var claudeCliAvailable = InstalledCliNativeAdapter.ResolveInstalled("claude") is not null;
-        var agyCliAvailable = PtyManagedSessionManager.ResolveExecutable("agy") is not null;
+        var agyCliAvailable = PtyManagedSessionManager.ResolveExecutable("agy") is not null || antigravity?.Installed == true;
         var agyMissing = !agyCliAvailable && LocalHostDiscovery.HasDesktop("antigravity");
 
         void Add(string id, string name, string? provider, bool registered, string? nativeHost = null, bool canConnectPlanning = false)
@@ -82,7 +82,7 @@ internal sealed class PlanningParticipantCatalog(WorkspaceConfig config, AgentRe
             var launcher = providers.FirstOrDefault(p => p.ProviderId.Equals(provider, StringComparison.OrdinalIgnoreCase));
             var canLaunch = launcher?.Available == true || (nativeHost == "antigravity" && agyCliAvailable);
             items.Add(new(id, name, registered, presence.IsListening(id), launcher?.ProviderId, canLaunch, false, 0, nativeHost, canConnectPlanning)
-                { Missing = nativeHost == "antigravity" && agyMissing ? AntigravityHostProjectAdapter.NeedsAgy : null });
+                { Missing = nativeHost == "antigravity" && agyMissing ? AntigravityApp.Missing : null });
         }
 
         var places = destinations?.RemoteAgents() ?? new Dictionary<string, string>();

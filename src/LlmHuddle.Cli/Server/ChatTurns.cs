@@ -101,7 +101,7 @@ internal sealed partial class NativeDestinationService
     {
         var adapter = Adapter(project, d.AgentId, d.Host);
         if (adapter is { IsRemote: true, Info.Available: false }) return adapter.Info.Detail;
-        if (adapter is null or AntigravityDestinationHost || !adapter.Info.Available) return d.Host is "agy" or "antigravity" ? AntigravityHostProjectAdapter.NeedsAgy : "Its command-line tool is not installed on this computer.";
+        if (adapter is null or AntigravityDestinationHost || !adapter.Info.Available) return d.Host is "agy" or "antigravity" ? AntigravityApp.Missing : "Its command-line tool is not installed on this computer.";
         if (!registrations.Any(r => r.AgentId == d.AgentId && r.Family == adapter.Family && SameFolder(r.WorkspaceRoot, config.ResolvedWorkspaceRoot ?? Environment.CurrentDirectory)))
             return "Add this agent to the workspace again.";
         if (d.WorkspacePath.Length == 0) return "Choose the project folder first.";

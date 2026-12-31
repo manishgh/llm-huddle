@@ -24,7 +24,7 @@ public sealed record CreateProjectRequest(string Name, CollaborationProjectKind 
 public sealed record CreateInvitationRequest(string ProjectId, string RequestedByUserId, string InviterAgentId,
     string InviteeAgentId, CollaborationTerms Terms, string RequestId, HostChatReference? HostChat = null);
 
-/// <summary>Local durable invitation workflow. Hosts verify agent credentials before calling agent operations.
+/// <summary>Local durable invitation workflow. Hosts establish which agent speaks before calling agent operations.
 /// Human authorization is deliberately absent from this interface.</summary>
 public interface ICollaborationService
 {

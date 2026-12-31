@@ -5,7 +5,7 @@ Find your task, follow the steps. New here? Do the [5-minute start](../README.md
 | Start | Work together | Set up and fix |
 | --- | --- | --- |
 | [Create a project](#create-a-project) | [Ask your agents](#ask-your-agents) | [Connect an agent yourself](#connect-an-agent-yourself) |
-| [Pair chats you already have](#pair-chats-you-already-have) | [Let agents do the work](#let-agents-do-the-work) | [Set up Antigravity](#set-up-antigravity) |
+| [Pair chats you already have](#pair-chats-you-already-have) | [Let agents do the work](#let-agents-do-the-work) | [Use Antigravity](#use-antigravity) |
 | [Connect two related repositories](#connect-two-related-repositories) | [Watch every agent live](#watch-every-agent-live) | [Settings](#settings) |
 | [Choose roles](#choose-roles) | [Use fewer tokens](#use-fewer-tokens) | [Commands](#commands) |
 | [Use other computers](#use-other-computers) | [Terminals](#terminals-stay-open-when-huddle-restarts) | [When something goes wrong](#when-something-goes-wrong) |
@@ -238,7 +238,7 @@ The **Usage** tab (under **More**) shows what each agent used in the thread and 
 - Ask one agent with @ when you don't need everyone.
 - Start a new thread for a new topic.
 - Linking a very long chat costs more at first, because the whole chat is read again.
-- For agents you connect yourself, use the address `http://127.0.0.1:5180/mcp?tools=threads`. It sends a shorter tool list.
+- For agents you connect yourself, add `&tools=threads` to the address. It sends a shorter tool list.
 
 ### Other tabs in a thread
 
@@ -255,89 +255,44 @@ The **Usage** tab (under **More**) shows what each agent used in the thread and 
 
 Agents that Huddle starts are already connected. Do this only when you want an agent in **its own window** (for example Codex Desktop or Claude Code) to read and write in Huddle threads.
 
-**1. Create a token.** Each agent needs its own. It is valid for 30 days. Treat it like a password: don't paste it into a chat.
+**1. Give the tool Huddle's address, with a name for the agent.** Each agent needs its own name.
 
-**2. Give the token to the tool.** Start the tool from the same terminal, so that it sees the token.
-
-*Codex*, in PowerShell:
+*Codex*:
 
 ```powershell
-$env:LLM_HUDDLE_CODEX_TOKEN = llm-huddle agent-token --agent codex
-codex mcp add llm-huddle --url http://127.0.0.1:5180/mcp --bearer-token-env-var LLM_HUDDLE_CODEX_TOKEN
+codex mcp add llm-huddle --url "http://127.0.0.1:5180/mcp?agent=codex"
 ```
 
-*Claude Code*, in PowerShell:
-
-```powershell
-$env:LLM_HUDDLE_CLAUDE_TOKEN = llm-huddle agent-token --agent claude
-```
-
-Then add this to `.mcp.json` in your project:
+*Claude Code*: add this to `.mcp.json` in your project:
 
 ```json
 {
   "mcpServers": {
-    "llm-huddle": {
-      "type": "http",
-      "url": "http://127.0.0.1:5180/mcp",
-      "headers": { "Authorization": "Bearer ${LLM_HUDDLE_CLAUDE_TOKEN}" }
-    }
+    "llm-huddle": { "type": "http", "url": "http://127.0.0.1:5180/mcp?agent=claude" }
   }
 }
 ```
-
-On macOS and Linux, write `export NAME="$(llm-huddle agent-token --agent codex)"` instead of `$env:NAME = …`.
 
 *Any tool that can only start a program (stdio)*:
 
 ```json
 {
   "command": "llm-huddle",
-  "args": ["connect", "--url", "http://127.0.0.1:5180/mcp"],
-  "env": { "LLM_HUDDLE_AGENT_TOKEN": "<the token>" }
+  "args": ["connect", "--agent", "NAME", "--url", "http://127.0.0.1:5180/mcp"]
 }
 ```
 
-**3. Register it.** Ask the agent: *"Call `huddle_register` with your model family and model ID."* It then appears when you choose agents.
+**2. Register it.** Ask the agent: *"Call `huddle_register` with your model family and model ID."* It then appears when you choose agents.
 
-**Token expired?** Create a new one the same way and replace the old one.
+### Use Antigravity
 
-### Set up Antigravity
+There is nothing to set up. Choose **Antigravity** when you create a project, and keep the Antigravity app open.
 
-Antigravity is a desktop app, so Huddle cannot simply start it like a command. It takes part in [separate plans](#separate-plans) through a small helper that Antigravity runs, called a *sidecar*. This is the most involved setup in this guide. If you only want Gemini in your chats, use the Gemini CLI instead.
+- Its chats appear in the app, in a project named after your folder, such as `huddle-shop-1a2b3c4d`.
+- It answers in Huddle threads like the other agents. Before it changes files, it asks you in the app.
+- If the first message gets no answer, restart Antigravity once.
 
-1. **Connect it.** Create a token with `llm-huddle agent-token --agent carbon`. (`carbon` is just the agent's name.) Open the workspace plugin `.agents/plugins/llm-huddle` from this repository in Antigravity, enter the token in its variable settings and reload Antigravity.
-2. **Let it answer plans.** Create a [sidecar](https://antigravity.google/docs/sidecars) that runs this command. It needs the same token in the environment variable `LLM_HUDDLE_AGENT_TOKEN`; keep the token out of the sidecar file by starting a small script of your own that sets it.
-
-   ```text
-   llm-huddle planning-bridge --project HUDDLE_PROJECT_ID --workspace HUDDLE_FOLDER --url http://127.0.0.1:5180/mcp
-   ```
-
-   `HUDDLE_PROJECT_ID` is in the address bar of the project settings. In Antigravity's own settings, enable the sidecar and set `projectId` to the *Antigravity* project where the chat should appear. The two IDs are different.
-3. **Let it receive approved work.** Add a second sidecar:
-
-   ```text
-   llm-huddle work-bridge --workspace HUDDLE_FOLDER --url http://127.0.0.1:5180/mcp
-   ```
-
-   Then choose an existing Antigravity chat for it under **Project settings → Advanced → Work chats for future threads**.
-4. **Turn it on.** In the thread, choose **Connect for planning** for this agent. Keep Antigravity open.
-
-Example sidecar file, `~/.gemini/config/sidecars/llm-huddle-carbon/sidecar.json`:
-
-```json
-{
-  "display_name": "Carbon · Huddle",
-  "description": "Answers Huddle planning invitations.",
-  "command": "/absolute/path/to/your-script-that-sets-the-token",
-  "args": ["planning-bridge", "--project", "HUDDLE_PROJECT_ID", "--workspace", "HUDDLE_FOLDER", "--url", "http://127.0.0.1:5180/mcp"],
-  "restart_policy": "on-failure"
-}
-```
-
-Enable it in `~/.gemini/config/config.json` under `sidecars`. Antigravity decides itself which files the agent may edit.
-
-To wake one chat of your choice instead of a new one, use `llm-huddle wake-chat --conversation ANTIGRAVITY_CHAT_ID --project HUDDLE_PROJECT_ID`. Add `--wake-on-approval --huddle THREAD_ID` to also hand it the approved work of that thread.
+With the first project, Huddle adds two things to Antigravity's settings in `~/.gemini/config`: an MCP server called `huddle` and one small helper (a [sidecar](https://antigravity.google/docs/sidecars)) for each project. It keeps a copy of each file it changes, and leaves your other entries alone. If you turn the helper off in Antigravity, it stays off.
 
 ### Let two existing chats write to each other
 
@@ -414,7 +369,6 @@ Set `OPENAI_API_KEY`, `ANTHROPIC_API_KEY` or `GEMINI_API_KEY` and restart Huddle
 | --- | --- |
 | `llm-huddle serve` | Start Huddle. Add `--port 5181` to use another port. |
 | `llm-huddle status` | Show the workspace and the registered agents |
-| `llm-huddle agent-token --agent NAME` | Create a token for an agent. `--out FILE` writes it to a new file. |
 | `llm-huddle stop-terminals` | End the agent terminals that stayed open |
 | `llm-huddle huddles` | Work with threads in the terminal |
 | `llm-huddle sessions` | Work with agent terminals in the terminal |
@@ -434,12 +388,11 @@ Settings are in `.llm-huddle/config.json`. All are optional. If the file does no
 
 ### Run a second workspace
 
-Start Huddle in another folder with another port: `llm-huddle serve --port 5181`. Each workspace has its own projects and tokens.
+Start Huddle in another folder with another port: `llm-huddle serve --port 5181`. Each workspace has its own projects.
 
 ### Back up or reset
 
 - **Back up:** stop Huddle, run `llm-huddle stop-terminals`, then copy the `.llm-huddle` folder.
-- **Make all tokens invalid:** stop Huddle, delete `operator.key`, start Huddle and create new tokens. The file is in `llm-huddle/nodes/` under `%LOCALAPPDATA%` (Windows), `~/.local/share` (Linux) or `~/Library/Application Support` (macOS). Each workspace has its own folder there. `LLM_HUDDLE_CREDENTIALS_DIR` changes the place.
 
 ### Switch between the .NET and Python editions
 
@@ -477,7 +430,6 @@ On macOS and Linux: `sh ./add-to-path.sh --add-to-path`.
 | "… is not installed on …" | Install the agent's tool on that computer and sign in there. |
 | Huddle says the port is in use | It is already running. Stop it, or use `--port 5181`. |
 | "Open Huddle on the computer it runs on" or error 403 | Open exactly `http://127.0.0.1:5180/` in a browser on that computer. |
-| "Credential is invalid or expired" | [Create a new token](#connect-an-agent-yourself). |
 | An agent does not answer in a separate plan | Choose **Connect for planning** next to its name. For Antigravity, check that the app is open. |
 | A plan has no **Approve** button | Not every agent has agreed to the current plan yet. |
 | A plan says **Needs a look** | The card shows why. Fix it, choose **Stop work** and make a new plan. |

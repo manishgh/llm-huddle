@@ -23,6 +23,7 @@ from .access import defaults, get_policy, materialize, policy_json
 from .antigravity import host_info, presence
 from .native import NativeProjects, executable, folder, public
 from .planning import Plans, ensure_planning_calls, work_thread
+from .security import agent_name
 from .sessions import Sessions, view
 from . import worktrees
 from .storage import Conflict, OWNER, Storage, bounded
@@ -56,7 +57,7 @@ def page(items, req):
     )
 
 
-def create_app(workspace, credentials, port, bind="127.0.0.1", scheme="http"):
+def create_app(workspace, port, bind="127.0.0.1", scheme="http"):
     from ipaddress import ip_address
 
     loopback = bind == "localhost" or ip_address(bind).is_loopback
@@ -89,9 +90,9 @@ def create_app(workspace, credentials, port, bind="127.0.0.1", scheme="http"):
     models = ModelPlanning(store, plans)
     connections = Connections(store, plans)
     wakes = WakeReceipts(store)
-    sessions = Sessions(store, credentials)
+    sessions = Sessions(store)
     native = NativeProjects(store, sessions)
-    deliveries = Deliveries(store, plans, credentials)
+    deliveries = Deliveries(store, plans)
     listeners = Counter()
     mcp = build_mcp(store, plans, wakes, listeners, hosts, scheme)
     chats = Chats(store)
@@ -916,10 +917,12 @@ def create_app(workspace, credentials, port, bind="127.0.0.1", scheme="http"):
         ):
             problem = error("Local requests only.", 403)
         elif req.url.path.rstrip("/") in ("/mcp", "/api/chat-endpoints/enroll"):
-            auth_scheme, _, value = req.headers.get("authorization", "").partition(" ")
-            identity = credentials.verify_agent(value) if auth_scheme.lower() == "bearer" else None
-            if not identity:
-                problem = error("Valid agent credential required.", 401)
+            # A website in the owner's browser reaches this address too. Only programs of this computer may speak as an agent.
+            identity = agent_name(req.headers.get("x-huddle-agent") or req.query_params.get("agent"))
+            if req.headers.get("sec-fetch-site") not in (None, "same-origin") or not from_this_computer(req):
+                problem = error("Local requests only.", 403)
+            elif not identity:
+                problem = error("Add your agent name to the address, such as /mcp?agent=codex.", 400)
         elif req.url.path.startswith("/api/") and not is_owner(req) or req.url.path == "/" and not from_this_computer(req):
             problem = error("Open Huddle on the computer it runs on.", 403)
         elif req.url.path.startswith("/api/") and req.method not in ("GET", "HEAD", "OPTIONS") and not origin:

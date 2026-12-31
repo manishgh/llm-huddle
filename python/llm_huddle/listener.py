@@ -12,7 +12,7 @@ import httpx
 
 from .connect import local_endpoint, call_tool
 from .hook import private_dir
-from .security import private_write
+from .security import own_agent, private_write
 from .storage import compact, encoded, bounded, Conflict
 
 
@@ -159,11 +159,7 @@ def listen(root, args):
         bounded(project, 256)
     if args.project and cfg.get("projectId") not in (None, args.project):
         raise ValueError("Project differs from the trusted listener configuration.")
-    token = os.environ.get("LLM_HUDDLE_AGENT_TOKEN", "")
-    parts = token.split(".")
-    if len(parts) != 5 or parts[0] != "lha1" or parts[1].startswith("api-"):
-        raise ValueError("Supply the participant credential.")
-    agent = parts[1]
+    agent = own_agent(args.agent)
     scope = digest(encoded([args.url, agent, project]))
     directory = private_dir(root / ".llm-huddle" / "listener-state" / scope)
     journal = directory / "attempts.json"
@@ -183,7 +179,7 @@ def listen(root, args):
             timeout=45,
             trust_env=False,
             follow_redirects=False,
-            headers={"Authorization": "Bearer " + token, "Accept": "application/json, text/event-stream"},
+            headers={"X-Huddle-Agent": agent, "Accept": "application/json, text/event-stream"},
         ) as client,
     ):
         if journal.is_symlink() or journal.exists() and journal.stat().st_size > 2097152:

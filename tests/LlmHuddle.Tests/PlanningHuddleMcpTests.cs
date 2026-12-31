@@ -268,7 +268,7 @@ public sealed class PlanningHuddleMcpTests
         {
             var address = app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.Single();
             return McpClient.CreateAsync(new HttpClientTransport(new() { Endpoint = new Uri(address + "/mcp"),
-                AdditionalHeaders = new Dictionary<string, string> { ["Authorization"] = "Bearer " + CollaborationActor.IssueAgentToken(agent, OwnerKey) } }));
+                AdditionalHeaders = new Dictionary<string, string> { ["X-Huddle-Agent"] = agent } }));
         }
         public async Task<PlanningHuddle> Create(params string[] agents)
         {

@@ -215,7 +215,7 @@ public sealed class NativeDestinationTests:IDisposable
 
         Assert.Equal(_root,capture.RootElement.GetProperty("cwd").GetString());
 
-        Assert.False(capture.RootElement.GetProperty("tokenPresent").GetBoolean());
+        Assert.True(capture.RootElement.GetProperty("agentPresent").GetBoolean());
 
     }
 

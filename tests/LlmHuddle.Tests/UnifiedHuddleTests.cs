@@ -124,7 +124,7 @@ public sealed class UnifiedHuddleTests : IDisposable
                 Endpoint = new Uri(origin, "/mcp"),
                 AdditionalHeaders = new Dictionary<string, string>
                 {
-                    ["Authorization"] = "Bearer " + CollaborationActor.IssueAgentToken(agent, ownerKey)
+                    ["X-Huddle-Agent"] = agent
                 }
             }));
 

@@ -38,7 +38,7 @@ public sealed class RemoteComputerTests : IDisposable
             #!/bin/sh
             tool=$(basename "$0")
             input=$(cat)
-            { echo "tool=$tool"; echo "cwd=$(pwd)"; echo "token=$LLM_HUDDLE_AGENT_TOKEN"; for a in "$@"; do echo "arg=$a"; done; echo "input=$input"; echo "files=$(ls | tr '\n' ' ')"; } >> "$HOME/calls-$tool.log"
+            { echo "tool=$tool"; echo "cwd=$(pwd)"; for a in "$@"; do echo "arg=$a"; done; echo "input=$input"; echo "files=$(ls | tr '\n' ' ')"; } >> "$HOME/calls-$tool.log"
             """;
         Tool("codex", record + "\n" + """
             id=11111111-1111-4111-8111-111111111111
@@ -76,7 +76,7 @@ public sealed class RemoteComputerTests : IDisposable
 
     private InstalledCliNativeAdapter Agent(string host, Computer? computer, string folder = "~/my app", RemoteComputers? remote = null) =>
         // The local tool does not exist, so an agent that fell back to this computer would fail loudly.
-        new InstalledCliNativeAdapter(host, null, _root, credentials: new("key")).At(new(host + "-there", computer?.Name ?? "devbox", computer, folder), remote ?? Remote());
+        new InstalledCliNativeAdapter(host, null, _root).At(new(host + "-there", computer?.Name ?? "devbox", computer, folder), remote ?? Remote());
     private NativeDestination Destination(string host, string? session = null, bool edits = false) =>
         new(host + "-there", host, session is null ? "new" : "existing", session, _root, "ready", "") { AllowWorkspaceEdits = edits };
     private static NativeDispatchScope Chat(string agent) => new("project", "thread", agent, 1, Chat: true);
@@ -91,7 +91,7 @@ public sealed class RemoteComputerTests : IDisposable
         var call = Calls;
         Assert.Contains("remote-home/my app\n", call);
         Assert.Contains("input=" + text + "\n", call);
-        Assert.Contains("token=\n", call);
+        Assert.DoesNotContain("mcp_servers", call);
         // The message is not on the command line, and nothing is forwarded for a chat.
         var connection = Connections;
         Assert.DoesNotContain("second line", connection);
@@ -155,20 +155,17 @@ public sealed class RemoteComputerTests : IDisposable
             Assert.Contains("my app/" + worktree.Path + "\n", call);
             Assert.Contains("a.txt", call);
             Assert.Contains("input=Build it\n", call);
-            var token = call.Split('\n').Single(l => l.StartsWith("token=", StringComparison.Ordinal))[6..];
-            Assert.NotEmpty(token);
             var connection = Connections;
-            Assert.DoesNotContain(token, connection);
             Assert.Contains(":127.0.0.1:4321", connection);
             var port = System.Text.RegularExpressions.Regex.Match(connection, @"127\.0\.0\.1:(\d+):127").Groups[1].Value;
-            Assert.Contains($"arg=mcp_servers.llm-huddle.url=\"http://127.0.0.1:{port}/mcp\"", call);
+            Assert.Contains($"arg=mcp_servers.llm-huddle.url=\"http://127.0.0.1:{port}/mcp?agent=codex-there.work\"", call);
         }
         Assert.Equal("", Git(project, "status", "--porcelain"));
         Assert.Contains(worktree.Branch, Git(project, "branch"));
 
-        // Without a way back the agent gets no credential.
+        // Without a way back the agent gets no Huddle tools.
         await Agent("codex", Devbox).DispatchAsync(work with { RemoteWorktree = null }, Destination("codex"), "Build it", CancellationToken.None);
-        Assert.Contains("token=\n", Calls);
+        Assert.DoesNotContain("mcp_servers", Calls.Split("tool=")[^1]);
         Assert.DoesNotContain("-R", Connections);
     }
 
@@ -183,7 +180,7 @@ public sealed class RemoteComputerTests : IDisposable
         await agents.UpsertAgentAsync(new("claude-pod", "Claude", ModelFamily.Claude, "default", BillingMode.SubscriptionCli, _root, now, now));
         await agents.UpsertAgentAsync(new("codex-devbox", "Codex", ModelFamily.CodexGpt, "default", BillingMode.SubscriptionCli, _root, now, now));
         var service = new NativeDestinationService(_store, plans, agents, new WorkspaceConfig { ResolvedWorkspaceRoot = _root },
-            [new InstalledCliNativeAdapter("codex", null, _root, credentials: new("key")), new InstalledCliNativeAdapter("claude", null, _root, credentials: new("key"))], remote: Remote());
+            [new InstalledCliNativeAdapter("codex", null, _root), new InstalledCliNativeAdapter("claude", null, _root)], remote: Remote());
         var plan = plans.Create("project", "Add a contact form", ["claude-pod", "codex-devbox"], Id());
         plan = plans.ProposeRole("claude-pod", plan.HuddleId, plan.Revision, "Form", "Build the form", Id());
         plan = plans.ProposeRole("codex-devbox", plan.HuddleId, plan.Revision, "Tests", "Test the form", Id());
@@ -196,9 +193,8 @@ public sealed class RemoteComputerTests : IDisposable
         var calls = Calls.Split("tool=", StringSplitOptions.RemoveEmptyEntries).ToDictionary(c => c.Split('\n')[0]);
         Assert.Contains("Build the form", calls["claude"]);
         Assert.Contains("You need no Huddle tools", calls["claude"]);
-        Assert.Contains("token=\n", calls["claude"]);
         Assert.Contains("huddle_plan_read", calls["codex"]);
-        Assert.DoesNotContain("token=\n", calls["codex"]);
+        Assert.Contains("agent=codex-devbox.work", calls["codex"]);
         Assert.All(await service.ListAsync("project", plan.HuddleId, CancellationToken.None), d => Assert.Equal("completed", d.Status));
         Assert.Equal(["Claude over there", "Codex over there"], plans.Get("project", plan.HuddleId)!.Events.Where(e => e.Kind == "work.native_reply").Select(e => e.Message!).Order());
     }
@@ -227,15 +223,14 @@ public sealed class RemoteComputerTests : IDisposable
     }
 
     [Fact]
-    public async Task ATerminalReadsItsCredentialFromAPrivateFileOnce()
+    public async Task ATerminalReadsItsCommandFromAPrivateFileOnce()
     {
-        Tool("claude", "#!/bin/sh\necho \"CWD=$(pwd) TOKEN=$LLM_HUDDLE_AGENT_TOKEN\"; echo \"$@\"");
+        Tool("claude", "#!/bin/sh\necho \"CWD=$(pwd)\"; echo \"$@\"");
         var place = new RemotePlace("claude-there", "devbox", Devbox with { Tools = true }, "~/my app");
         var request = Id();
-        var credentials = new Dictionary<string, string> { ["LLM_HUDDLE_AGENT_TOKEN"] = "sec'ret" };
-        var command = await Remote().TerminalAsync(place, "claude", request, credentials, CancellationToken.None);
-        Assert.Equal(command.Arguments, (await Remote().TerminalAsync(place, "claude", request, credentials, CancellationToken.None)).Arguments);
-        Assert.DoesNotContain("sec", Connections);
+        var command = await Remote().TerminalAsync(place, "claude", request, "claude-there", CancellationToken.None);
+        Assert.Equal(command.Arguments, (await Remote().TerminalAsync(place, "claude", request, "claude-there", CancellationToken.None)).Arguments);
+        Assert.DoesNotContain("claude-there", Connections);
         string Run()
         {
             var start = new ProcessStartInfo(command.Command) { UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true, CreateNoWindow = true };
@@ -245,11 +240,12 @@ public sealed class RemoteComputerTests : IDisposable
             return process.StandardOutput.ReadToEnd();
         }
         var output = Run();
-        Assert.Contains("my app TOKEN=sec'ret", output);
+        Assert.Contains("my app", output);
+        Assert.Contains("mcp?agent=claude-there", output);
         Assert.Contains("--mcp-config", output);
         Assert.Empty(Directory.GetFiles(Path.Combine(_home, ".llm-huddle")));
-        Assert.DoesNotContain("TOKEN", Run());
-        await Assert.ThrowsAsync<RemoteComputerException>(() => Remote().TerminalAsync(place with { Computer = null }, "claude", request, credentials, CancellationToken.None));
+        Assert.DoesNotContain("CWD", Run());
+        await Assert.ThrowsAsync<RemoteComputerException>(() => Remote().TerminalAsync(place with { Computer = null }, "claude", request, "claude-there", CancellationToken.None));
     }
 
     [Theory]
@@ -336,7 +332,7 @@ public sealed class RemoteComputerTests : IDisposable
         using var agents = new HttpClient { BaseAddress = new($"http://127.0.0.1:{_port}") };
         agents.DefaultRequestHeaders.Add("X-Huddle-Desktop", "1");
         foreach (var path in new[] { "/", "/status", "/api/operator/computers", "/assets/pages.js" }) Assert.Equal(HttpStatusCode.NotFound, (await agents.GetAsync(path)).StatusCode);
-        Assert.Equal(HttpStatusCode.Unauthorized, (await agents.PostAsJsonAsync("/mcp", new { })).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await agents.PostAsJsonAsync("/mcp", new { })).StatusCode);
         await app.StopAsync();
     }
     private int _port;

@@ -16,7 +16,7 @@ internal static class ConnectedChatEndpoints
 
     internal static void Map(WebApplication app)
     {
-        // Enrollment requires the transport's scoped agent credential. It cannot confer project access.
+        // The agent names itself like on the MCP address. This cannot confer project access.
         app.MapPost(EnrollmentPath, (Enrollment request, HttpContext context, ChatConnectionStore store) =>
         {
             if (context.Items[CollaborationActor.AgentItemKey] is not string agent) return Results.Unauthorized();

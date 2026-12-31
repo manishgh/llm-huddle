@@ -158,7 +158,7 @@ function frameRender(){
   const roster=project?(team?.agents||[]).map(a=>({id:a.agentId,info:info(a.agentId)||{agentId:a.agentId,nativeHost:a.host},name:a.displayName||agentName(a.agentId),ready:!teamProblem(a),title:a.detail,
       note:teamStatusLabel(a.status)+(a.place?' · '+info(a.agentId)?.computer:'')})):
     frameData.catalog.filter(a=>!a.metered&&(a.registered||a.canLaunch||a.missing)&&TEAM_HOSTS.includes(teamAgent(a).host)).map(a=>({id:a.agentId,info:a,name:a.displayName,ready:a.canLaunch||a.listening,title:a.missing,
-      note:a.missing?'Needs its agy tool':a.computer?'On '+a.computer:a.canLaunch?'Installed':'Registered'}));
+      note:a.missing?'Not installed':a.computer?'On '+a.computer:a.canLaunch?'Installed':'Registered'}));
   const page={project,huddleId:part==='huddle'?huddleId:null,at,roster,settings:project?fragment('project',projectId):null,
     plugin:()=>{const target=project||index?.projects[0];frameStartTab=target?'Plugins':null;location.hash=target?projectHome(target.projectId):'#new-project'}};
   const signature=JSON.stringify([area,projectId,part,huddleId,at,roster,index?.projects,index?.plugins,frameData.links,index?.threads.map(t=>[t.huddleId,t.name,threadNote(t)])]);

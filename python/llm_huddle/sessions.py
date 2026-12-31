@@ -44,9 +44,8 @@ class Sessions:
     # Terminal input can arrive per key press. Its request IDs only guard retries to a live process, so they stay in memory.
     REMEMBERED_INPUTS = 4096
 
-    def __init__(self, store, credentials=None):
+    def __init__(self, store):
         self.store = store
-        self.credentials = credentials
         self.inputs = {}
         config = store.state / "config.json"
         cfg = json.loads(config.read_text(encoding="utf-8-sig")) if config.exists() else {}
@@ -229,8 +228,8 @@ class Sessions:
                 from ptyprocess import PtyProcessUnicode as Terminal
             allowed = environment()
             allowed.update(TERM="xterm-256color", COLORTERM="truecolor")
-            if agent and self.credentials:
-                allowed.update(self.credentials.launch_env(host, agent))
+            if agent:
+                allowed["LLM_HUDDLE_AGENT"] = agent
             proc = Terminal.spawn(
                 [exe, *provider.get("arguments", []), *extra],
                 cwd=str(path),

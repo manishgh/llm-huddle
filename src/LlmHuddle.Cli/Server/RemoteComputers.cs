@@ -12,7 +12,6 @@ namespace LlmHuddle.Cli.Server;
 internal sealed record RemoteCommand(string Tool, IReadOnlyList<string> Arguments, string? Folder)
 {
     /// <summary>Travels over the connection's input, so it never appears on a command line.</summary>
-    internal IReadOnlyDictionary<string, string> Environment { get; init; } = new Dictionary<string, string>();
     /// <summary>The session to continue. A rebuilt pod or workspace no longer has it.</summary>
     internal string? Session { get; init; }
     internal (string Path, string Branch)? Worktree { get; init; }
@@ -58,13 +57,12 @@ internal sealed class RemoteComputers(NativeDestinationStore store, int? agentPo
     /// <summary>The port on the other computer that leads to Huddle's agent address. Random, because other users of that computer could wait on a known one.</summary>
     internal static int NewPort() => RandomNumberGenerator.GetInt32(20_000, 60_000);
 
-    internal static IReadOnlyList<string> ToolArguments(string host, int port)
+    internal static IReadOnlyList<string> ToolArguments(string host, int port, string agent)
     {
-        var url = $"http://127.0.0.1:{port}/mcp";
+        var url = LlmHuddle.Cli.Security.AgentIdentity.Address($"http://127.0.0.1:{port}/mcp", agent);
         return host == "codex"
-            ? ["-c", $"mcp_servers.llm-huddle.url=\"{url}\"", "-c", "mcp_servers.llm-huddle.bearer_token_env_var=\"LLM_HUDDLE_AGENT_TOKEN\""]
-            : ["--mcp-config", JsonSerializer.Serialize(new { mcpServers = new Dictionary<string, object> { ["llm-huddle"] = new { type = "http", url,
-                headers = new { Authorization = "Bearer ${LLM_HUDDLE_AGENT_TOKEN}" } } } })];
+            ? ["-c", $"mcp_servers.llm-huddle.url=\"{url}\""]
+            : ["--mcp-config", JsonSerializer.Serialize(new { mcpServers = new Dictionary<string, object> { ["llm-huddle"] = new { type = "http", url } } })];
     }
 
     /// <summary>A folder on the other computer: absolute, or below the home folder as "~/name".</summary>
@@ -111,7 +109,7 @@ internal sealed class RemoteComputers(NativeDestinationStore store, int? agentPo
         Option("ForwardAgent=no"); Option("ForwardX11=no"); Option("RemoteCommand=none");
         if (toolsPort is { } port && agentPort is { } own)
         {
-            // Without the forwarding the agent would send its credential to whoever listens there.
+            // Without the forwarding the agent would talk to whoever listens there.
             Option("ExitOnForwardFailure=yes"); Option("ControlPath=none");
             arguments.AddRange(["-R", $"127.0.0.1:{port}:127.0.0.1:{own}"]);
         }
@@ -154,7 +152,6 @@ internal sealed class RemoteComputers(NativeDestinationStore store, int? agentPo
                 .Append("if git show-ref --verify --quiet \"refs/heads/$b\"; then git worktree add \"$w\" \"$b\"; else git worktree add -b \"$b\" \"$w\"; fi; } >/dev/null 2>&1 || ")
                 .Append(stop("no-worktree", "Git could not create a worktree.")).Append("; fi; p=$(git rev-parse --show-prefix); cd \"$w\"; if [ -n \"$p\" ] && [ -d \"$p\" ]; then cd \"$p\"; fi; fi; ");
         foreach (var (name, text) in c.Files) script.Append("printf %s ").Append(Quote(text)).Append(" > ").Append(Quote(name)).Append("; ");
-        foreach (var (name, value) in c.Environment) script.Append("export ").Append(name).Append('=').Append(Quote(value)).Append("; ");
         return script.ToString();
     }
 
@@ -229,9 +226,9 @@ internal sealed class RemoteComputers(NativeDestinationStore store, int? agentPo
         return (lines, error);
     }
 
-    /// <summary>Prepares an interactive terminal. A terminal shows its input, so the script with the credential goes ahead through a separate
+    /// <summary>Prepares an interactive terminal. A terminal shows its input, so the script goes ahead through a separate
     /// connection into a private file, which the terminal reads and deletes. The same request gives the same command.</summary>
-    internal async Task<ManagedCliProvider> TerminalAsync(RemotePlace place, string host, string requestId, IReadOnlyDictionary<string, string> credentials, CancellationToken ct)
+    internal async Task<ManagedCliProvider> TerminalAsync(RemotePlace place, string host, string requestId, string agent, CancellationToken ct)
     {
         if (place.Problem is { } problem) throw new RemoteComputerException(problem);
         if (!Hosts.Contains(host)) throw new RemoteComputerException("This tool cannot run on another computer.");
@@ -239,7 +236,7 @@ internal sealed class RemoteComputers(NativeDestinationStore store, int? agentPo
         var hash = SHA256.HashData(Encoding.UTF8.GetBytes(requestId));
         var file = "~/.llm-huddle/start-" + Convert.ToHexStringLower(hash)[..32];
         int? port = HasTools(place, host) ? 20_000 + BitConverter.ToUInt16(hash, 30) % 40_000 : null;
-        var command = new RemoteCommand(host, port is { } p ? ToolArguments(host, p) : [], Folder(place.Folder)) { Environment = credentials };
+        var command = new RemoteCommand(host, port is { } p ? ToolArguments(host, p, agent) : [], Folder(place.Folder));
         var script = OneLine($"rm -f {file}; " + Setup(command, Shown) + Run(command));
         var save = $"umask 077; mkdir -p \"$HOME/.llm-huddle\" && {{ find \"$HOME/.llm-huddle\" -name 'start-*' -mmin +10 -exec rm -f {{}} \\; ; cat > {file}; }} && printf '%s\\n' {Mark}started";
         var start = Connect(computer, OneLine(save), null);

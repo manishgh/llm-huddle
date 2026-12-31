@@ -93,16 +93,12 @@ def workflow(node, first, second, provider):
         ("claude", "Claude"),
     ]
     extra_agents = [f"peer{i}" for i in range(1, 6)]
-    tokens = {a: node.cli("agent-token", "--agent", a) for a, _ in roster}
-    for extra in extra_agents:
-        tokens[extra] = node.cli("agent-token", "--agent", extra)
-
     node.start(first)
 
     for agent, family in roster:
-        node.tool(tokens[agent], "huddle_register", modelFamily=family, modelId="fixture")
+        node.tool(agent, "huddle_register", modelFamily=family, modelId="fixture")
     for extra in extra_agents:
-        node.tool(tokens[extra], "huddle_register", modelFamily="CodexGpt", modelId="fixture")
+        node.tool(extra, "huddle_register", modelFamily="CodexGpt", modelId="fixture")
 
     project = node.request(
         "/api/operator/projects",
@@ -249,7 +245,7 @@ def workflow(node, first, second, provider):
 
     # 6. Blackboard Put/Get, versioning, key validation, and idempotency.
     node.tool(
-        tokens["neon"],
+        "neon",
         "huddle_blackboard_put",
         huddleId=hid,
         key="bad..key",
@@ -261,7 +257,7 @@ def workflow(node, first, second, provider):
     node.request(f"{hurl}/blackboard/bad..key", expected=400)
     bb_req1 = key()
     bb1 = node.tool(
-        tokens["neon"],
+        "neon",
         "huddle_blackboard_put",
         huddleId=hid,
         key="db-schema.sql",
@@ -273,7 +269,7 @@ def workflow(node, first, second, provider):
     assert (
         entry_of(
             node.tool(
-                tokens["neon"],
+                "neon",
                 "huddle_blackboard_put",
                 huddleId=hid,
                 key="db-schema.sql",
@@ -285,7 +281,7 @@ def workflow(node, first, second, provider):
         == 1
     )
     node.tool(
-        tokens["neon"],
+        "neon",
         "huddle_blackboard_put",
         huddleId=hid,
         key="db-schema.sql",
@@ -297,7 +293,7 @@ def workflow(node, first, second, provider):
 
     v2_sql = "CREATE TABLE users (id TEXT PRIMARY KEY, email TEXT UNIQUE NOT NULL);"
     bb2 = node.tool(
-        tokens["astra"],
+        "astra",
         "huddle_blackboard_put",
         huddleId=hid,
         key="db-schema.sql",
@@ -308,10 +304,10 @@ def workflow(node, first, second, provider):
     )
     assert entry_of(bb2)["version"] == 2
 
-    bb_list_mcp = node.tool(tokens["carbon"], "huddle_blackboard_get", huddleId=hid)
+    bb_list_mcp = node.tool("carbon", "huddle_blackboard_get", huddleId=hid)
     assert len(bb_list_mcp["items"]) == 1 and bb_list_mcp["items"][0]["version"] == 2
     bb_item_mcp = entry_of(
-        node.tool(tokens["carbon"], "huddle_blackboard_get", huddleId=hid, key="db-schema.sql")
+        node.tool("carbon", "huddle_blackboard_get", huddleId=hid, key="db-schema.sql")
     )
     assert bb_item_mcp["content"] == v2_sql and bb_item_mcp["authorId"] == "astra"
 
@@ -322,7 +318,7 @@ def workflow(node, first, second, provider):
     sorted_agents = sorted(five_ids)
     for idx, agent_id in enumerate(sorted_agents, start=1):
         receipt = node.tool(
-            tokens[agent_id],
+            agent_id,
             "huddle_plan_role",
             huddleId=hid,
             expectedRevision=idx,
@@ -338,7 +334,7 @@ def workflow(node, first, second, provider):
 
     seq_before_discuss = receipt["lastEventSequence"]
     discuss_receipt = node.tool(
-        tokens["carbon"],
+        "carbon",
         "huddle_plan_discuss",
         huddleId=hid,
         expectedRevision=6,
@@ -349,7 +345,7 @@ def workflow(node, first, second, provider):
     assert discuss_receipt["ok"] is True and discuss_receipt["lastEventSequence"] > seq_before_discuss
 
     delta_mcp = node.tool(
-        tokens["neon"],
+        "neon",
         "huddle_plan_read",
         huddleId=hid,
         afterSequence=seq_before_discuss,
@@ -368,7 +364,7 @@ def workflow(node, first, second, provider):
 
     for agent_id in sorted_agents[:-1]:
         acc = node.tool(
-            tokens[agent_id],
+            agent_id,
             "huddle_plan_accept",
             huddleId=hid,
             expectedRevision=6,
@@ -408,7 +404,7 @@ def workflow(node, first, second, provider):
     assert owner_msg["workAuthorized"] is True and owner_msg["revision"] == 6 and owner_msg["state"] == "Approved"
 
     node.tool(
-        tokens["neon"],
+        "neon",
         "huddle_plan_review",
         huddleId=hid,
         approvedRevision=6,
@@ -420,7 +416,7 @@ def workflow(node, first, second, provider):
     )
 
     review_receipt = node.tool(
-        tokens["astra"],
+        "astra",
         "huddle_plan_review",
         huddleId=hid,
         approvedRevision=6,
@@ -434,7 +430,7 @@ def workflow(node, first, second, provider):
     assert review_receipt["ok"] is True and review_receipt["workAuthorized"] is True
 
     cp_receipt = node.tool(
-        tokens["neon"],
+        "neon",
         "huddle_plan_checkpoint",
         huddleId=hid,
         approvedRevision=6,
@@ -462,7 +458,7 @@ def workflow(node, first, second, provider):
     )
 
     node.tool(
-        tokens["astra"],
+        "astra",
         "huddle_blackboard_put",
         huddleId=hid,
         key="api-contract.md",
@@ -472,7 +468,7 @@ def workflow(node, first, second, provider):
     )
 
     node.tool(
-        tokens["neon"],
+        "neon",
         "huddle_plan_discuss",
         huddleId=hid,
         approvedRevision=6,
@@ -503,7 +499,7 @@ def workflow(node, first, second, provider):
     assert final_snap["telemetry"]["totalEvents"] == len(final_snap["events"])
 
     invited = node.tool(
-        tokens["carbon"],
+        "carbon",
         "huddle_plan_invite",
         projectId=pid,
         peerAgentIds=["astra", "neon", "codex"],

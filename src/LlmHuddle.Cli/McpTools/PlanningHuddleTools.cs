@@ -243,8 +243,8 @@ public sealed class PlanningHuddleTools(PlanningHuddleStore planning, Collaborat
 
     private string Principal()
     {
-        var agent = actor.CurrentAgent() ?? throw actor.Denied("planning_identity", "A verified agent credential is required for planning huddles.");
-        if (IsManagedIdentity(agent)) throw actor.Denied("planning_managed_identity", "API-managed planning participants cannot act through native agent credentials.");
+        var agent = actor.CurrentAgent() ?? throw actor.Denied("planning_identity", "An agent name is required for planning huddles.");
+        if (IsManagedIdentity(agent)) throw actor.Denied("planning_managed_identity", "API-managed planning participants cannot act as native agents.");
         return agent;
     }
     internal static bool IsManagedIdentity(string agentId) => agentId.StartsWith("api-", StringComparison.OrdinalIgnoreCase);

@@ -32,7 +32,7 @@ def workflow(node, first, second):
     node.env["CODEX_HOME"] = str(node.workspace.parent / "private-codex")
     (node.workspace / ".fixture-host").touch()
     node.edition = first
-    tokens = {a: node.cli("agent-token", "--agent", a) for a in ("codex", "neon")}
+    agents = ["codex", "neon"]
     node.start(first)
     node.edition = second
     other = subprocess.run(
@@ -45,7 +45,7 @@ def workflow(node, first, second):
     assert other.returncode and "already running" in other.stderr, other.stderr
     node.edition = first
     for a, f in (("codex", "CodexGpt"), ("neon", "Gemini")):
-        node.tool(tokens[a], "huddle_register", modelFamily=f, modelId="fixture")
+        node.tool(a, "huddle_register", modelFamily=f, modelId="fixture")
     p = node.request("/api/operator/projects", dict(name="Native fixture", requestId=key()))
     project = "/api/operator/projects/" + p["projectId"]
     binding = dict(mode="native", workspacePath=str(node.workspace), requestId=key())
@@ -55,7 +55,7 @@ def workflow(node, first, second):
     hold = node.workspace / "fixture-hold"
     for crash in (False, True):
         plan = node.request(
-            project + "/huddles", dict(goal="Review fixture", agentIds=list(tokens), requestId=key())
+            project + "/huddles", dict(goal="Review fixture", agentIds=agents, requestId=key())
         )
         hid = plan["huddleId"]
         url = project + "/huddles/" + hid
@@ -63,9 +63,9 @@ def workflow(node, first, second):
             url + "/destinations/codex",
             dict(host="codex", mode="new", workspacePath=str(node.workspace), requestId=key()),
         )
-        for rev, a in enumerate(tokens, 1):
+        for rev, a in enumerate(agents, 1):
             node.tool(
-                tokens[a],
+                a,
                 "huddle_plan_role",
                 huddleId=hid,
                 expectedRevision=rev,
@@ -73,7 +73,7 @@ def workflow(node, first, second):
                 contribution="Review",
                 requestId=key(),
             )
-        node.tool(tokens["codex"], "huddle_plan_accept", huddleId=hid, expectedRevision=3, requestId=key())
+        node.tool("codex", "huddle_plan_accept", huddleId=hid, expectedRevision=3, requestId=key())
         if crash:
             hold.touch()
         node.request(url + "/decision", dict(decision="Approve", expectedRevision=3, requestId=key()))
@@ -110,11 +110,11 @@ def workflow(node, first, second):
             ]
             completed_url = url
     assert [r["status"] for r in node.request(completed_url + "/deliveries")["items"]] == ["completed"]
-    sidecar_recovery(node, first, second, tokens)
+    sidecar_recovery(node, first, second, agents)
     # A standing approval is bound to the exact participants, folder and work permissions.
-    node.tool(tokens["neon"], "huddle_register", modelFamily="codex", modelId="fixture")
+    node.tool("neon", "huddle_register", modelFamily="codex", modelId="fixture")
     scopes = []
-    for agent in tokens:
+    for agent in agents:
         scope = dict(
             agentId=agent,
             host="codex",
@@ -143,12 +143,12 @@ def workflow(node, first, second):
     node.start(first)
     assert node.request(policy)["policy"]["version"] == 1
     thread = node.request(
-        project + "/huddles", dict(goal="Check standing permission", agentIds=list(tokens), requestId=key())
+        project + "/huddles", dict(goal="Check standing permission", agentIds=agents, requestId=key())
     )
     url = project + "/huddles/" + thread["huddleId"]
-    for revision, agent in enumerate(tokens, 1):
+    for revision, agent in enumerate(agents, 1):
         node.tool(
-            tokens[agent],
+            agent,
             "huddle_plan_role",
             huddleId=thread["huddleId"],
             expectedRevision=revision,
@@ -157,7 +157,7 @@ def workflow(node, first, second):
             requestId=key(),
         )
     node.tool(
-        tokens["codex"],
+        "codex",
         "huddle_plan_accept",
         huddleId=thread["huddleId"],
         expectedRevision=3,
@@ -179,7 +179,7 @@ def workflow(node, first, second):
     node.request(folder_api + "/change", change, method="PUT")
     assert not node.request(policy)["policy"]["enabled"]
     destinations = node.request(project + "/work-destinations")["items"]
-    assert sorted(d["agentId"] for d in destinations) == sorted(tokens)
+    assert sorted(d["agentId"] for d in destinations) == sorted(agents)
     # Windows may expose the temporary directory under both short and long names.
     for destination in destinations:
         actual = Path(destination["workspacePath"])
@@ -187,7 +187,7 @@ def workflow(node, first, second):
     node.request(folder_api + "/change", change, method="PUT", expected=409)
     assert not node.request(url)["huddle"]["workAuthorized"]
     node.tool(
-        tokens["codex"],
+        "codex",
         "huddle_plan_discuss",
         huddleId=thread["huddleId"],
         approvedRevision=3,
@@ -203,20 +203,21 @@ def workflow(node, first, second):
     assert calls[:4] == ["initialize", "project/create", "thread/start", "thread/name/set"]
     # The .NET edition gives each piece of approved work a chat of its own in that project. The project is never made twice.
     opened = ["initialize", "thread/start", "thread/name/set"]
-    assert calls[4:] == opened * (len(calls[4:]) // 3), calls
+    # The switch to the other edition can interrupt the last one.
+    assert calls[4:] == (opened * len(calls))[: len(calls) - 4], calls
     print(
         f"PASS {first} -> {second}: Codex default chat and work receipt, hard-kill recovery, Antigravity chat recovery, policy revocation on folder move and workspace exclusion"
     )
 
 
-def sidecar_recovery(node, first, second, tokens):
+def sidecar_recovery(node, first, second, agents):
     p = node.request("/api/operator/projects", dict(name="Sidecar recovery", requestId=key()))
     project = p["projectId"]
     base = "/api/operator/projects/" + project
     status = base + "/planning-connections"
     node.request(status + "/neon", dict(enabled=True), method="PUT")
     node.request(
-        base + "/huddles", dict(goal="Review the scoped event", agentIds=list(tokens), requestId=key())
+        base + "/huddles", dict(goal="Review the scoped event", agentIds=agents, requestId=key())
     )
     runtime = node.workspace.parent / "native-runtime"
     (runtime / "data").mkdir(parents=True)
@@ -224,7 +225,7 @@ def sidecar_recovery(node, first, second, tokens):
     env = dict(
         node.env,
         ANTIGRAVITY_EXECUTABLE_DATA_DIR=str(runtime / "data"),
-        LLM_HUDDLE_AGENT_TOKEN=tokens["neon"],
+        LLM_HUDDLE_AGENT="neon",
     )
 
     def bridge(edition):

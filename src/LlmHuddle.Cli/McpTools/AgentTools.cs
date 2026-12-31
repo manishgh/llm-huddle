@@ -13,16 +13,16 @@ namespace LlmHuddle.Cli.McpTools;
 public sealed class AgentTools(AgentRegistry agents, CollaborationActor actor, WorkspaceConfig config)
 {
     [McpServerTool(Name = "huddle_register")]
-    [Description("Register this agent host with the node so the owner can select it for project planning. The identity comes from your agent credential. Registration grants no project access.")]
+    [Description("Register this agent host with the node so the owner can select it for project planning. The identity is the agent name of this connection. Registration grants no project access.")]
     public async Task<string> RegisterAsync(
         [Description("Model family: Claude, CodexGpt, Gemini, DeepSeek, OpenRouter, OllamaLocal or Custom.")] string modelFamily,
         [Description("Model identifier, for example 'gpt-5-codex' or 'gemini-2.5-pro'.")] string modelId,
-        [Description("Optional. When supplied it must equal the agent ID in your credential.")] string? agentId = null,
+        [Description("Optional. When supplied it must equal the agent name of this connection.")] string? agentId = null,
         [Description("Billing mode: SubscriptionInteractive, SubscriptionCli, MeteredApi or LocalFree.")] string billingMode = "SubscriptionInteractive",
         [Description("Optional human-friendly display name.")] string? displayName = null,
         CancellationToken ct = default)
     {
-        var verified = actor.CurrentAgent() ?? throw actor.Denied("identity_required", "A verified agent credential is required to register.");
+        var verified = actor.CurrentAgent() ?? throw actor.Denied("identity_required", "An agent name is required to register.");
         if (agentId is not null) actor.RequireAgent(agentId);
         if (!AgentRegistration.TryParseFamily(modelFamily, out var family)) family = ModelFamily.Custom;
         if (!Enum.TryParse<BillingMode>(billingMode, ignoreCase: true, out var billing) || !Enum.IsDefined(billing))

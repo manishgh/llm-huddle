@@ -112,8 +112,8 @@ public sealed class AntigravityPlanningWakeTests : IDisposable
                 existing = planning.Accept("carbon", existing.HuddleId, existing.Revision, Guid.NewGuid().ToString("N"));
                 existing = planning.Approve(project.ProjectId, existing.HuddleId, existing.Revision, Guid.NewGuid().ToString("N"));
             }
-            listener = AntigravityPlanningWake.RunAsync(NativeId, workspace, address + "/mcp", project.ProjectId, cancellation.Token,
-                new(CollaborationActor.IssueAgentToken("carbon", signingKey), Path.Combine(_root, "sidecar-data"), command), huddleId: existing?.HuddleId, wakeOnApproval: approved);
+            listener = AntigravityPlanningWake.RunAsync("carbon", NativeId, workspace, address + "/mcp", project.ProjectId, cancellation.Token,
+                new(Path.Combine(_root, "sidecar-data"), command), huddleId: existing?.HuddleId, wakeOnApproval: approved);
             await Until(() => presence.IsListening("carbon"));
             planning.Create("other-project", "Must never reach this native conversation", ["carbon", "codex"], Guid.NewGuid().ToString("N"));
             await Task.Delay(800);
@@ -130,7 +130,7 @@ public sealed class AntigravityPlanningWakeTests : IDisposable
                 var argv = capture.RootElement.GetProperty("arguments").EnumerateArray().Select(v => v.GetString()).ToArray();
                 Assert.Equal(new[] { "send-message", NativeId, (approved ? AntigravityPlanningWake.ApprovalInvitation(group.HuddleId, group.Revision) : AntigravityPlanningWake.Invitation(group.HuddleId, group.Revision)) }, argv);
                 Assert.DoesNotContain("Private goal", argv[2]);
-                Assert.False(capture.RootElement.GetProperty("tokenPresent").GetBoolean());
+                Assert.False(capture.RootElement.GetProperty("agentPresent").GetBoolean());
             }
             var lastWrite = File.GetLastWriteTimeUtc(output);
             await Until(()=>planning.WakeReceipts(project.ProjectId,group.HuddleId).Any(r=>r.AgentId=="carbon"&&r.Status=="accepted"&&r.Mode==(approved?"antigravity-approved":"antigravity")));
@@ -275,19 +275,19 @@ public sealed class AntigravityPlanningWakeTests : IDisposable
     public async Task ActualSubprocessReceivesSeparateArgvAndNoScopedOrApiSecrets()
     {
         Directory.CreateDirectory(_root); var output = Path.Combine(_root, "argv.json");
-        var before = Environment.GetEnvironmentVariable("LLM_HUDDLE_AGENT_TOKEN"); var api = Environment.GetEnvironmentVariable("OPENAI_API_KEY");
+        var before = Environment.GetEnvironmentVariable("LLM_HUDDLE_AGENT"); var api = Environment.GetEnvironmentVariable("OPENAI_API_KEY");
         try
         {
-            Environment.SetEnvironmentVariable("LLM_HUDDLE_AGENT_TOKEN", "must-not-reach-native-host"); Environment.SetEnvironmentVariable("OPENAI_API_KEY", "must-not-reach-native-host");
+            Environment.SetEnvironmentVariable("LLM_HUDDLE_AGENT", "must-not-reach-native-host"); Environment.SetEnvironmentVariable("OPENAI_API_KEY", "must-not-reach-native-host");
             var command = new AntigravityPlanningWake.AgentApiCommand(PtyManagedSessionManager.ResolveExecutable("dotnet")!,
                 [typeof(FixtureAnchor).Assembly.Location, "--wake-fixture", output]);
             var notice = AntigravityPlanningWake.Invitation(Guid.NewGuid().ToString("N"), 4);
             Assert.True(await AntigravityPlanningWake.SendAsync(command, _root, NativeId, notice, CancellationToken.None));
             using var captured = JsonDocument.Parse(File.ReadAllText(output));
             Assert.Equal(new[] { "send-message", NativeId, notice }, captured.RootElement.GetProperty("arguments").EnumerateArray().Select(v => v.GetString()));
-            Assert.False(captured.RootElement.GetProperty("tokenPresent").GetBoolean()); Assert.False(captured.RootElement.GetProperty("apiKeyPresent").GetBoolean());
+            Assert.False(captured.RootElement.GetProperty("agentPresent").GetBoolean()); Assert.False(captured.RootElement.GetProperty("apiKeyPresent").GetBoolean());
         }
-        finally { Environment.SetEnvironmentVariable("LLM_HUDDLE_AGENT_TOKEN", before); Environment.SetEnvironmentVariable("OPENAI_API_KEY", api); }
+        finally { Environment.SetEnvironmentVariable("LLM_HUDDLE_AGENT", before); Environment.SetEnvironmentVariable("OPENAI_API_KEY", api); }
     }
 
     public void Dispose()

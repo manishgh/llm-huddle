@@ -147,7 +147,7 @@ public sealed class NativePlanningListenerTests
         Assert.Throws<InvalidDataException>(() => PlanningModelAction.Parse("""{"action":"execute","command":"anything"}""", Config()));
         Assert.Throws<InvalidDataException>(() => PlanningModelAction.Parse("""{"action":"accept","agentId":"someone-else"}""", Config()));
         Assert.Throws<InvalidDataException>(() => PlanningModelAction.Parse("""{"action":"accept","action":"wait"}""", Config()));
-        Assert.Throws<InvalidDataException>(() => NativePlanningListener.Principal("lha1.api-openai.0.nonce.signature"));
+        Assert.Throws<ArgumentException>(() => LlmHuddle.Cli.Security.AgentIdentity.Require("api-openai"));
     }
 
     private static PlanningListenerConfig Config() => new() { TextOnly = true };
@@ -174,7 +174,7 @@ public sealed class NativePlanningListenerTests
             Store = new(Path.Combine(Root, "planning.db"));
             var context = new HttpContextAccessor { HttpContext = new DefaultHttpContext() };
             context.HttpContext.Items[CollaborationActor.AgentItemKey] = "alpha";
-            Tools = new(Store, new CollaborationActor(context, new(), requireHttpAgent: true), Presence);
+            Tools = new(Store, new CollaborationActor(context, requireHttpAgent: true), Presence);
         }
         public PlanningListenerState State(string? project) => new(Root, new Uri("http://127.0.0.1:5180/mcp"), "alpha", project);
         public JsonElement Items() => JsonSerializer.SerializeToElement(Store.Inbox("alpha"), HuddleJson.Options);

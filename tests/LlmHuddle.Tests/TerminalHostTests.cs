@@ -16,7 +16,7 @@ public sealed class TerminalHostTests : IAsyncLifetime
     private static string Request() => Guid.NewGuid().ToString("N");
     private TerminalHostClient Node(string? operatorKey = null, string provider = "fixture") => new(_workspace, TerminalHost.KeyFor(operatorKey ?? _operator),
         [new(provider, "Fixture", PtyManagedSessionManager.ResolveExecutable("dotnet")!, [typeof(FixtureAnchor).Assembly.Location])],
-        (host, agent) => new AgentLaunchCredentials(_operator).For(host, agent, TimeSpan.FromMinutes(1)));
+        (_, agent) => AgentIdentity.Environment(agent));
 
     private static async Task<string> Read(IManagedSessionManager node, string id, string expected)
     {
@@ -55,7 +55,7 @@ public sealed class TerminalHostTests : IAsyncLifetime
             await first.WriteInputAsync(Me, id, "remember BLUE\r", Request());
             await Read(first, id, "MEMORY=BLUE");
             await first.WriteInputAsync(Me, id, "whoami\r", Request());
-            Assert.Contains("SPEAKS_AS=terminal-one,terminal-one,terminal-one", await Read(first, id, "TURN=2"));
+            Assert.Contains("SPEAKS_AS=terminal-one", await Read(first, id, "TURN=2"));
         }
         await using (var second = Node(provider: "added-later"))
         {

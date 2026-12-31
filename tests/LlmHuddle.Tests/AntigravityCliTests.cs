@@ -102,7 +102,7 @@ public sealed class AntigravityCliTests : IDisposable
         Assert.Equal(["antigravity", "gemini"], state.Agents.Select(a => a.AgentId).Order());
         var antigravity = state.Agents.Single(a => a.AgentId == "antigravity");
         Assert.Equal(("Antigravity", "antigravity", installed ? "ready" : "waiting-for-host"), (antigravity.DisplayName, antigravity.Host, antigravity.Status));
-        if (!installed) Assert.Contains("agy", antigravity.Detail);
+        if (!installed) Assert.Contains("Antigravity is not installed", antigravity.Detail);
         Assert.Equal("ready", state.Agents.Single(a => a.AgentId == "gemini").Status);
         // The thread keeps saying it, also after the page is closed.
         var later = (await team.ReadAsync("p", default)).Agents.Single(a => a.AgentId == "antigravity");

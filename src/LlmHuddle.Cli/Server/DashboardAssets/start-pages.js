@@ -84,7 +84,7 @@ async function pairChatsPage(version){
 async function relatedProjectsPage(version){
   append(view,heading('Start','Connect two related repositories. One agent works in each, and they talk in one thread.'),startWays('#related-projects'));
   const hosts=await api('/native-project-hosts');if(version!==routeVersion)return;
-  const usable=START_AGENTS.filter(([host])=>hosts.items.some(h=>h.host===host&&h.available&&(host!=='antigravity'||h.cliInstalled)));
+  const usable=START_AGENTS.filter(([host])=>hosts.items.some(h=>h.host===host&&h.available));
   if(usable.length<2){view.append(node('p','This needs two installed agents, such as Codex and Claude.','help'));return}
   const options=startOptions(),name=hu.input('e.g. Shop'),place=hu.input('Folder for the copy',4096),message=node('textarea'),isAddress=v=>/^(https|ssh):\/\//i.test(v)||/^[\w.-]{2,}@[\w.-]+:\S+$/.test(v);let ownName=false;
   message.rows=4;message.maxLength=8000;message.placeholder='e.g. Add delivery times to the shop API and show them in the app.';place.value=projectsFolder;

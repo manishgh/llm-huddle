@@ -52,7 +52,7 @@ public sealed class PlanningOwnerHttpTests
             var presence = app.Services.GetRequiredService<LlmHuddle.Cli.McpTools.PlanningListenerPresence>();
             Task<McpClient> Open(string agent) => McpClient.CreateAsync(new HttpClientTransport(new() {
                 Endpoint = new Uri(origin, "/mcp"), AdditionalHeaders = new Dictionary<string, string> {
-                    ["Authorization"] = "Bearer " + CollaborationActor.IssueAgentToken(agent, ownerKey) } }));
+                    ["X-Huddle-Agent"] = agent } }));
             await using var codex = await Open("codex");
             await using var gemini = await Open("gemini");
             using (presence.Listen("codex"))

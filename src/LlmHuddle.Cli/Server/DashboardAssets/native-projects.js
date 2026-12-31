@@ -11,7 +11,7 @@ function nativeHostPresentation(host, capability) {
   const catalog = {
     antigravity: {
       vendor: 'Google',
-      tip: 'Google Antigravity Desktop (Neon / Carbon) or agy CLI — connects directly to this project folder.'
+      tip: 'Google Antigravity — works in this project folder.'
     },
     gemini: {
       vendor: 'Google',
@@ -319,7 +319,6 @@ async function newNativeProjectPage(version) {
     };
     retry.onclick=()=>setup(choice);
     append(row,headRow,modeWrap,threadLabel,state,retry);
-    if(host==='antigravity'&&capability.desktopInstalled&&!capability.cliInstalled)row.append(node('p',capability.detail,'help'));
     hostGrid.append(row);
   }
   const origBind=bind;

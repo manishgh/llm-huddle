@@ -79,7 +79,7 @@ internal sealed partial class ProjectTeam(NativeDestinationService native, Nativ
                 if (cli is not { Available: true })
                 {
                     failures[id] = new(id, agent.DisplayName, choice.Host, "waiting-for-host",
-                        choice.Host == "antigravity" ? AntigravityHostProjectAdapter.NeedsAgy : "Its command-line tool is not installed on this computer.");
+                        choice.Host == "antigravity" ? AntigravityApp.Missing : "Its command-line tool is not installed on this computer.");
                     if (choice.Host != "antigravity") continue;
                 }
                 Connect(project, id, choice.Host);
@@ -191,8 +191,8 @@ internal sealed partial class ProjectTeam(NativeDestinationService native, Nativ
         return await registry.UpsertAgentAsync(agent, ct);
     }
 
-    // Without its command, Antigravity can still take part through a sidecar.
-    private static string PlanningHost(string host) => host == "antigravity" && InstalledCliNativeAdapter.ResolveInstalled("agy") is not null ? "agy" : host;
+    // Without the app or its command, Antigravity can still take part through a sidecar that the owner set up.
+    private string PlanningHost(string host) => host == "antigravity" && native.Hosts().Any(h => h.Host == "agy" && h.Available) ? "agy" : host;
 
     internal static string StepId(string requestId, string step) =>
         new Guid(SHA256.HashData(Encoding.UTF8.GetBytes("team:" + requestId + ":" + step))[..16]).ToString("D");

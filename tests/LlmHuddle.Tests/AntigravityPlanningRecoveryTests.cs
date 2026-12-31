@@ -47,9 +47,9 @@ public sealed class AntigravityPlanningRecoveryTests
                 commandInvocationTimestampMs=receipt.UpdatedAtUtc.AddDays(-3).ToUnixTimeMilliseconds().ToString(),error="",payload=new {newConversation=new {
                     prompt=AntigravityPlanningRecovery.LegacyPrompt(project.ProjectId,plan.HuddleId,1),conversationId=native}}}));
             var output=Path.Combine(root,"native-argv.jsonl");
-            var runtime=new AntigravityPlanningWake.WakeRuntimeOptions(CollaborationActor.IssueAgentToken("carbon",key),data,
+            var runtime=new AntigravityPlanningWake.WakeRuntimeOptions(data,
                 new(PtyManagedSessionManager.ResolveExecutable("dotnet")!,[typeof(FixtureAnchor).Assembly.Location,"--antigravity-planning-fixture",output]));
-            run=AntigravityPlanningBridge.RunAsync(root,address,project.ProjectId,stop.Token,runtime);
+            run=AntigravityPlanningBridge.RunAsync(root,address,"carbon",project.ProjectId,stop.Token,runtime);
             async Task Until(Func<bool> condition){while(!condition())await Task.Delay(25,stop.Token);}
             await Until(()=>connections.Find(binding.ConnectionId)!.NativeId==native);
             Assert.False(File.Exists(output));

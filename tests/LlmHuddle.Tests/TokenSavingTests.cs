@@ -167,7 +167,7 @@ public sealed class TokenSavingTests : IDisposable
         var h = plans.Create("project", "Goal " + new string('g', 2000), ["astra", "opus"], Id(), leaderAgentId: "astra");
         var http = new DefaultHttpContext();
         http.Items[CollaborationActor.AgentItemKey] = "astra";
-        var tools = new PlanningHuddleTools(plans, new CollaborationActor(new HttpContextAccessor { HttpContext = http }, new WorkspaceConfig { ResolvedWorkspaceRoot = _root }), new PlanningListenerPresence());
+        var tools = new PlanningHuddleTools(plans, new CollaborationActor(new HttpContextAccessor { HttpContext = http }), new PlanningListenerPresence());
         JsonElement Json(string text) => JsonDocument.Parse(text).RootElement;
         PlannedRole[] roles = [new("astra", "Lead", "Build it"), new("opus", "Reviewer", "Check it")];
         var receipt = tools.Draft(h.HuddleId, 1, roles, Id());
@@ -229,19 +229,16 @@ public sealed class TokenSavingTests : IDisposable
             securityOptions: new("fixture-signing"));
         await app.StartAsync();
         var address = app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.Single();
-        var credentials = app.Services.GetRequiredService<AgentLaunchCredentials>();
-        async Task<string[]> Tools(string token, string query = "")
+        async Task<string[]> Tools(string agent, string query = "")
         {
-            await using var client = await McpClient.CreateAsync(new HttpClientTransport(new() { Endpoint = new(address + "/mcp" + query), AdditionalHeaders = new Dictionary<string, string> { ["Authorization"] = "Bearer " + token } }));
+            await using var client = await McpClient.CreateAsync(new HttpClientTransport(new() { Endpoint = new(address + "/mcp" + query), AdditionalHeaders = new Dictionary<string, string> { ["X-Huddle-Agent"] = agent } }));
             return (await client.ListToolsAsync()).Select(t => t.Name).Order().ToArray();
         }
-        string Token(AgentToolSet tools) => credentials.For("codex", "codex", AgentLaunchCredentials.Turn, tools)["LLM_HUDDLE_AGENT_TOKEN"];
-        Assert.Equal(["huddle_blackboard_get", "huddle_plan_read"], await Tools(Token(AgentToolSet.Chat)));
-        Assert.Equal(AgentToolPolicy.WorkTools.Order(), await Tools(Token(AgentToolSet.Work)));
-        var own = CollaborationActor.IssueAgentToken("codex", "fixture-signing");
-        var all = await Tools(own);
+        Assert.Equal(["huddle_blackboard_get", "huddle_plan_read"], await Tools(AgentIdentity.Value("codex", AgentToolSet.Chat)));
+        Assert.Equal(AgentToolPolicy.WorkTools.Order(), await Tools(AgentIdentity.Value("codex", AgentToolSet.Work)));
+        var all = await Tools("codex");
         Assert.Contains("huddle_collab_invite", all);
-        var threads = await Tools(own, "?tools=threads");
+        var threads = await Tools("codex", "?tools=threads");
         Assert.Contains("huddle_plan_draft", threads);
         Assert.DoesNotContain(threads, t => t.StartsWith("huddle_collab_") || t.StartsWith("huddle_chat_") || t == "huddle_plan_delivery");
 

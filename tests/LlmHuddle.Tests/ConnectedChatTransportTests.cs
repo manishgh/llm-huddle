@@ -49,12 +49,11 @@ public sealed class ConnectedChatTransportTests
         using var client = new HttpClient { BaseAddress=origin };
         using var owner = new HttpClient { BaseAddress=origin };
         owner.AsOwner();
-        var codex = CollaborationActor.IssueAgentToken("codex",ownerKey);
-        var carbon = CollaborationActor.IssueAgentToken("carbon",ownerKey);
+        const string codex = "codex", carbon = "carbon";
         var bridgeKey = RandomNumberGenerator.GetBytes(32);
-        ChatEndpointAdapter Bridge(string token) => new(node,token,"trusted/session",null,false,()=>bridgeKey);
-        Task<McpClient> Open(string token) => McpClient.CreateAsync(new HttpClientTransport(new() {
-            Endpoint=node,AdditionalHeaders=new Dictionary<string,string>{{"Authorization","Bearer "+token}} }));
+        ChatEndpointAdapter Bridge(string agent) => new(node,agent,"trusted/session",null,false,()=>bridgeKey);
+        Task<McpClient> Open(string agent) => McpClient.CreateAsync(new HttpClientTransport(new() {
+            Endpoint=node,AdditionalHeaders=new Dictionary<string,string>{{"X-Huddle-Agent",agent}} }));
         await using var first = await Open(codex);
         await using var second = await Open(carbon);
         var alpha = Bridge(codex);

@@ -1,4 +1,4 @@
-"""Owner grants for exact chat endpoints, separate from account-level agent tokens."""
+"""Owner grants for exact chat endpoints, separate from the agent names."""
 
 from contextvars import ContextVar
 import hashlib

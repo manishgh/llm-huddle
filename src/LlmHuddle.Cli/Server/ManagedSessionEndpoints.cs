@@ -96,8 +96,7 @@ internal static class TerminalAgent
         {
             if (request.ProjectId is null) throw new RemoteComputerException("Open this agent's terminal from its project.");
             var place = remote.Place(request.ProjectId, id)!;
-            var credentials = services.GetService<LlmHuddle.Cli.Security.AgentLaunchCredentials>()?.For(request.ProviderId, id, LlmHuddle.Cli.Security.AgentLaunchCredentials.Terminal);
-            var command = await remote.TerminalAsync(place, request.ProviderId, request.RequestId, credentials ?? new Dictionary<string, string>(), ct);
+            var command = await remote.TerminalAsync(place, request.ProviderId, request.RequestId, id, ct);
             return await manager.StartConnectionAsync(Environment.UserName, command, request.Name, request.RequestId, request.Columns, request.Rows, id, request.ProjectId, ct);
         }
         var agent = await ResolveAsync(services.GetRequiredService<AgentRegistry>(), request.ProviderId, request.AgentId, ct, remote);
@@ -105,7 +104,7 @@ internal static class TerminalAgent
             request.ProjectId, request.ProjectId is null ? null : services.GetService<NativeDestinationStore>()?.GetProjectWorkingFolder(request.ProjectId));
     }
 
-    /// <summary>Uses the requested agent, or the only registered agent of that CLI's family on this computer. Null leaves the terminal without a Huddle credential.</summary>
+    /// <summary>Uses the requested agent, or the only registered agent of that CLI's family on this computer. Null leaves the terminal without an agent.</summary>
     internal static async Task<string?> ResolveAsync(AgentRegistry agents, string providerId, string? requested, CancellationToken ct, RemoteComputers? remote = null)
     {
         ModelFamily? family = providerId switch

@@ -13,7 +13,7 @@ namespace LlmHuddle.Cli.Server;
 /// <summary>The node's side of <see cref="TerminalHost"/>. Starts that process with the first terminal and finds it again after a restart.
 /// While no such process exists, only the saved history is available, and this node reads it directly.</summary>
 internal sealed class TerminalHostClient(string workspace, string key, IReadOnlyList<ManagedCliProvider> providers,
-    Func<string, string, IReadOnlyDictionary<string, string>>? credentials = null) : IManagedSessionManager
+    Func<string, string, IReadOnlyDictionary<string, string>>? agentEnvironment = null) : IManagedSessionManager
 {
     private readonly SemaphoreSlim _gate = new(1, 1);
     private PtyManagedSessionManager? _history;
@@ -192,7 +192,7 @@ internal sealed class TerminalHostClient(string workspace, string key, IReadOnly
     {
         Owner(request.Owner);
         await HistoryAsync(true, ct);
-        return await AskAsync<ManagedSessionInfo>(request with { Credentials = request.AgentId is null ? null : credentials?.Invoke(host, request.AgentId).ToDictionary() }, ct);
+        return await AskAsync<ManagedSessionInfo>(request with { AgentEnvironment = request.AgentId is null ? null : agentEnvironment?.Invoke(host, request.AgentId).ToDictionary() }, ct);
     }
     public async Task<ManagedSessionOutput> ReadOutputAsync(string ownerUserId, string sessionId, long afterCursor = 0, int maxCharacters = 32768, CancellationToken ct = default) =>
         await HistoryAsync(false, ct) is { } history ? await history.ReadOutputAsync(ownerUserId, sessionId, afterCursor, maxCharacters, ct)

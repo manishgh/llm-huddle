@@ -4,7 +4,6 @@ import os
 from pathlib import Path
 import sqlite3
 
-from .security import Credentials
 from .storage import Storage
 
 
@@ -13,7 +12,6 @@ def main():
     sub = parser.add_subparsers(dest="command", required=True)
     for name in (
         "init",
-        "agent-token",
         "serve",
         "connect",
         "status",
@@ -43,9 +41,8 @@ def main():
             cmd.add_argument("--native-workspace")
             cmd.add_argument("--allow-new-chats", action="store_true")
             cmd.add_argument("--wake-on-approval", action="store_true")
-        if name == "agent-token":
-            cmd.add_argument("--agent", required=True)
-            cmd.add_argument("--out", type=Path)
+        if name in ("connect", "listen", "planning-bridge", "work-bridge", "wake-chat"):
+            cmd.add_argument("--agent", help="the agent that speaks, for example codex")
         if name == "connect":
             cmd.add_argument("--url", default="http://127.0.0.1:5180/mcp")
             group = cmd.add_mutually_exclusive_group()
@@ -88,11 +85,10 @@ def main():
     if args.command == "connect":
         from .connect import connect
 
-        connect(args.url, args.chat_meta_key, args.chat_env, args.dedicated_chat, args.antigravity_hook)
+        connect(args.url, args.agent, args.chat_meta_key, args.chat_env, args.dedicated_chat, args.antigravity_hook)
         return
     if args.command == "init":
         store = Storage(root)
-        Credentials(root)
         config = store.state / "config.json"
         if not config.exists():
             from shutil import copyfile
@@ -100,19 +96,11 @@ def main():
             copyfile(Path(__file__).with_name("default_config.json"), config)
         print(root / ".llm-huddle")
         return
-    credentials = Credentials(root)
     if args.command == "status":
         store = Storage(root)
         print(f"Workspace: {root}")
         for agent in store.agents():
             print(f"{agent['agentId']} [{agent['family']} / {agent['modelId']}]")
-    elif args.command == "agent-token":
-        token = credentials.issue(args.agent)
-        if args.out:
-            with os.fdopen(os.open(args.out, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as f:
-                f.write(token)
-        else:
-            print(token)
     else:
         from urllib.parse import urlsplit
         from ipaddress import ip_address
@@ -159,7 +147,7 @@ def main():
                     raise
                 parser.exit(1, "A Huddle server is already running in this workspace.\n")
             uvicorn.run(
-                create_app(root, credentials, args.port, bind, scheme),
+                create_app(root, args.port, bind, scheme),
                 host=str(ip),
                 port=args.port,
                 ssl_certfile=args.tls_cert,

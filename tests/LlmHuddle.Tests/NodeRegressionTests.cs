@@ -40,13 +40,13 @@ public sealed class NodeRegressionTests : IDisposable
     }
 
     [Fact]
-    public async Task RegistrationUsesTheCredentialIdentityAndTheNodeWorkspace()
+    public async Task RegistrationUsesTheAgentOfTheConnectionAndTheNodeWorkspace()
     {
         var config = new WorkspaceConfig { ResolvedWorkspaceRoot = _root };
         var http = new HttpContextAccessor { HttpContext = new DefaultHttpContext() };
         http.HttpContext.Items[CollaborationActor.AgentItemKey] = "codex";
         var registry = new AgentRegistry(Path.Combine(_root, "huddle.db"));
-        var tools = new AgentTools(registry, new CollaborationActor(http, config, requireHttpAgent: true), config);
+        var tools = new AgentTools(registry, new CollaborationActor(http, requireHttpAgent: true), config);
 
         await tools.RegisterAsync("codex", "gpt-5-codex");
         await Assert.ThrowsAsync<McpException>(() => tools.RegisterAsync("Claude", "impersonation", agentId: "claude"));

@@ -46,13 +46,12 @@ public sealed class AntigravityHookTransportTests
         await app.StartAsync();
         var origin = new Uri(app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.Single());
         var environment = StdioClientTransportOptions.GetDefaultEnvironmentVariables();
-        environment["LLM_HUDDLE_AGENT_TOKEN"] = CollaborationActor.IssueAgentToken("hook-host", ownerKey);
         environment["LLM_HUDDLE_HOOK_TICKET_ROOT"] = Path.Combine(root, "private-tickets");
         environment["LLM_HUDDLE_CHAT_ADAPTER_KEY_DIR"] = Path.Combine(root, "private-adapter");
         var (command, prefix) = CliCommand();
         await using var bridge = await McpClient.CreateAsync(new StdioClientTransport(new() {
             Name = "disposable-antigravity-hook-test", Command = command,
-            Arguments = [.. prefix, "connect", "--url", new Uri(origin, "/mcp").AbsoluteUri, "--antigravity-hook"],
+            Arguments = [.. prefix, "connect", "--agent", "hook-host", "--url", new Uri(origin, "/mcp").AbsoluteUri, "--antigravity-hook"],
             WorkingDirectory = workspace, InheritEnvironmentVariables = false, EnvironmentVariables = environment }));
         var original = Args(new { host = "Antigravity", title = "Identical synthetic title", projectHint = "Disposable hook test" });
         var firstConversation = Guid.NewGuid().ToString("D");

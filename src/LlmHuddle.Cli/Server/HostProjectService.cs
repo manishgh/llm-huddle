@@ -115,11 +115,8 @@ internal sealed class FolderHostProjectAdapter(string host,string label,string c
     }
     public Task<NativeHostProjectResult> CreateNativeAsync(HostProjectBinding binding,string displayName,CancellationToken ct)=>throw new InvalidOperationException("This host supports a folder-backed CLI project context, not automatic desktop project creation.");
 }
-internal sealed class AntigravityHostProjectAdapter(IManagedSessionManager sessions, bool? installedOverride=null, AgentRegistry? agents=null, RemoteComputers? computers=null):IHostProjectAdapter
+internal sealed class AntigravityHostProjectAdapter(IManagedSessionManager sessions, bool? installedOverride=null, AgentRegistry? agents=null, RemoteComputers? computers=null, AntigravityApp? app=null):IHostProjectAdapter
 {
-    internal const string NeedsAgy = "Antigravity's command-line tool (agy) is not installed on this computer. Huddle needs it to create a project and chat there and to get answers. " +
-        "Install it from antigravity.google/docs/cli/install, run agy once to sign in, then restart Huddle.";
-
     /// <summary>The Antigravity project for a new chat. A project that is being created right now gets a moment to appear.</summary>
     internal static async Task<string?> ProjectForChatAsync(HostProjectStore projects, string project, string workspace, CancellationToken ct)
     {
@@ -141,14 +138,21 @@ internal sealed class AntigravityHostProjectAdapter(IManagedSessionManager sessi
             var agyCli = installedOverride ?? (PtyManagedSessionManager.ResolveExecutable("agy") is not null || LocalHostDiscovery.HasCli("agy"));
             var desktop = installedOverride ?? LocalHostDiscovery.HasDesktop("antigravity");
             var available = desktop || agyCli;
-            return new("antigravity","Antigravity",available,agyCli,true,
-                desktop && !agyCli ? NeedsAgy : available ? "Connect Antigravity to this project folder." : "Connect Antigravity via MCP or install Antigravity.",
+            var connected = app?.Installed == true;
+            return new("antigravity","Antigravity",available,agyCli||connected,true,
+                desktop && !agyCli && !connected ? AntigravityApp.Missing : available ? "Works in this project folder." : "Install Antigravity.",
                 "Create project and chat",Vendor:"Google",DesktopInstalled:desktop,CliInstalled:agyCli,
                 SurfaceSummary:LocalHostDiscovery.SurfaceLabel(desktop,agyCli));
         }
     }
     public async Task<NativeHostProjectResult> CreateNativeAsync(HostProjectBinding binding,string displayName,CancellationToken ct)
     {
+        if(app?.Installed==true)
+        {
+            app.AddProject(binding.ProjectId,binding.WorkspacePath);
+            return binding.Kind=="existing"?new("confirmed","Antigravity chat linked.",DefaultThreadId:binding.SelectedThreadId):
+                new("opened","Antigravity adds the project by itself. Its chat appears with your first message.");
+        }
         var name="Antigravity project · "+displayName;if(name.Length>100)name=name[..100];
         var existing = binding.Kind == "existing";
         var purpose = existing ? NativeManagedLaunch.AntigravityChatResume : NativeManagedLaunch.AntigravityProjectNew;

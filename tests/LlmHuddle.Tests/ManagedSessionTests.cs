@@ -84,7 +84,7 @@ public sealed class ManagedSessionTests : IDisposable
     [Fact]
     public async Task ChildEnvironmentDropsNodeApiAndStartupSecretsAndAuditContainsNoTranscript()
     {
-        var keys = new[] { "LLM_HUDDLE_AGENT_TOKEN", "LLM_HUDDLE_API_KEY", "ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY", "BASH_ENV", "ENV", "NODE_OPTIONS", "MANAGED_TEST_SECRET" };
+        var keys = new[] { "LLM_HUDDLE_AGENT", "LLM_HUDDLE_API_KEY", "ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY", "BASH_ENV", "ENV", "NODE_OPTIONS", "MANAGED_TEST_SECRET" };
         var previous = keys.ToDictionary(key => key, Environment.GetEnvironmentVariable);
         try
         {
@@ -104,12 +104,11 @@ public sealed class ManagedSessionTests : IDisposable
     }
 
     [Fact]
-    public async Task ATerminalReceivesOnlyTheCredentialOfItsOwnAgent()
+    public async Task ATerminalIsToldOnlyItsOwnAgent()
     {
-        var issued = new LlmHuddle.Cli.Security.AgentLaunchCredentials(new string('k', 64));
         await using var manager = new PtyManagedSessionManager(_workspace, "owner",
             [new("fixture", "Fixture", PtyManagedSessionManager.ResolveExecutable("dotnet")!, [typeof(FixtureAnchor).Assembly.Location])], 3,
-            credentials: (host, agent) => issued.For(host, agent, TimeSpan.FromMinutes(1)));
+            agentEnvironment: (_, agent) => LlmHuddle.Cli.Security.AgentIdentity.Environment(agent));
         async Task<string> Ask(ManagedSessionInfo session)
         {
             await WaitFor(manager, session.SessionId, "READY");
@@ -119,13 +118,10 @@ public sealed class ManagedSessionTests : IDisposable
         var launch = Request();
         var one = await manager.StartAsync("owner", "fixture", "One", launch, agentId: "terminal-one");
         Assert.Equal("terminal-one", one.AgentId);
-        Assert.Contains("SPEAKS_AS=terminal-one,terminal-one,terminal-one", await Ask(one));
+        Assert.Contains("SPEAKS_AS=terminal-one", await Ask(one));
         Assert.Equal(one.SessionId, (await manager.StartAsync("owner", "fixture", "One", launch, agentId: "terminal-one")).SessionId);
         await Assert.ThrowsAsync<InvalidOperationException>(() => manager.StartAsync("owner", "fixture", "One", launch, agentId: "someone-else"));
-        Assert.Contains("SPEAKS_AS=nobody,nobody,nobody", await Ask(await manager.StartAsync("owner", "fixture", "Two", Request())));
-        // The node's own key signs credentials and must stay in the node.
-        foreach (var file in Directory.GetFiles(Path.Combine(_workspace, ".llm-huddle")))
-            Assert.DoesNotContain("lha1.", System.Text.Encoding.Latin1.GetString(File.ReadAllBytes(file)));
+        Assert.Contains("SPEAKS_AS=nobody", await Ask(await manager.StartAsync("owner", "fixture", "Two", Request())));
     }
 
     [Fact]

@@ -175,8 +175,7 @@ def known_chats(host, workspace, required=None):
 
 
 class Deliveries:
-    def __init__(self, store, plans, credentials=None):
-        self.credentials = credentials
+    def __init__(self, store, plans):
         self.store = store
         self.plans = plans
         self.running = set()
@@ -188,8 +187,7 @@ class Deliveries:
             ensure_followup_table(db)
 
     def _env(self, host, agent):
-        # A handoff turn may run for 15 minutes, so its credential ends soon after.
-        return environment() | (self.credentials.launch_env(host, agent, 1200) if self.credentials else {})
+        return environment() | {"LLM_HUDDLE_AGENT": agent}
 
     def registered(self, agent, host):
         return host in FAMILY and any(

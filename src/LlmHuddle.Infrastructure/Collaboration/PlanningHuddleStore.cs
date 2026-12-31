@@ -49,7 +49,7 @@ public sealed record PlannedRole(string AgentId, string Role, string Contributio
 public sealed record PlanningHuddleConversation(PlanningHuddle Huddle, IReadOnlyList<PlanningHuddleEvent> Events);
 
 /// <summary>Goal-first planning among 2–8 authenticated agent identities. The host verifies participant IDs
-/// before owner creation and binds every agentId argument to its authenticated credential; labels are not identity.
+/// before owner creation and binds every agentId argument to the agent of the connection; labels are not identity.
 /// Owner operations require human authentication at the host boundary. No invitations launch work or copy native history.
 /// Every plan edit, acceptance, approval and transcript append is serialized in a SQLite immediate transaction.</summary>
 public sealed partial class PlanningHuddleStore

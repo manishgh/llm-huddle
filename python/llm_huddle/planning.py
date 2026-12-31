@@ -8,7 +8,10 @@ from uuid import uuid4
 
 from .storage import OWNER, Conflict, bounded, compact, fingerprint, now
 
+# Automatic turns one agent may take on peer messages before the owner speaks again.
+AUTOMATIC_TURN_LIMIT = 6
 WORKSPACE_MODES = ("auto", "worktree", "shared-leases", "sequential")
+NEGOTIATING = ("Planning", "ChangesRequested")
 WORK_THREAD_KINDS = (
     "work.approved",
     "work.progress",
@@ -260,6 +263,110 @@ def addressed_to(events, agent):
         yield e
 
 
+def mentions_of(e):
+    try:
+        data = json.loads(e.get("dataJson") or "{}")
+    except ValueError:
+        return []
+    return (data.get("mentions") if isinstance(data, dict) else None) or []
+
+
+def from_plan(e):
+    """True for an event in a chat thread that belongs to one of its plans."""
+    return "planId" in (e.get("dataJson") or "") and "planId" in json.loads(e["dataJson"])
+
+
+def wrote(e, agent):
+    return e["actorKind"] == "Agent" and e["actorId"] == agent
+
+
+def chat_message(e):
+    return e["kind"] in ("owner.message", "planning.discussion", "work.native_reply", "plan.started") and bool(
+        e.get("message")
+    )
+
+
+def chat_target(conversation, agent, claimed):
+    h = conversation["huddle"]
+    if not is_chat(h) or h["state"] != "Open" or all(p["agentId"] != agent for p in h["participants"]):
+        return None
+    return next(
+        (
+            e
+            for e in reversed(conversation["events"])
+            if e["sequence"] > claimed and chat_message(e) and not wrote(e, agent) and agent in mentions_of(e)
+        ),
+        None,
+    )
+
+
+def chat_turn_held(conversation, agent, claimed):
+    """True when a peer's message waits because the agent reached its limit of automatic turns."""
+    target = chat_target(conversation, agent, claimed)
+    if not target:
+        return False
+    spoke = max((e["sequence"] for e in conversation["events"] if e["actorKind"] == "Owner"), default=0)
+    replies = sum(
+        wrote(e, agent) and e["kind"] == "work.native_reply" and not from_plan(e) and e["sequence"] > spoke
+        for e in conversation["events"]
+    )
+    return target["sequence"] > spoke and replies > AUTOMATIC_TURN_LIMIT
+
+
+def next_chat_turn(conversation, agent, claimed, read):
+    """What one agent has not read yet. A failed turn's messages are sent again with the next one."""
+    target = chat_target(conversation, agent, claimed)
+    if not target or chat_turn_held(conversation, agent, claimed):
+        return None
+    events = conversation["events"]
+    return dict(
+        target=target["sequence"],
+        through=events[-1]["sequence"],
+        messages=[
+            e
+            for e in events
+            if e["sequence"] > read and chat_message(e) and (not wrote(e, agent) or from_plan(e))
+        ],
+    )
+
+
+def chat_agents(agents):
+    if not isinstance(agents, list) or any(not isinstance(a, str) or not a.strip() for a in agents):
+        raise ValueError("Choose between one and eight installed agents.")
+    agents = sorted({a.strip().lower() for a in agents})
+    if not 1 <= len(agents) <= 8 or any(a.startswith("api-") for a in agents):
+        raise ValueError("Choose between one and eight installed agents.")
+    return agents
+
+
+def newcomer(agent):
+    return dict(agentId=agent, discussionCount=0, proposalCount=0)
+
+
+def visible_ids(db, project=None):
+    """A plan is in Trash together with its thread."""
+    return [
+        r[0]
+        for r in db.execute(
+            """SELECT huddle_id FROM visible_huddles WHERE (?1 IS NULL OR project_id=?1)
+            AND (json_extract(payload_json,'$.parentId') IS NULL
+                 OR json_extract(payload_json,'$.parentId') IN (SELECT huddle_id FROM visible_huddles))""",
+            (project,),
+        )
+    ]
+
+
+def plan_ids(db, project, thread):
+    return [
+        r[0]
+        for r in db.execute(
+            """SELECT huddle_id FROM visible_huddles WHERE project_id=? AND json_extract(payload_json,'$.parentId')=?
+            ORDER BY json_extract(payload_json,'$.createdAtUtc')""",
+            (project, thread),
+        )
+    ]
+
+
 def snapshot(h):
     fields = ("agentId", "role", "contribution")
     terms = dict(
@@ -318,6 +425,11 @@ def lookup(db, hid):
     if not row:
         raise LookupError("Huddle unavailable.")
     h = json.loads(row[0])
+    if (
+        h.get("parentId")
+        and not db.execute("SELECT 1 FROM visible_huddles WHERE huddle_id=?", (h["parentId"],)).fetchone()
+    ):
+        raise LookupError("Huddle unavailable.")
     h.setdefault("leaderAgentId", None)
     h.setdefault("workspaceMode", "auto")
     h.setdefault("pathLeases", None)
@@ -387,14 +499,9 @@ class Plans:
                 mutated = True
             else:
                 ids = (
-                    [thread]
+                    [thread, *plan_ids(db, project, thread)]
                     if thread
-                    else [
-                        r[0]
-                        for r in db.execute(
-                            "SELECT huddle_id FROM visible_huddles WHERE project_id=?", (project,)
-                        )
-                    ]
+                    else visible_ids(db, project)
                 )
                 title = record["name"]
                 for hid in ids:
@@ -403,7 +510,7 @@ class Plans:
                         raise LookupError("Huddle unavailable.")
                     h["state"] = "Stopped"
                     append(db, h, "Owner", OWNER, "huddle.stopped", "Moved to Trash.")
-                    if thread:
+                    if thread == hid:
                         title = h.get("title") or h["goal"]
                 db.execute(
                     "INSERT OR REPLACE INTO workspace_trash VALUES(?,?,?,?,?,1)",
@@ -450,12 +557,13 @@ class Plans:
         leader=None,
         workspace_mode=None,
         path_leases=None,
+        parent=None,
     ):
         bounded(goal, 20000)
         if not isinstance(agents, list) or any(not isinstance(a, str) or not a.strip() for a in agents):
             raise ValueError("Select between two and eight distinct agents.")
         agents = [a.strip().lower() for a in agents]
-        if not 2 <= len(agents) <= 8 or len(set(agents)) != len(agents):
+        if not (1 if parent else 2) <= len(agents) <= 8 or len(set(agents)) != len(agents):
             raise ValueError("Select between two and eight distinct agents.")
         if type(manual) != bool or type(budget) not in (int, float):
             raise ValueError("Invalid manual approval flag or budget.")
@@ -512,14 +620,35 @@ class Plans:
             terms["pathLeases"] = leases
         if manual:
             terms = dict(creation=terms, requireManualApproval=True)
+        if parent:
+            terms = dict(creation=terms, parentId=parent)
 
         def create(db):
             if db.execute(
                 "SELECT 1 FROM workspace_trash WHERE project=? AND thread='' AND active=1", (project,)
             ).fetchone():
                 raise Conflict("Project is in the trash.")
-            existing = [lookup(db, r[0]) for r in db.execute("SELECT huddle_id FROM visible_huddles")]
-            if sum(h["state"] in ("Planning", "ChangesRequested", "Approved") for h in existing) >= 128:
+            existing = [lookup(db, i) for i in visible_ids(db)]
+            thread = next((h for h in existing if h["huddleId"] == parent), None)
+            if parent:
+                if not thread or thread["projectId"] != project:
+                    raise LookupError("Thread not found.")
+                if not is_chat(thread) or thread["state"] != "Open":
+                    raise Conflict("Make the plan in an open chat thread.")
+                if not set(agents) <= {p["agentId"] for p in thread["participants"]}:
+                    raise ValueError("Choose agents of this thread.")
+                if any(h.get("parentId") == parent and h["state"] in NEGOTIATING for h in existing):
+                    raise Conflict(
+                        "This thread already has an open plan. Approve it, change it or drop it first."
+                    )
+            # A thread collects many finished plans, so only the open ones count.
+            if (
+                sum(
+                    h["state"] in NEGOTIATING or h["state"] == "Approved" and not h.get("parentId")
+                    for h in existing
+                )
+                >= 128
+            ):
                 raise Conflict("Active huddle limit reached.")
             ts = now()
             h = dict(
@@ -528,7 +657,7 @@ class Plans:
                 goal=goal,
                 revision=1,
                 state="Planning",
-                participants=[dict(agentId=a, discussionCount=0, proposalCount=0) for a in agents],
+                participants=[newcomer(a) for a in agents],
                 createdAtUtc=ts,
                 updatedAtUtc=ts,
                 planningExpiresAtUtc=now(24),
@@ -540,6 +669,8 @@ class Plans:
                 workspaceMode=mode,
                 pathLeases=leases,
             )
+            if parent:
+                h["parentId"] = parent
             append(
                 db,
                 h,
@@ -548,17 +679,175 @@ class Plans:
                 "huddle.created",
                 data=snapshot(h),
             )
+            if thread:
+                append(
+                    db,
+                    thread,
+                    "Agent" if initiator else "Owner",
+                    initiator or OWNER,
+                    "plan.started",
+                    goal,
+                    dict(planId=h["huddleId"]),
+                )
             return h
 
         return self.change("agent.create" if initiator else "owner.create", request, terms, create)
 
+    def insert_chat(self, db, project, title, agents, is_default):
+        if db.execute(
+            "SELECT 1 FROM workspace_trash WHERE project=? AND thread='' AND active=1", (project,)
+        ).fetchone():
+            raise Conflict("Project is in the trash.")
+        ts = now()
+        h = dict(
+            huddleId=uuid4().hex,
+            projectId=project,
+            goal=title,
+            revision=1,
+            state="Open",
+            participants=[newcomer(a) for a in agents],
+            createdAtUtc=ts,
+            updatedAtUtc=ts,
+            planningExpiresAtUtc=ts,
+            planningBudgetUsd=0,
+            modelProfiles={},
+            requiresFreshApproval=False,
+            title=title,
+            requireManualApproval=False,
+            kind="chat",
+        )
+        if is_default:
+            h["isDefault"] = True
+        append(db, h, "Owner", OWNER, "huddle.created", data=dict(kind="chat", title=title, agents=agents))
+        return h
+
+    def create_chat(self, project, title, agents, request):
+        bounded(title, 120)
+        agents = chat_agents(agents)
+        return self.change(
+            "owner.create_chat",
+            request,
+            dict(projectId=project, title=title, agents=agents),
+            lambda db: self.insert_chat(db, project, title.strip(), agents, False),
+        )
+
+    def default_thread(self, project):
+        """The project's "General" thread."""
+        with self.store.transaction("planning") as db:
+            row = db.execute(
+                """SELECT payload_json FROM visible_huddles WHERE project_id=? AND json_extract(payload_json,'$.isDefault')=1
+                AND json_extract(payload_json,'$.state')='Open' ORDER BY json_extract(payload_json,'$.createdAtUtc') LIMIT 1""",
+                (project,),
+            ).fetchone()
+            return json.loads(row[0]) if row else None
+
+    def ensure_default_thread(self, project, agents):
+        h = self.default_thread(project)
+        if not h:
+            with self.store.transaction("planning") as db:
+                h = self.insert_chat(db, project, "General", chat_agents(agents), True)
+            self.signal.pulse()
+        return h
+
+    def set_chat_participants(self, project, hid, agents, request):
+        agents = chat_agents(agents)
+
+        def apply(db):
+            h = lookup(db, hid)
+            if h["projectId"] != project:
+                raise LookupError("Thread not found.")
+            if not is_chat(h) or h["state"] != "Open":
+                raise Conflict("Only an open chat thread can change its participants.")
+            known = {p["agentId"]: p for p in h["participants"]}
+            h["participants"] = [known.get(a) or newcomer(a) for a in agents]
+            append(db, h, "Owner", OWNER, "chat.participants_changed", data=dict(agents=agents))
+            return h
+
+        return self.change(
+            "owner.chat_participants", request, dict(projectId=project, huddleId=hid, agents=agents), apply
+        )
+
+    def plans_of(self, project, thread):
+        """The plans of a chat thread, oldest first."""
+        with self.store.transaction("planning") as db:
+            ids = plan_ids(db, project, thread)
+        return [self.conversation(i, project) for i in ids]
+
+    def hold(self, project, hid, request):
+        """The plan waits for the owner, even when the project approves plans automatically."""
+
+        def apply(db):
+            h = lookup(db, hid)
+            if h["projectId"] != project:
+                raise LookupError("Huddle unavailable.")
+            if not h.get("requireManualApproval") and h["state"] in NEGOTIATING:
+                h.update(requireManualApproval=True, updatedAtUtc=now())
+                db.execute("UPDATE planning_huddles SET payload_json=? WHERE huddle_id=?", (compact(h), hid))
+            return h
+
+        return self.change("plan.hold", request, dict(projectId=project, huddleId=hid), apply)
+
+    def studio(self, projects):
+        """One snapshot of all threads and plans, without loading every transcript into the dashboard."""
+        threads, plans = [], []
+        for h in self.list():
+            if h["projectId"] not in projects:
+                continue
+            questions = {}
+            if h["workAuthorized"]:
+                with self.store.transaction("planning") as db:
+                    rows = db.execute(
+                        """SELECT payload_json FROM planning_huddle_events WHERE huddle_id=? AND json_extract(payload_json,'$.kind')
+                        IN ('work.checkpoint_requested','work.checkpoint_resolved') ORDER BY sequence""",
+                        (h["huddleId"],),
+                    ).fetchall()
+                for e in (json.loads(r[0]) for r in rows):
+                    if e["revision"] == h["revision"] and e["kind"] == "work.checkpoint_requested":
+                        questions[e["eventId"]] = e
+                    elif e["revision"] == h["revision"]:
+                        questions.pop(json.loads(e["dataJson"])["checkpointEventId"], None)
+            name = (h.get("title") or "").strip() or h["goal"].split("\n")[0]
+            parent, negotiating = h.get("parentId"), h["state"] in NEGOTIATING
+            item = dict(
+                projectId=h["projectId"],
+                huddleId=h["huddleId"],
+                name=name if len(name) <= 120 else name[:120] + "…",
+                revision=h["revision"],
+                updatedAtUtc=h["updatedAtUtc"],
+                state=h["state"],
+                needsApproval=h["allAccepted"] and negotiating,
+                questions=list(questions.values()),
+                kind=h.get("kind"),
+                isDefault=h.get("isDefault", False),
+                lastEventSequence=h.get("lastEventSequence", 0),
+                agentIds=[p["agentId"] for p in h["participants"]],
+                parentId=parent,
+                plan=dict(huddleId=h["huddleId"], state=h["state"], allAccepted=h["allAccepted"]) if parent else None,
+                created=h["createdAtUtc"],
+            )
+            (plans if parent else threads).append(item)
+        plans.sort(key=lambda p: p["created"])
+        for t in threads:
+            own = [p for p in plans if p["parentId"] == t["huddleId"]]
+            if own:
+                # A thread shows what its plans need from the owner.
+                t.update(
+                    plan=own[-1]["plan"],
+                    needsApproval=t["needsApproval"] or any(p["needsApproval"] for p in own),
+                    questions=t["questions"] + [q for p in own for q in p["questions"]],
+                    lastEventSequence=max(t["lastEventSequence"], *(p["lastEventSequence"] for p in own)),
+                    updatedAtUtc=max(t["updatedAtUtc"], *(p["updatedAtUtc"] for p in own)),
+                )
+        for item in threads + plans:
+            del item["created"]
+        return dict(
+            threads=sorted(threads, key=lambda t: t["updatedAtUtc"], reverse=True),
+            plans=sorted(plans, key=lambda t: t["updatedAtUtc"], reverse=True),
+        )
+
     def list(self, project=None, agent=None):
         with self.store.transaction("planning") as db:
-            rows = db.execute(
-                "SELECT huddle_id FROM visible_huddles WHERE (? IS NULL OR project_id=?)",
-                (project, project),
-            )
-            items = [lookup(db, r[0]) for r in rows]
+            items = [lookup(db, i) for i in visible_ids(db, project)]
             return sorted(
                 (
                     h
@@ -817,7 +1106,7 @@ class Plans:
             data = message = None
             if (
                 operation
-                in ("agent.propose_role", "agent.suggest_role", "agent.review", "agent.checkpoint")
+                in ("agent.propose_role", "agent.draft_plan", "agent.suggest_role", "agent.review", "agent.checkpoint")
                 or operation.startswith("agent.discuss")
             ):
                 if not p["remainingContributions"] and not is_chat(h):
@@ -832,6 +1121,27 @@ class Plans:
                     proposalCount=p["proposalCount"] + 1,
                 )
                 kind, data = "plan.role_proposed", snapshot(h)
+            elif operation == "agent.draft_plan":
+                if h.get("leaderAgentId") != identity:
+                    raise Conflict("Only the leader drafts the plan for everyone.")
+                planned, people = terms["roles"], {a["agentId"]: a for a in h["participants"]}
+                if (
+                    not isinstance(planned, list)
+                    or len({r["agentId"] for r in planned}) != len(planned)
+                    or any(r["agentId"] not in people for r in planned)
+                ):
+                    raise ValueError("Give one role per participant.")
+                missing = {a for a, own in people.items() if a == identity or not own.get("role")}
+                if missing - {r["agentId"] for r in planned}:
+                    raise ValueError("Include your own role and one for each participant without a role.")
+                revise(h)
+                for r in planned:
+                    if r["agentId"] == identity or not people[r["agentId"]].get("role"):
+                        people[r["agentId"]].update(
+                            role=bounded(r["role"], 256), contribution=bounded(r["contribution"], 8000)
+                        )
+                p.update(acceptedRevision=h["revision"], proposalCount=p["proposalCount"] + 1)
+                kind, message, data = "plan.role_proposed", "Drafted the plan for everyone.", snapshot(h)
             elif operation == "agent.suggest_role":
                 peer = terms["peerAgentId"]
                 if peer == identity or not any(a["agentId"] == peer for a in h["participants"]):

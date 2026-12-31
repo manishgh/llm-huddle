@@ -8,7 +8,7 @@ from uuid import UUID
 
 from starlette.applications import Starlette
 from starlette.requests import Request
-from starlette.responses import FileResponse, JSONResponse
+from starlette.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from starlette.routing import Route, Mount
 from starlette.staticfiles import StaticFiles
 
@@ -21,12 +21,15 @@ from .collaboration_tools import collaboration_tools
 from .delivery import Deliveries, known_chats
 from .access import defaults, get_policy, materialize, policy_json
 from .antigravity import host_info, presence
+from .linking import SessionLinks, existing_sessions
 from .native import NativeProjects, executable, folder, public
 from .planning import Plans, ensure_planning_calls, work_thread
 from .security import agent_name
 from .sessions import Sessions, view
+from .team import Team
+from .usage import thread_usage
 from . import worktrees
-from .storage import Conflict, OWNER, Storage, bounded
+from .storage import Conflict, OWNER, Storage, bounded, compact
 
 
 def error(message, status):
@@ -88,11 +91,14 @@ def create_app(workspace, port, bind="127.0.0.1", scheme="http"):
     store = Storage(workspace)
     plans = Plans(store)
     models = ModelPlanning(store, plans)
-    connections = Connections(store, plans)
     wakes = WakeReceipts(store)
     sessions = Sessions(store)
     native = NativeProjects(store, sessions)
-    deliveries = Deliveries(store, plans)
+    deliveries = Deliveries(store, plans, native)
+    context, activity = deliveries.context, deliveries.log
+    connections = Connections(store, plans, context, activity)
+    team = Team(store, plans, deliveries, connections, native)
+    links = SessionLinks(team)
     listeners = Counter()
     mcp = build_mcp(store, plans, wakes, listeners, hosts, scheme)
     chats = Chats(store)
@@ -182,6 +188,20 @@ def create_app(workspace, port, bind="127.0.0.1", scheme="http"):
         path = req.path_params["route"].split("/")
         get = req.method == "GET"
         post = req.method == "POST"
+        if get and path == ["studio"]:
+            owned = [p for p in store.projects() if p["requestedByUserId"] == OWNER]
+            return dict(
+                projects=[dict(projectId=p["projectId"], name=p["name"]) for p in owned],
+                **plans.studio({p["projectId"] for p in owned}),
+                plugins=[],
+            )
+        if get and path == ["live"]:
+            return live(req)
+        if get and path == ["existing-sessions"]:
+            return dict(items=await asyncio.to_thread(existing_sessions))
+        if post and path == ["start-project"]:
+            # A closed page must not leave half a project.
+            return await asyncio.shield(asyncio.create_task(team.start_project(await json_body(req))))
         if get and path == ["trash"]:
             return plans.trash()
         if post and path[0] == "trash" and len(path) in (3, 4) and path[1] in ("move", "restore"):
@@ -271,7 +291,7 @@ def create_app(workspace, port, bind="127.0.0.1", scheme="http"):
             if path[2:] == ["decision"] and post:
                 return collaboration.decide(path[1], await json_body(req))
         if get and path == ["status"]:
-            return dict(operatorUserId=OWNER)
+            return dict(studio=True, operatorUserId=OWNER, projectsFolder=str(store.workspace.parent))
         if get and path == ["native-project-hosts"]:
             return dict(items=native.capabilities())
         if get and path == ["native-hosts"]:
@@ -514,6 +534,45 @@ def create_app(workspace, port, bind="127.0.0.1", scheme="http"):
                     nativeId=selected,
                     status="terminal-started" if result["state"] == "Running" else "terminal-recorded",
                 )
+        if path[2:] == ["team"]:
+            if get:
+                return team.read(project)
+            if post:
+                return team.set_up(project, await json_body(req))
+        if path[2:] == ["work-mode"]:
+            if get:
+                return team.work_mode(project)
+            if req.method == "PUT":
+                return team.set_work_mode(project, await json_body(req))
+        if path[2:] == ["sessions"] and post:
+            return await asyncio.to_thread(links.link, project, await json_body(req))
+        if path[2:3] == ["chats"]:
+            b = await json_body(req)
+            if len(path) == 3 and post:
+                return plans.create_chat(project, b["title"], team.register_installed(b["agentIds"]), b["requestId"])
+            if path[4:] == ["participants"] and req.method == "PUT":
+                return plans.set_chat_participants(project, path[3], team.register_installed(b["agentIds"]), b["requestId"])
+            if path[4:] == ["plans"] and post:
+                return team.start_plan(project, path[3], b)
+            if len(path) == 7 and path[4] == "plans" and path[6] == "approve" and post:
+                return team.approve_plan(project, path[5], b)
+        if path[2:] == ["context"] and get:
+            return context.describe(project)
+        if path[2:3] in (["brief"], ["roles"], ["links"]):
+            b = await json_body(req) if req.method != "DELETE" else {}
+            if path[2:] == ["brief"] and req.method == "PUT":
+                context.save_brief(project, b.get("text"), OWNER, b.get("expectedVersion"))
+            elif path[2:] == ["brief", "notes"] and post:
+                context.add_note(project, b.get("text"), OWNER)
+            elif path[2:4] == ["brief", "proposals"] and len(path) == 5 and post:
+                context.decide(project, path[4], b.get("keep"))
+            elif path[2:] == ["roles"] and req.method == "PUT":
+                context.set_roles(project, b.get("mode"), b.get("roles"))
+            elif path[2] == "links" and len(path) == 4 and req.method in ("PUT", "DELETE"):
+                context.link(project, store.project(path[3])["projectId"], req.method == "PUT")
+            else:
+                raise LookupError("Unknown project endpoint.")
+            return context.describe(project)
         if path[2:] == ["planning-connections"] and get:
             return dict(items=connections.list(project))
         if path[2:3] == ["planning-connections"] and len(path) == 4 and req.method == "PUT":
@@ -700,6 +759,8 @@ def create_app(workspace, port, bind="127.0.0.1", scheme="http"):
                 sessionId=session["sessionId"],
                 invitationText=f"Read planning huddle {hid} with huddle_plan_read, propose your role and accept the agreed revision. Wait for owner approval before starting work.",
             )
+        if path[4:] == ["usage"] and get:
+            return thread_usage(store, plans, project, hid)
         if path[4:] == ["deliveries"] and get:
             return dict(items=deliveries.list(project, hid, history=True))
         if path[4:] == ["destinations"] and get:
@@ -796,6 +857,7 @@ def create_app(workspace, port, bind="127.0.0.1", scheme="http"):
             )
             return dict(
                 **conv,
+                plans=team.describe_plans(conv["huddle"]),
                 blackboard=blackboard,
                 telemetry=telemetry,
                 budget=budget,
@@ -847,9 +909,49 @@ def create_app(workspace, port, bind="127.0.0.1", scheme="http"):
             return plans.act("owner." + op, b["requestId"], terms)
         raise LookupError("Unknown huddle endpoint.")
 
+    def live(req):
+        """Steps of agents and terminal output, one JSON object per line, for as long as the page listens."""
+        project, hid = req.query_params.get("projectId"), req.query_params.get("huddleId")
+        cursors = {}
+        for item in filter(None, req.query_params.get("terminals", "").split(",")):
+            id, _, cursor = item.rpartition(":")
+            if not id or not cursor.isdigit() or len(cursors) >= 32:
+                raise ValueError("Name each terminal as ID:CURSOR.")
+            cursors[id] = int(cursor)
+        if hid:
+            plans.conversation(hid, project)
+
+        async def lines():
+            yield compact(dict(type="start")) + "\n"
+            version, quiet = 0, 0
+            while not deliveries.closing:
+                found = []
+                if hid:
+                    entries, version = activity.read(project, hid, version)
+                    found += [dict(type="activity", entry=e) for e in entries]
+                for id in list(cursors):
+                    try:
+                        page = sessions.read(id, cursors[id], 65536)
+                    except LookupError:
+                        del cursors[id]
+                        continue
+                    if page["text"] or page["state"] != "Running":
+                        found.append(dict(type="terminal", sessionId=id, **page))
+                        cursors[id] = page["nextCursor"]
+                    if page["state"] != "Running" and not page["text"]:
+                        del cursors[id]
+                quiet = 0 if found else quiet + 1
+                if quiet >= 60:
+                    found, quiet = [dict(type="alive")], 0
+                if found:
+                    yield "".join(compact(item) + "\n" for item in found)
+                await asyncio.sleep(0.25)
+
+        return StreamingResponse(lines(), media_type="application/x-ndjson")
+
     async def owner_route(req):
         value = await operator(req)
-        return value if isinstance(value, JSONResponse) else JSONResponse(value)
+        return value if isinstance(value, Response) else JSONResponse(value)
 
     async def enroll(req):
         return JSONResponse(chats.enroll(principal.get(), await json_body(req)))

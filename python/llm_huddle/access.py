@@ -6,7 +6,7 @@ import json
 from uuid import UUID, uuid4
 
 from .native import folder, public
-from .planning import append, lookup, revise, snapshot
+from .planning import append, lookup, revise, snapshot, visible_ids
 from .storage import Conflict, OWNER, compact, fingerprint, now
 
 
@@ -57,6 +57,9 @@ def revoke_grants(plan, project, agent=None, route=None):
     ).fetchall()
     for (raw,) in rows:
         h = json.loads(raw)
+        # A finished plan in a thread stays as it is. Planning it again would only cost turns.
+        if h.get("parentId") and everyone_reported(plan, h):
+            continue
         if agent:
             if all(p["agentId"] != agent for p in h["participants"]):
                 continue
@@ -85,6 +88,24 @@ def policy_json(p):
     return dict(public(p), participants=[public(s) for s in p["Participants"]])
 
 
+def scopes_for(h, p):
+    """A plan in a chat thread may need only some of the approved agents. A work thread needs exactly the approved team."""
+    people = {a["agentId"] for a in h["participants"]}
+    return [s for s in p["Participants"] if not h.get("parentId") or s["AgentId"] in people]
+
+
+def everyone_reported(plan, h):
+    done = {
+        r[0]
+        for r in plan.execute(
+            """SELECT json_extract(payload_json,'$.actorId') FROM planning_huddle_events WHERE huddle_id=?
+            AND json_extract(payload_json,'$.kind')='work.native_reply' AND json_extract(payload_json,'$.revision')=?""",
+            (h["huddleId"], h["revision"]),
+        )
+    }
+    return all(p["agentId"] in done for p in h["participants"])
+
+
 def valid_policy(h, p, routes, current):
     if (
         not p
@@ -94,7 +115,7 @@ def valid_policy(h, p, routes, current):
         or h.get("requireManualApproval")
     ):
         return False
-    scopes = p["Participants"]
+    scopes = scopes_for(h, p)
     return sorted(s["AgentId"] for s in scopes) == sorted(s["agentId"] for s in h["participants"]) and all(
         any(matches(s, r) for r in routes) and any(matches(s, r) for r in current) for s in scopes
     )
@@ -178,6 +199,8 @@ class Access:
                 DispatchedRevision=None,
                 AllowWorkspaceEdits=b.get("allowWorkspaceEdits") is True,
             )
+            if b.get("forkFrom"):
+                value["ForkFrom"] = str(UUID(b["forkFrom"]))
             digest = fingerprint(
                 dict(operation="set-project-default", project=project, value=value), include_null=True
             )
@@ -195,7 +218,7 @@ class Access:
             valid = not value or (
                 supports(self.store, project, "", agent, mode, native, path)
                 if host == "antigravity"
-                else executable(host) and (not native or known_chats(host, path, native))
+                else executable(host) and (not native or host == "agy" or known_chats(host, path, native))
             )
             if value and (not self.deliveries.registered(agent, host) or not valid or not path.is_dir()):
                 raise Conflict("Verify the host, participant, work folder and selected chat.")
@@ -318,7 +341,7 @@ class Access:
         if type(enabled) != bool or type(version) != int or version < 0:
             raise ValueError("Choose a valid version and approval setting.")
         UUID(request)
-        scopes = None
+        scopes, whole = None, b.get("wholeProject") is True
         with (
             nullcontext(routing) if routing is not None else self.store.transaction("native-destinations")
         ) as db:
@@ -326,7 +349,7 @@ class Access:
                 selected = b["participants"]
                 if (
                     b.get("acknowledgeAutomaticApproval") is not True
-                    or not 2 <= len(selected) <= 8
+                    or not (1 if whole else 2) <= len(selected) <= 8
                     or len({s["agentId"] for s in selected}) != len(selected)
                 ):
                     raise ValueError("Acknowledge the exact set of native participants.")
@@ -349,15 +372,16 @@ class Access:
                     if d["Mode"] == "new" and d["NativeId"]:
                         raise ValueError("New chats cannot name an existing chat.")
                     scopes.append(d)
-            digest = fingerprint(
-                dict(
-                    project=project,
-                    owner=OWNER,
-                    expectedVersion=version,
-                    enabled=enabled,
-                    scopes=[public(s) for s in scopes] if scopes else None,
-                )
+            terms = dict(
+                project=project,
+                owner=OWNER,
+                expectedVersion=version,
+                enabled=enabled,
+                scopes=[public(s) for s in scopes] if scopes else None,
             )
+            if whole:
+                terms["wholeProject"] = True
+            digest = fingerprint(terms)
             with (
                 nullcontext(planning) if planning is not None else self.store.transaction("planning")
             ) as plan:
@@ -391,6 +415,8 @@ class Access:
                     Participants=scopes or (current["Participants"] if current else []),
                     EffectiveAfterSequence=cutoff,
                 )
+                if whole and enabled:
+                    p["WholeProject"] = True
                 plan.execute(
                     "INSERT OR REPLACE INTO project_approval_policies VALUES(?,?)", (project, compact(p))
                 )
@@ -404,6 +430,30 @@ class Access:
         if planning is None:
             self.deliveries.plans.signal.pulse()
         return policy_json(p)
+
+    def extend_policy(self, project, added):
+        """Adds agents that joined after the owner switched automatic approval on for the whole project."""
+        with self.store.transaction("planning") as plan:
+            p = get_policy(plan, project)
+            if not p or not p["Enabled"] or not p.get("WholeProject") or p["OwnerUserId"] != OWNER:
+                return
+            known, old = {s["AgentId"] for s in p["Participants"]}, p["Version"]
+            missing = [s for s in added if s["AgentId"] not in known]
+            if not missing or len(known) + len(missing) > 8:
+                return
+            p.update(
+                Version=old + 1,
+                UpdatedAtUtc=now(),
+                Participants=sorted(p["Participants"] + missing, key=lambda s: s["AgentId"]),
+            )
+            plan.execute("UPDATE project_approval_policies SET value=? WHERE project=?", (compact(p), project))
+            plan.execute(
+                "INSERT INTO project_approval_policy_versions VALUES(?,?,?)", (p["PolicyId"], p["Version"], compact(p))
+            )
+            plan.execute(
+                "UPDATE project_automatic_approvals SET version=? WHERE policy=? AND version=?",
+                (p["Version"], p["PolicyId"], old),
+            )
 
     def automatic(self):
         with self.store.transaction("planning") as plan:
@@ -431,12 +481,10 @@ class Access:
             ):
                 if get_policy(plan, project) != p:
                     continue
-                ids = plan.execute(
-                    """SELECT huddle_id FROM visible_huddles WHERE project_id=? AND json_extract(payload_json,'$.state') IN ('Planning','ChangesRequested')""",
-                    (project,),
-                ).fetchall()
-                for (hid,) in ids:
+                for hid in visible_ids(plan, project):
                     h = lookup(plan, hid)
+                    if h["state"] not in ("Planning", "ChangesRequested"):
+                        continue
                     if (
                         not h["allAccepted"]
                         or h["state"] == "Expired"

@@ -12,5 +12,7 @@ CREATE TABLE IF NOT EXISTS project_working_folders(project TEXT PRIMARY KEY,work
 CREATE TABLE IF NOT EXISTS codex_progress_permissions(project TEXT NOT NULL,agent TEXT NOT NULL,folder_key TEXT NOT NULL,
     folder TEXT NOT NULL,enabled INTEGER NOT NULL,PRIMARY KEY(project,agent,folder_key));
 CREATE TABLE IF NOT EXISTS native_followup_dispatches(project TEXT NOT NULL,huddle TEXT NOT NULL,agent TEXT NOT NULL,
-    revision INTEGER NOT NULL,target_sequence INTEGER NOT NULL,generation TEXT NOT NULL,status TEXT NOT NULL,value TEXT NOT NULL,
+    revision INTEGER NOT NULL,target_sequence INTEGER NOT NULL,generation TEXT NOT NULL DEFAULT '',status TEXT NOT NULL DEFAULT '',value TEXT NOT NULL,
     PRIMARY KEY(project,huddle,agent,revision,target_sequence));
+CREATE TABLE IF NOT EXISTS project_workspace_modes(project TEXT PRIMARY KEY,mode TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS waiting_prompts(request TEXT PRIMARY KEY,value TEXT);

@@ -2,3 +2,10 @@ CREATE TABLE IF NOT EXISTS project_approval_policies(project TEXT PRIMARY KEY,va
 CREATE TABLE IF NOT EXISTS project_approval_policy_versions(policy TEXT NOT NULL,version INTEGER NOT NULL,value TEXT NOT NULL,PRIMARY KEY(policy,version));
 CREATE TABLE IF NOT EXISTS project_approval_policy_requests(request TEXT PRIMARY KEY,project TEXT NOT NULL,fingerprint TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS project_automatic_approvals(huddle TEXT NOT NULL,revision INTEGER NOT NULL,policy TEXT NOT NULL,version INTEGER NOT NULL,PRIMARY KEY(huddle,revision));
+CREATE TABLE IF NOT EXISTS project_briefs(project TEXT NOT NULL,version INTEGER NOT NULL,text TEXT NOT NULL,author TEXT NOT NULL,at TEXT NOT NULL,PRIMARY KEY(project,version));
+CREATE TABLE IF NOT EXISTS project_brief_proposals(id TEXT PRIMARY KEY,project TEXT NOT NULL,agent TEXT NOT NULL,text TEXT NOT NULL,at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS project_links(a TEXT NOT NULL,b TEXT NOT NULL,PRIMARY KEY(a,b));
+CREATE TABLE IF NOT EXISTS project_roles(project TEXT PRIMARY KEY,value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS project_agent_folders(project TEXT NOT NULL,agent TEXT NOT NULL,folder TEXT NOT NULL,PRIMARY KEY(project,agent));
+CREATE TABLE IF NOT EXISTS project_thread_chats(project TEXT NOT NULL,thread TEXT NOT NULL,agent TEXT NOT NULL,session TEXT NOT NULL,PRIMARY KEY(project,thread,agent));
+CREATE TABLE IF NOT EXISTS project_context_seen(project TEXT NOT NULL,thread TEXT NOT NULL,agent TEXT NOT NULL,stamp TEXT NOT NULL,PRIMARY KEY(project,thread,agent));

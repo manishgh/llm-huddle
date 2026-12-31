@@ -1,7 +1,10 @@
 """Durable native work attempts. A claim survives process loss, including an unknown send outcome."""
 
 import asyncio
+from contextlib import suppress
+from dataclasses import replace
 from .access import Access, authorized, revoke_grants, ticks
+from .activity import ActivityLog
 from .antigravity import child_env, supports, wake_desktop
 import time
 import json
@@ -9,13 +12,18 @@ import os
 from pathlib import Path
 import sqlite3
 import subprocess
+import threading
 from uuid import UUID, uuid4
 
 from . import worktrees
-from .native import environment, executable, folder, public
-from .native_planning import NO_MODEL
-from .planning import append, parse_mentions
+from .chat_turns import ChatTurns
+from .context import NOTE_RULE, ProjectContext, take_notes
+from .linking import WaitingPrompts
+from .native import executable, folder, public
+from .planning import AUTOMATIC_TURN_LIMIT, append, is_chat, parse_mentions
 from .storage import Conflict, compact, fingerprint, now
+from .turn_delivery import HIDES_RULES, ProjectChats, deliver, permissions, plan_instructions
+from .turns import IN_USE, Running, Turn, shorten
 
 FAMILY = {
     "codex": "CodexGpt",
@@ -31,33 +39,16 @@ FOLLOWUP_TRIGGER_KINDS = (
     "work.progress",
     "work.native_reply",
 )
-# Automatic turns one agent may take on peer messages before the owner speaks again.
-AUTOMATIC_TURN_LIMIT = 6
 
 
-def shorten(reply, limit=8000):
-    """Keep both ends of a long answer: requests to other agents usually come last."""
-    if len(reply) <= limit:
-        return reply
-    mark = "\n\n[… shortened by Huddle …]\n\n"
-    head = limit * 3 // 4
-    return reply[:head] + mark + reply[len(reply) - (limit - head - len(mark)) :]
-
-
-CLAUDE_TOOLS = ",".join(
-    "mcp__llm-huddle__" + tool
-    for tool in (
-        "huddle_plan_inbox",
-        "huddle_plan_read",
-        "huddle_plan_discuss",
-        "huddle_plan_step",
-        "huddle_plan_receipt",
-        "huddle_plan_review",
-        "huddle_plan_checkpoint",
-        "huddle_blackboard_get",
-        "huddle_blackboard_put",
-    )
-)
+def stop(started):
+    if isinstance(started, Running):
+        started.stop()
+        with suppress(TimeoutError):
+            started.wait()
+    elif started:
+        started.kill()
+        started.wait()
 
 
 def worktree_of(h, d):
@@ -67,18 +58,7 @@ def worktree_of(h, d):
 
 def common_instructions(h, d, worktree):
     """Name the thread and never copy its text: command lines are visible to other processes."""
-    agent, edits = d["AgentId"], d.get("AllowWorkspaceEdits") is True
-    text = (
-        " The owner allowed file edits. Stop and report if you need any other permission."
-        if edits
-        else " This turn is read-only. Do not edit files; report anything that needs edits or more permission."
-    )
-    if worktree:
-        text += f" Your Git worktree is {json.dumps(str(worktree))} on branch {worktrees.branch_for(h['huddleId'], agent)}. Make every change there, not in the shared project folder."
-    if edits and h.get("pathLeases"):
-        owned = "; ".join(f"{who}: {', '.join(paths)}" for who, paths in h["pathLeases"].items())
-        text += f" Agreed file ownership: {owned}. Change only your own files."
-    return text + (
+    return permissions(h, d, worktree) + (
         " Huddle records your final answer in the thread, so do not repeat it with huddle_plan_discuss; use that tool"
         f" with approvedRevision={h['revision']} only for progress. Use huddle_plan_step to report running, blocked or"
         " done with evidence. To ask another agent to act, write @their-id in your final answer; otherwise do not"
@@ -94,8 +74,8 @@ def ensure_followup_table(db):
             agent TEXT NOT NULL,
             revision INTEGER NOT NULL,
             target_sequence INTEGER NOT NULL,
-            generation TEXT NOT NULL,
-            status TEXT NOT NULL,
+            generation TEXT NOT NULL DEFAULT '',
+            status TEXT NOT NULL DEFAULT '',
             value TEXT NOT NULL,
             PRIMARY KEY(project,huddle,agent,revision,target_sequence)
         )"""
@@ -175,19 +155,22 @@ def known_chats(host, workspace, required=None):
 
 
 class Deliveries:
-    def __init__(self, store, plans):
+    def __init__(self, store, plans, native=None):
         self.store = store
         self.plans = plans
-        self.running = set()
+        self.running = {}
+        self.active, self.lock, self.closing = set(), threading.Lock(), False
+        self.log = ActivityLog()
+        self.context = ProjectContext(store, plans)
+        self.projects = ProjectChats(plans, native)
+        self.prompts = WaitingPrompts(store, plans)
         self.access = Access(store, self)
         self.desktop_status = {}
         self.worktree_retry = {}
         self.next_desktop_wake = 0
         with store.transaction("native-destinations") as db:
             ensure_followup_table(db)
-
-    def _env(self, host, agent):
-        return environment() | {"LLM_HUDDLE_AGENT": agent}
+        self.chats = ChatTurns(self)
 
     def registered(self, agent, host):
         return host in FAMILY and any(
@@ -197,12 +180,12 @@ class Deliveries:
             for a in self.store.agents()
         )
 
-    def _model_flags(self, agent):
-        reg = next((a for a in self.store.agents() if a["agentId"] == agent), {})
-        model_id = reg.get("modelId")
-        return ["--model", model_id] if model_id and model_id.lower() not in NO_MODEL else []
-
     def list(self, project, hid, history=False):
+        if not history:
+            with suppress(LookupError):
+                conversation = self.plans.conversation(hid, project)
+                if is_chat(conversation["huddle"]):
+                    return self.chats.status(conversation)
         with self.store.transaction("native-destinations") as db:
             ensure_followup_table(db)
             if history:
@@ -391,74 +374,60 @@ class Deliveries:
                 self.plans.signal.pulse()
             return public(value)
 
-    def _build_cli_argv(self, routing, project, agent, host, exe, path, native, edits, instructions):
-        model_flags = self._model_flags(agent)
-        if host == "codex":
-            permission = routing.execute(
-                "SELECT enabled FROM codex_progress_permissions WHERE project=? AND agent=? AND folder_key=?",
-                (
-                    project,
-                    agent,
-                    os.path.normcase(str(path)).upper() if os.name == "nt" else str(path),
-                ),
-            ).fetchone()
-            flags = (
-                ["-c", 'mcp_servers.llm-huddle.tools.huddle_plan_discuss.approval_mode="approve"']
-                if permission and permission[0]
-                else []
-            )
-            argv = [
-                exe,
-                "exec",
-                *model_flags,
-                "--sandbox",
-                "workspace-write" if edits else "read-only",
-                *flags,
-                *(["resume", native] if native else []),
-                "--json",
-                instructions,
-            ]
-            return argv, native
-        if host == "gemini":
-            argv = [
-                exe,
-                *model_flags,
-                "--approval-mode",
-                "auto_edit" if edits else "plan",
-                *(["--resume", native] if native else []),
-                "--output-format",
-                "stream-json",
-                "-p",
-                instructions,
-            ]
-            return argv, native
-        if host == "agy":
-            expected = native or str(uuid4())
-            argv = [
-                exe,
-                *model_flags,
-                *(["--conversation=" + native] if native else []),
-                "--prompt",
-                instructions,
-            ]
-            return argv, expected
-        expected = native or str(uuid4())
-        argv = [
-            exe,
-            *model_flags,
-            "--permission-mode",
-            "acceptEdits" if edits else "plan",
-            "--allowedTools",
-            CLAUDE_TOOLS,
-            "--print",
-            "--output-format",
-            "stream-json",
-            "--verbose",
-            "--resume" if native else "--session-id",
-            expected,
-            instructions,
-        ]
-        return argv, expected
+    def progress_allowed(self, routing, project, agent, path):
+        key = os.path.normcase(str(path)).upper() if os.name == "nt" else str(path)
+        row = routing.execute(
+            "SELECT enabled FROM codex_progress_permissions WHERE project=? AND agent=? AND folder_key=?",
+            (project, agent, key),
+        ).fetchone()
+        return bool(row and row[0])
+
+    def recall(self, project, hid, messages):
+        return ""
+
+    def execute(self, turn, h, d, first_turn, running=None):
+        """Runs one turn to its end. Raises TimeoutError when it took too long or Huddle stops."""
+        run = running or Running(turn, self.log)
+        copied = False
+        while True:
+            with self.lock:
+                self.active.add(run)
+                if self.closing:
+                    run.stop()
+            try:
+                result = run.wait()
+            finally:
+                with self.lock:
+                    self.active.discard(run)
+            # The owner reads this chat in the Codex app. Only chats of threads are copied, never one the owner chose for work.
+            in_use = result.problem == IN_USE and turn.through_input and turn.native and not copied
+            copy = self.projects.copy(h, d, turn.native, first_turn) if in_use else None
+            if not copy:
+                break
+            turn, copied = replace(turn, native=copy), True
+            run = Running(turn, self.log)
+        if result.native and turn.native and result.native.lower() != turn.native.lower():
+            result = replace(result, success=False, native=turn.native, reply=None)
+        return result
+
+    def plan_turn(self, conversation, d, path, after, worktree, model):
+        """A turn for a plan in a chat thread. The tool reads the task from its input."""
+        h, agent, host = conversation["huddle"], d["AgentId"], d["Host"]
+        rules, prompt = plan_instructions(conversation, d, after, worktree)
+        starting = None if d.get("NativeId") else self.projects.prepare(h, dict(d, RunFolder=str(path)), False)
+        if host in HIDES_RULES:
+            rules += " " + NOTE_RULE
+            option, prompt = deliver(self.context, self.projects, h, d, rules, rules, prompt, starting)
+        else:
+            option, prompt = deliver(self.context, self.projects, h, d, None, "", rules + "\n\n" + prompt, starting)
+        return Turn(
+            h["projectId"], h["huddleId"], agent, host, str(path), prompt, starting or d.get("NativeId"),
+            None if starting else d.get("ForkFrom"), d.get("AllowWorkspaceEdits") is True, model, rules=option,
+            shown_in=h["parentId"],
+        )
+
+    def model(self, agent):
+        return next((a.get("modelId") for a in self.store.agents() if a["agentId"] == agent), None)
 
     def prepare_worktree(self, project, hid, agent):
         """The owner chose separate worktrees. Editing the shared folder instead would mix agents' changes."""
@@ -563,9 +532,27 @@ class Deliveries:
                 "UPDATE native_destinations SET value=? WHERE project=? AND huddle=? AND agent=?",
                 (compact(d), *key),
             )
-        # Claim commits before process creation. Keep the plan write lock through spawn to fence revocations.
-        proc = None
+
+        def begin():
+            return self.begin(key, revision, d, receipt, gen, path, sidecar)
+
+        return begin() if sidecar else begin
+
+    def begin(self, key, revision, d, receipt, gen, path, sidecar):
+        """The claim is stored before the process starts. The plan stays locked through the start to fence revocations."""
+        project, hid, agent = key
+        host, native = d["Host"], d.get("NativeId")
+        proc = turn = None
         try:
+            conversation = self.plans.conversation(hid, project)
+            h, model = conversation["huddle"], self.model(agent)
+            worktree = worktree_of(h, d)
+            # A new chat starts inside its worktree. An existing chat can resume only from its own folder.
+            if worktree and not native and not sidecar:
+                path = worktrees.run_folder(d["WorkspacePath"], worktree)
+                d["RunFolder"] = str(path)
+            if h.get("parentId") and not sidecar:
+                turn = self.plan_turn(conversation, d, path, 0, worktree, model)
             with (
                 self.store.transaction("native-destinations") as routing,
                 self.store.transaction("planning") as plan,
@@ -595,16 +582,6 @@ class Deliveries:
                     "UPDATE native_destinations SET value=? WHERE project=? AND huddle=? AND agent=? AND generation=?",
                     (compact(d), *key, gen),
                 )
-                edits = d.get("AllowWorkspaceEdits") is True
-                worktree = worktree_of(h, d)
-                # A new chat starts inside its worktree. An existing chat can resume only from its own folder.
-                if worktree and not native and not sidecar:
-                    path = worktrees.run_folder(d["WorkspacePath"], worktree)
-                    d["RunFolder"] = str(path)
-                    routing.execute(
-                        "UPDATE native_destinations SET value=? WHERE project=? AND huddle=? AND agent=? AND generation=?",
-                        (compact(d), *key, gen),
-                    )
                 instructions = (
                     f"Approved milestone for {agent} in huddle {hid}, revision {revision}. Call huddle_plan_read with "
                     f'huddleId="{hid}", afterSequence={max(0, event["sequence"] - 1)}, compact=true. Verify that revision '
@@ -624,25 +601,24 @@ class Deliveries:
                         ),
                         instructions,
                     ]
-                    expected = native
-                else:
-                    argv, expected = self._build_cli_argv(
-                        routing, project, agent, host, exe, path, native, edits, instructions
+                    proc = subprocess.Popen(
+                        argv,
+                        cwd=path,
+                        env=child_env(),
+                        stdin=subprocess.DEVNULL,
+                        stderr=subprocess.DEVNULL,
+                        stdout=subprocess.PIPE,
+                        creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
                     )
-                proc = subprocess.Popen(
-                    argv,
-                    cwd=path,
-                    env=child_env() if sidecar else self._env(host, agent),
-                    stdin=subprocess.DEVNULL,
-                    stderr=subprocess.DEVNULL,
-                    stdout=subprocess.PIPE,
-                    creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
+                    return proc, native, d, receipt, gen
+                turn = turn or Turn(
+                    *key, host, str(path), instructions, native, edits=d.get("AllowWorkspaceEdits") is True, model=model,
+                    through_input=False, approve_progress=self.progress_allowed(routing, project, agent, path),
                 )
-            return proc, expected, d, receipt, gen
-        except (Conflict, OSError):
-            if proc:
-                proc.kill()
-                proc.wait()
+                proc = Running(turn, self.log)
+            return proc, h, d, receipt, gen
+        except (ValueError, LookupError, OSError):
+            stop(proc)
             self.finish(d, receipt, gen, "cancelled", "The authorized host turn could not start.")
             return
 
@@ -772,8 +748,21 @@ class Deliveries:
                 "UPDATE native_destinations SET value=? WHERE project=? AND huddle=? AND agent=?",
                 (compact(d), *key),
             )
-        proc = None
+
+        def begin():
+            return self.begin_followup(key, revision, d, receipt, gen, path, baseline)
+
+        return begin
+
+    def begin_followup(self, key, revision, d, receipt, gen, path, baseline):
+        project, hid, agent = key
+        host, native, target_seq = d["Host"], d["NativeId"], receipt["TargetSequence"]
+        proc = turn = None
         try:
+            conversation, model = self.plans.conversation(hid, project), self.model(agent)
+            if conversation["huddle"].get("parentId"):
+                h = conversation["huddle"]
+                turn = self.plan_turn(conversation, d, path, baseline, worktree_of(h, d), model)
             with (
                 self.store.transaction("native-destinations") as routing,
                 self.store.transaction("planning") as plan,
@@ -791,30 +780,20 @@ class Deliveries:
                     or not authorized(plan, routing, current_h, d)
                 ):
                     raise Conflict("Approval or routing changed before follow-up dispatch.")
-                edits = d.get("AllowWorkspaceEdits") is True
                 instructions = (
                     f"Follow-up for {agent} in huddle {hid}, revision {revision}: a message addressed to @{agent} arrived "
                     f'(through sequence {target_seq}). Call huddle_plan_read with huddleId="{hid}", '
                     f"afterSequence={baseline}, compact=true to read only what is new. Verify that revision {revision} "
                     f"is still approved, act only as {agent}, and answer the message."
                 ) + common_instructions(current_h, d, worktree_of(current_h, d))
-                argv, expected = self._build_cli_argv(
-                    routing, project, agent, host, exe, path, native, edits, instructions
+                turn = turn or Turn(
+                    *key, host, str(path), instructions, native, edits=d.get("AllowWorkspaceEdits") is True, model=model,
+                    through_input=False, approve_progress=self.progress_allowed(routing, project, agent, path),
                 )
-                proc = subprocess.Popen(
-                    argv,
-                    cwd=path,
-                    env=self._env(host, agent),
-                    stdin=subprocess.DEVNULL,
-                    stderr=subprocess.DEVNULL,
-                    stdout=subprocess.PIPE,
-                    creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
-                )
-            return proc, expected, d, receipt, gen
-        except (Conflict, OSError):
-            if proc:
-                proc.kill()
-                proc.wait()
+                proc = Running(turn, self.log)
+            return proc, current_h, d, receipt, gen
+        except (ValueError, LookupError, OSError):
+            stop(proc)
             self.finish(d, receipt, gen, "cancelled", "The authorized follow-up turn could not start.")
             return
 
@@ -826,7 +805,7 @@ class Deliveries:
             NativeId=native or d.get("NativeId"),
             CompletedAtUtc=now(),
             Reply=(shorten(reply) if reply else None),
-            ReplyTruncated=bool(reply and len(reply) > 8000),
+            ReplyTruncated=bool(reply and (r.get("ReplyTruncated") or len(reply) > 8000)),
         )
         target_seq = r.get("TargetSequence")
         dest_status = (
@@ -865,82 +844,26 @@ class Deliveries:
                         (status, *key, r["Revision"], gen),
                     )
 
-    @staticmethod
-    def capture(proc, host, expected):
-        observed = reply = None
-        streamed_chunks = []
-        complete = failed = False
-        with proc.stdout:
-            while line := proc.stdout.readline(65537):
-                if len(line) > 65536:
-                    while line and not line.endswith(b"\n"):
-                        line = proc.stdout.readline(65537)
-                    continue
-                try:
-                    e = json.loads(line)
-                    if not isinstance(e, dict) or e.get("parent_tool_use_id") is not None:
-                        continue
-                    id_key = "thread_id" if host == "codex" else "session_id"
-                    if id_key in e:
-                        try:
-                            actual = str(UUID(e[id_key]))
-                        except (ValueError, TypeError, AttributeError):
-                            failed = True
-                            continue
-                        failed |= bool(expected and expected != actual or observed and observed != actual)
-                        observed = actual
-                    typ = e.get("type")
-                    failed |= bool(e.get("is_error") or typ in ("error", "turn.failed"))
-                    item = e.get("item") or {}
-                    if host == "codex":
-                        if (
-                            typ == "item.completed"
-                            and item.get("type") == "agent_message"
-                            and item.get("phase") in (None, "final_answer")
-                        ):
-                            reply = item.get("text")
-                        complete |= typ == "turn.completed"
-                    elif host == "gemini" and typ == "message" and e.get("role") in ("model", "assistant"):
-                        chunk = e.get("content")
-                        if isinstance(chunk, str):
-                            streamed_chunks.append(chunk)
-                    elif typ == "result":
-                        complete = e.get("subtype") == "success" or e.get("status") == "success"
-                        failed |= not complete
-                        reply = e.get("result") or e.get("response") or "".join(streamed_chunks)
-                except (ValueError, TypeError, AttributeError):
-                    continue
-        if host == "agy" and observed is None and expected is not None and not failed:
-            observed = expected
-            complete = True
-        success = proc.wait() == 0 and complete and not failed and bool(observed or expected)
-        final_id = observed or (expected if not failed else None)
-        return (
-            success,
-            observed if not failed else None,
-            reply if success and final_id and isinstance(reply, str) and reply.strip() else None,
-        )
-
-    async def monitor(self, proc, expected, d, r, gen):
+    def work(self, begin):
+        """Starts a claimed turn and waits for its end, in a thread of its own."""
+        started = begin()
+        if not started:
+            return
+        run, h, d, r, gen = started
+        known = d.get("NativeId")
         try:
-            success, native, reply = await asyncio.wait_for(
-                asyncio.to_thread(self.capture, proc, d["Host"], expected), 900
-            )
-            self.finish(
-                d,
-                r,
-                gen,
-                "completed" if success else "failed",
-                "Host completed its turn." if success else "Host did not confirm a completed turn.",
-                native,
-                reply,
-            )
-        except (TimeoutError, asyncio.CancelledError):
-            if proc.poll() is None:
-                proc.kill()
-            await asyncio.to_thread(proc.wait)
+            result = self.execute(run.turn, h, d, not known, run)
+            if result.success and not result.native:
+                result = replace(result, success=False, detail="Native conversation ID was not confirmed; inspect native host.")
+            reply, notes = take_notes(result.reply)
+            self.context.keep(r["ProjectId"], r["AgentId"], notes)
+            r.update(Usage=result.usage, ReplyTruncated=result.truncated)
+            self.finish(d, r, gen, "completed" if result.success else "failed", result.detail, result.native, reply)
+        except TimeoutError:
             self.finish(d, r, gen, "uncertain", "Dispatch interrupted. Inspect the host.")
-            raise
+        except (OSError, ValueError):
+            self.finish(d, r, gen, "failed", "Native host could not complete the dispatch; no automatic retry.")
+        self.flush()
 
     def _record_reply(self, db, r, is_followup=False, row_target_seq=None):
         if r.get("Status") != "completed" or not r.get("NativeId"):
@@ -958,8 +881,6 @@ class Deliveries:
             message=r["Reply"],
             truncated=r.get("ReplyTruncated", False),
         )
-        if is_followup:
-            terms["targetSequence"] = target_seq
         request = ("native-followup-reply:" if is_followup else "native-reply:") + r["ReceiptId"]
         digest = fingerprint(dict(operation="agent.native_reply", terms=terms))
         pulsed = False
@@ -978,9 +899,9 @@ class Deliveries:
                     json_extract(payload_json,'$.kind')='work.approved' AND json_extract(payload_json,'$.revision')=?""",
                     (hid, r["Revision"]),
                 ).fetchone()
-                if not row or not approved:
+                h = json.loads(row[0]) if row else None
+                if not h or not approved and not is_chat(h):
                     return False
-                h = json.loads(row[0])
                 if not any(p["agentId"] == r["AgentId"] for p in h["participants"]):
                     return False
                 meta = dict(
@@ -989,8 +910,6 @@ class Deliveries:
                     replyTruncated=r.get("ReplyTruncated", False),
                     source="managed-cli",
                 )
-                if is_followup:
-                    meta["followUpToSequence"] = target_seq
                 mentions = [m for m in parse_mentions(h, r["Reply"]) if m != r["AgentId"]]
                 if mentions:
                     meta["mentions"] = mentions
@@ -1004,6 +923,7 @@ class Deliveries:
                     meta,
                     revision=r["Revision"],
                 )
+                self.post_in_thread(plan, h, r["AgentId"], r["Reply"])
                 plan.execute(
                     "INSERT INTO planning_huddle_requests VALUES(?,?,?)", (request, digest, hid)
                 )
@@ -1024,6 +944,16 @@ class Deliveries:
                 (compact(r), r["ProjectId"], r["HuddleId"], r["AgentId"], r["Revision"]),
             )
         return pulsed
+
+    @staticmethod
+    def post_in_thread(plan, h, agent, message):
+        """The result of a plan also appears in the chat thread it belongs to."""
+        row = h.get("parentId") and plan.execute(
+            "SELECT payload_json FROM visible_huddles WHERE huddle_id=?", (h["parentId"],)
+        ).fetchone()
+        thread = json.loads(row[0]) if row else {}
+        if thread.get("state") == "Open":
+            append(plan, thread, "Agent", agent, "work.native_reply", message, dict(planId=h["huddleId"]))
 
     def flush(self):
         pulsed = False
@@ -1057,34 +987,41 @@ class Deliveries:
                 try:
                     self.flush()
                     self.access.automatic()
-                    with self.store.transaction("native-destinations") as db:
-                        choices = db.execute(
-                            "SELECT project,huddle,agent,json_extract(value,'$.Host') FROM native_destinations WHERE json_extract(value,'$.Status') NOT IN ('dispatching','uncertain')"
-                        ).fetchall()
-                    for project, hid, agent, host in choices:
-                        if len(self.running) >= 4:
-                            break
-                        try:
-                            h = self.plans.conversation(hid, project)["huddle"]
-                            if h["state"] != "Approved":
-                                self.desktop_status.pop((project, hid, agent), None)
-                                continue
-                            if host == "antigravity":
-                                self.recover_desktop(project, hid, agent, h["revision"])
-                                continue
-                            started = self.launch(project, hid, agent, h["revision"])
-                            if not started:
-                                started = self.launch_followup(project, hid, agent, h["revision"])
-                            if started:
-                                task = asyncio.create_task(self.monitor(*started))
-                                self.running.add(task)
-                                task.add_done_callback(self.running.discard)
-                        except (LookupError, OSError, ValueError):
-                            continue
-                except sqlite3.OperationalError:
-                    pass
+                    self.chats.run_once()
+                    self.start_work()
+                except (sqlite3.OperationalError, LookupError):
+                    pass  # Another process holds the database, or a thread just went into the trash.
                 await asyncio.sleep(2)
         finally:
-            for task in self.running:
-                task.cancel()
-            await asyncio.gather(*self.running, return_exceptions=True)
+            with self.lock:
+                self.closing = True
+                for run in self.active:
+                    run.stop()
+            await asyncio.gather(*self.running.values(), *self.chats.tasks.values(), return_exceptions=True)
+
+    def start_work(self):
+        with self.store.transaction("native-destinations") as db:
+            choices = db.execute(
+                "SELECT project,huddle,agent,json_extract(value,'$.Host') FROM native_destinations WHERE json_extract(value,'$.Status') NOT IN ('dispatching','uncertain')"
+            ).fetchall()
+        self.running = {key: task for key, task in self.running.items() if not task.done()}
+        for project, hid, agent, host in choices:
+            if len(self.running) >= 4:
+                break
+            try:
+                h = self.plans.conversation(hid, project)["huddle"]
+                if h["state"] != "Approved":
+                    self.desktop_status.pop((project, hid, agent), None)
+                    continue
+                if (hid, agent) in self.running:
+                    continue
+                if host == "antigravity":
+                    self.recover_desktop(project, hid, agent, h["revision"])
+                    continue
+                begin = self.launch(project, hid, agent, h["revision"]) or self.launch_followup(
+                    project, hid, agent, h["revision"]
+                )
+                if begin:
+                    self.running[hid, agent] = asyncio.create_task(asyncio.to_thread(self.work, begin))
+            except (LookupError, OSError, ValueError):
+                continue

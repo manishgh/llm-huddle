@@ -7,7 +7,7 @@ from pathlib import Path
 import re
 import shutil
 import sqlite3
-from contextlib import closing
+from contextlib import asynccontextmanager, closing
 import subprocess
 from uuid import UUID, uuid4
 
@@ -113,7 +113,7 @@ def detect_host_surfaces(host, cmd):
 
 
 def environment():
-    keys = "PATH SYSTEMROOT WINDIR COMSPEC PATHEXT TEMP TMP TMPDIR HOME USERPROFILE APPDATA LOCALAPPDATA XDG_CONFIG_HOME XDG_DATA_HOME XDG_CACHE_HOME LANG LC_ALL LC_CTYPE USER LOGNAME CODEX_HOME CLAUDE_CONFIG_DIR GEMINI_CLI_HOME".split()
+    keys = "PATH SYSTEMROOT WINDIR COMSPEC PATHEXT TEMP TMP TMPDIR HOME USERPROFILE APPDATA LOCALAPPDATA XDG_CONFIG_HOME XDG_DATA_HOME XDG_CACHE_HOME LANG LC_ALL LC_CTYPE USER LOGNAME CODEX_HOME CLAUDE_CONFIG_DIR GEMINI_CLI_HOME GEMINI_CONFIG_DIR".split()
     return {k: v for k, v in os.environ.items() if k.upper() in keys}
 
 
@@ -156,12 +156,26 @@ def desktop_members(workspace):
         raise Conflict("Could not read the Codex Desktop project index.") from exc
 
 
-async def codex_project(binding, name):
+def host_of(agent, family):
+    """The tool of an agent. Gemini CLI and Antigravity use the same models, so only the name tells them apart."""
+    if family == "Gemini":
+        return "gemini" if agent == "gemini" or agent.startswith("gemini-") else "antigravity"
+    return {"CodexGpt": "codex", "Claude": "claude"}.get(family)
+
+
+def command_of(host):
+    """The name of the command that answers for this tool."""
+    return "agy" if host == "antigravity" else host
+
+
+@asynccontextmanager
+async def codex_connection(directory):
+    """Codex's own interface for projects and chats. Nothing here starts a model turn, so it uses no tokens."""
     process = await asyncio.create_subprocess_exec(
         executable("codex"),
         "app-server",
         "--stdio",
-        cwd=binding["WorkspacePath"],
+        cwd=directory,
         stdin=asyncio.subprocess.PIPE,
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.DEVNULL,
@@ -188,79 +202,13 @@ async def codex_project(binding, name):
         raise OSError("Codex closed the connection.")
 
     try:
-        async with asyncio.timeout(20):
-            await call(
-                "initialize",
-                clientInfo=dict(name="llm_huddle", version="1"),
-                capabilities=dict(experimentalApi=True),
-            )
-            await write(dict(method="initialized"))
-            if binding["Kind"] == "desktop":
-                chat_id = binding.get("DefaultThreadId")
-                members = desktop_members(binding["WorkspacePath"])
-                if not chat_id:
-                    marker = "Huddle setup " + binding["BindingId"] + "."
-                    for member in members:
-                        item = (await call("thread/read",threadId=member,includeTurns=False))["thread"]
-                        if not (item.get("preview") or "").startswith(marker):
-                            continue
-                        if chat_id:
-                            raise Conflict("Several chats contain this setup message. Select a unique default chat.")
-                        chat_id = member
-                if not chat_id:
-                    raise Conflict("Send the prefilled message in Codex, then link the chat.")
-                chat = (await call("thread/read", threadId=chat_id, includeTurns=False))["thread"]
-                assigned = members.get(chat_id)
-                if chat["id"] != chat_id or not assigned:
-                    raise Conflict("Move the chat into the project in Codex, then link it again.")
-                project = (await call("project/read", projectId=assigned))["project"]
-                if project["id"] != assigned or not any(
-                    folder(root["path"]) == folder(binding["WorkspacePath"]) for root in project["roots"]
-                ):
-                    raise Conflict("The selected Codex project uses a different folder.")
-                if chat.get("projectId") != assigned:
-                    moved = (await call("thread/metadata/update", threadId=chat_id,projectId=assigned))["thread"]
-                    if moved.get("id") != chat_id or moved.get("projectId") != assigned:
-                        raise Conflict("Codex did not confirm the project assignment.")
-                if not binding.get("DefaultThreadId"):
-                    await call("thread/name/set", threadId=chat_id, name=name)
-                binding.update(DefaultThreadId=chat_id, NativeProjectId=assigned)
-                return
-            selected = binding.get("SelectedThreadId")
-            if selected:
-                chat = (await call("thread/read", threadId=selected, includeTurns=False))["thread"]
-                if str(UUID(chat["id"])) != selected:
-                    raise Conflict("Codex returned a different chat.")
-                binding["DefaultThreadId"] = selected
-                if binding["Kind"] == "existing":
-                    return
-            project = (
-                await call(
-                    "project/create",
-                    name=name,
-                    roots=[dict(path=binding["WorkspacePath"])],
-                    idempotencyKey=binding["BindingId"],
-                )
-            )["project"]["id"]
-            if not isinstance(project, str) or not project:
-                raise Conflict("Codex did not return a project.")
-            binding["NativeProjectId"] = project
-            if selected:
-                chat = (await call("thread/metadata/update", threadId=selected, projectId=project))[
-                    "thread"
-                ]
-                if str(UUID(chat["id"])) != selected or chat.get("projectId") != project:
-                    raise Conflict("Codex did not confirm the requested move.")
-            else:
-                chat = (
-                    await call(
-                        "thread/start", cwd=binding["WorkspacePath"], projectId=project, ephemeral=False
-                    )
-                )["thread"]
-                if chat.get("projectId") != project:
-                    raise Conflict("Codex did not confirm the chat's project.")
-                binding["DefaultThreadId"] = str(UUID(chat["id"]))
-                await call("thread/name/set", threadId=binding["DefaultThreadId"], name=name)
+        await call(
+            "initialize",
+            clientInfo=dict(name="llm_huddle", version="1"),
+            capabilities=dict(experimentalApi=True),
+        )
+        await write(dict(method="initialized"))
+        yield call
     finally:
         process.stdin.close()
         if process.returncode is None:
@@ -269,6 +217,76 @@ async def codex_project(binding, name):
             except TimeoutError:
                 process.kill()
                 await process.wait()
+
+
+async def codex_project(binding, name):
+    async with asyncio.timeout(20), codex_connection(binding["WorkspacePath"]) as call:
+        if binding["Kind"] == "desktop":
+            chat_id = binding.get("DefaultThreadId")
+            members = desktop_members(binding["WorkspacePath"])
+            if not chat_id:
+                marker = "Huddle setup " + binding["BindingId"] + "."
+                for member in members:
+                    item = (await call("thread/read",threadId=member,includeTurns=False))["thread"]
+                    if not (item.get("preview") or "").startswith(marker):
+                        continue
+                    if chat_id:
+                        raise Conflict("Several chats contain this setup message. Select a unique default chat.")
+                    chat_id = member
+            if not chat_id:
+                raise Conflict("Send the prefilled message in Codex, then link the chat.")
+            chat = (await call("thread/read", threadId=chat_id, includeTurns=False))["thread"]
+            assigned = members.get(chat_id)
+            if chat["id"] != chat_id or not assigned:
+                raise Conflict("Move the chat into the project in Codex, then link it again.")
+            project = (await call("project/read", projectId=assigned))["project"]
+            if project["id"] != assigned or not any(
+                folder(root["path"]) == folder(binding["WorkspacePath"]) for root in project["roots"]
+            ):
+                raise Conflict("The selected Codex project uses a different folder.")
+            if chat.get("projectId") != assigned:
+                moved = (await call("thread/metadata/update", threadId=chat_id,projectId=assigned))["thread"]
+                if moved.get("id") != chat_id or moved.get("projectId") != assigned:
+                    raise Conflict("Codex did not confirm the project assignment.")
+            if not binding.get("DefaultThreadId"):
+                await call("thread/name/set", threadId=chat_id, name=name)
+            binding.update(DefaultThreadId=chat_id, NativeProjectId=assigned)
+            return
+        selected = binding.get("SelectedThreadId")
+        if selected:
+            chat = (await call("thread/read", threadId=selected, includeTurns=False))["thread"]
+            if str(UUID(chat["id"])) != selected:
+                raise Conflict("Codex returned a different chat.")
+            binding["DefaultThreadId"] = selected
+            if binding["Kind"] == "existing":
+                return
+        project = (
+            await call(
+                "project/create",
+                name=name,
+                roots=[dict(path=binding["WorkspacePath"])],
+                idempotencyKey=binding["BindingId"],
+            )
+        )["project"]["id"]
+        if not isinstance(project, str) or not project:
+            raise Conflict("Codex did not return a project.")
+        binding["NativeProjectId"] = project
+        if selected:
+            chat = (await call("thread/metadata/update", threadId=selected, projectId=project))[
+                "thread"
+            ]
+            if str(UUID(chat["id"])) != selected or chat.get("projectId") != project:
+                raise Conflict("Codex did not confirm the requested move.")
+        else:
+            chat = (
+                await call(
+                    "thread/start", cwd=binding["WorkspacePath"], projectId=project, ephemeral=False
+                )
+            )["thread"]
+            if chat.get("projectId") != project:
+                raise Conflict("Codex did not confirm the chat's project.")
+            binding["DefaultThreadId"] = str(UUID(chat["id"]))
+            await call("thread/name/set", threadId=binding["DefaultThreadId"], name=name)
 
 
 class NativeProjects:
@@ -558,7 +576,10 @@ class NativeProjects:
                     Detail="Codex chat linked." if mode == "existing" else "Codex project chat ready.",
                 )
         except (OSError, ValueError, KeyError, TypeError, RuntimeError) as exc:
-            b.update(Status="uncertain", Detail=f"Check the host before retrying ({type(exc).__name__}).")
+            detail = "Codex setup was interrupted. Check the project and chat in Codex."
+            if host != "codex":
+                detail = f"Check the host before retrying ({type(exc).__name__})."
+            b.update(Status="uncertain", Detail=detail)
         b["UpdatedAtUtc"] = now()
         with self.store.transaction("native-destinations") as db:
             db.execute(

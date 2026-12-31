@@ -85,7 +85,8 @@ internal sealed class AgentTurnActivity
             using var json = JsonDocument.Parse(line);
             if (json.RootElement.ValueKind != JsonValueKind.Object) return;
             if (_host == "codex") Codex(json.RootElement);
-            else if (_host is "gemini" or "agy") Gemini(json.RootElement);
+            else if (_host == "agy") Antigravity(json.RootElement);
+            else if (_host == "gemini") Gemini(json.RootElement);
             else Claude(json.RootElement);
         }
         catch (JsonException) { /* Diagnostic text is not a step. */ }
@@ -168,12 +169,35 @@ internal sealed class AgentTurnActivity
         }
     }
 
+    private void Antigravity(JsonElement root)
+    {
+        if (String(root, "event") == "result" && root.TryGetProperty("result", out var result)) { Say("error", String(result, "error")); return; }
+        if (String(root, "event") != "step_update" || !root.TryGetProperty("step_update", out var step) || step.ValueKind != JsonValueKind.Object ||
+            !step.TryGetProperty("step_index", out var index)) return;
+        var id = index.GetRawText();
+        var done = String(step, "state") == "DONE";
+        if (String(step, "step_type") == "agent_response")
+        {
+            // The text comes in pieces.
+            if (_said.Length < 262144) _said.Append(String(step, "text_delta"));
+            Say("say", _said.ToString(), Step("say" + id));
+            if (done) _said.Clear();
+        }
+        else if (String(step, "step_type") == "tool")
+        {
+            var info = step.TryGetProperty("tool_info", out var found) ? found : default;
+            var known = info.ValueKind == JsonValueKind.Object;
+            if (!_open.ContainsKey(Step(id))) Tool(id, String(step, "tool_name"), known && info.TryGetProperty("parameters", out var input) ? input : default);
+            if (done) { var failed = known && info.TryGetProperty("error", out var error) && error.ValueKind == JsonValueKind.Object; Result(id, failed ? String(info.GetProperty("error"), "message") : String(info, "output"), failed); }
+        }
+    }
+
     private void Tool(string id, string? name, JsonElement input)
     {
         string? Input(params string[] keys) => input.ValueKind == JsonValueKind.Object ? keys.Select(k => String(input, k)).FirstOrDefault(v => v is not null) : null;
         var (kind, text) = name switch
         {
-            "Bash" or "PowerShell" or "run_shell_command" => ("run", Input("command")),
+            "Bash" or "PowerShell" or "run_shell_command" or "run_command" => ("run", Input("command", "CommandLine")),
             "Edit" or "Write" or "MultiEdit" or "NotebookEdit" or "write_file" or "replace" => ("edit", Input("file_path", "notebook_path", "path")),
             "WebSearch" or "WebFetch" or "google_web_search" or "web_fetch" => ("search", Input("query", "url", "prompt")),
             _ => ("tool", string.Join(" · ", new[] { name, Input("file_path", "path", "absolute_path", "dir_path", "pattern", "description") }.Where(p => p is not null)))

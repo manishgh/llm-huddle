@@ -405,6 +405,7 @@ nav.page-crumb{padding-top:16px}
 .framed .unit.claude{background:#402b27;color:#ff996d}
 .framed .unit.codex{background:#193b35;color:#7ce6c5}
 .framed .unit.gemini{background:#232e50;color:#88baff}
+:is(#studio,.hu,.framed) .unit.antigravity{background:#1f3a46;color:#7fd4ee}
 @media(min-width:1650px){
  .hu.railhost :is(.agent,.project,.plug){font-size:14px}
  .hu.railhost small{font-size:12px}

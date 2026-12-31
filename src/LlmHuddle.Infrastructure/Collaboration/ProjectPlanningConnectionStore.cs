@@ -33,14 +33,16 @@ public sealed class ProjectPlanningConnectionStore
         using var lookup=Command(db,tx,"SELECT value FROM project_planning_connections WHERE project=$p AND agent=$a",("$p",project),("$a",agent));
         var old=lookup.ExecuteScalar() is string json?JsonSerializer.Deserialize<ProjectPlanningConnection>(json):null;
         workspace=Path.TrimEndingDirectorySeparator(Path.GetFullPath(workspace));
-        if(old is not null&&(old.Host!=host||!old.WorkspacePath.Equals(workspace,OperatingSystem.IsWindows()?StringComparison.OrdinalIgnoreCase:StringComparison.Ordinal)))
+        // Antigravity's command was installed after the project was made. Nothing has answered through the old route yet.
+        var moved=enabled&&host=="agy"&&old is {Host:"antigravity",NativeId:null,LastHeartbeatUtc:null};
+        if(old is not null&&(old.Host!=host&&!moved||!old.WorkspacePath.Equals(workspace,OperatingSystem.IsWindows()?StringComparison.OrdinalIgnoreCase:StringComparison.Ordinal)))
             throw new InvalidOperationException("Existing planning connection is bound to another host or node workspace; no native chat will be reused under a changed binding.");
-        if(old is not null&&(onlyIfMissing||old.Enabled==enabled))return Present(old);
+        if(old is not null&&!moved&&(onlyIfMissing||old.Enabled==enabled))return Present(old);
         using var count=Command(db,tx,"SELECT count(*) FROM project_planning_connections WHERE json_extract(value,'$.Enabled')=1");
         if(enabled&&Convert.ToInt64(count.ExecuteScalar())>=128)throw new InvalidOperationException("Native planning connection limit reached.");
         var value=new ProjectPlanningConnection(old?.ConnectionId??Guid.NewGuid().ToString("N"),project,agent,host,workspace,enabled,Guid.NewGuid().ToString("N"),
             enabled?(old?.Status=="uncertain"?"uncertain":"waiting"):"disconnected",enabled?"Text-only planning enabled; awaiting the configured native host. No work permission granted.":"Planning disconnected; no future host calls authorized.",old?.NativeId,null,_clock.GetUtcNow())
-        { RequiresProjectBoundHost=old?.RequiresProjectBoundHost??(onlyIfMissing&&enabled&&host=="antigravity") };
+        { RequiresProjectBoundHost=moved?false:old?.RequiresProjectBoundHost??(onlyIfMissing&&enabled&&host=="antigravity") };
         Save(db,tx,value);return Present(value);
     });
     public bool Heartbeat(string id,string generation,string status,string detail)=>Transaction((db,tx)=>

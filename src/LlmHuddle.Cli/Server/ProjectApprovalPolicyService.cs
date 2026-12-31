@@ -23,7 +23,7 @@ internal sealed class ProjectApprovalPolicyService(PlanningHuddleStore plans,Nat
             foreach(var scope in participants)
             {
                 var registration=registrations.FirstOrDefault(r=>r.AgentId==scope.AgentId);
-                var family=scope.Host switch{"codex"=>LlmHuddle.Core.Protocol.ModelFamily.CodexGpt,"claude"=>LlmHuddle.Core.Protocol.ModelFamily.Claude,"antigravity"=>LlmHuddle.Core.Protocol.ModelFamily.Gemini,_=>LlmHuddle.Core.Protocol.ModelFamily.Unknown};
+                var family=scope.Host switch{"codex"=>LlmHuddle.Core.Protocol.ModelFamily.CodexGpt,"claude"=>LlmHuddle.Core.Protocol.ModelFamily.Claude,"antigravity" or "agy" or "gemini"=>LlmHuddle.Core.Protocol.ModelFamily.Gemini,_=>LlmHuddle.Core.Protocol.ModelFamily.Unknown};
                 if(registration is null||family==LlmHuddle.Core.Protocol.ModelFamily.Unknown||registration.Family!=family||!NativeDestinationService.SameFolder(registration.WorkspaceRoot,node))
                     throw new ArgumentException("Each policy participant must be registered with the selected native family in this node workspace.");
                 if(string.IsNullOrWhiteSpace(scope.WorkspacePath)||!Path.IsPathFullyQualified(scope.WorkspacePath)||!Directory.Exists(scope.WorkspacePath)||scope.WorkspacePath.StartsWith("\\\\",StringComparison.Ordinal)||scope.WorkspacePath.StartsWith("//",StringComparison.Ordinal))
@@ -45,7 +45,7 @@ internal sealed class ProjectApprovalPolicyService(PlanningHuddleStore plans,Nat
         {
             ct.ThrowIfCancellationRequested();
             // The switch covers agents on other computers too. Each delivery checks its own agent and folder again.
-            if(!policy.WholeProject&&policy.Participants.Any(p=>!Directory.Exists(p.WorkspacePath)||!registered.Any(r=>r.AgentId==p.AgentId&&r.Family==(p.Host switch{"codex"=>LlmHuddle.Core.Protocol.ModelFamily.CodexGpt,"claude"=>LlmHuddle.Core.Protocol.ModelFamily.Claude,"antigravity"=>LlmHuddle.Core.Protocol.ModelFamily.Gemini,_=>LlmHuddle.Core.Protocol.ModelFamily.Unknown})&&NativeDestinationService.SameFolder(r.WorkspaceRoot,node))))continue;
+            if(!policy.WholeProject&&policy.Participants.Any(p=>!Directory.Exists(p.WorkspacePath)||!registered.Any(r=>r.AgentId==p.AgentId&&r.Family==(p.Host switch{"codex"=>LlmHuddle.Core.Protocol.ModelFamily.CodexGpt,"claude"=>LlmHuddle.Core.Protocol.ModelFamily.Claude,"antigravity" or "agy" or "gemini"=>LlmHuddle.Core.Protocol.ModelFamily.Gemini,_=>LlmHuddle.Core.Protocol.ModelFamily.Unknown})&&NativeDestinationService.SameFolder(r.WorkspaceRoot,node))))continue;
             foreach(var h in plans.List(policy.ProjectId).Where(h=>h.AllAccepted&&!h.RequireManualApproval&&!h.RequiresFreshApproval&&h.State is PlanningHuddleState.Planning or PlanningHuddleState.ChangesRequested))
             {
                 ct.ThrowIfCancellationRequested();

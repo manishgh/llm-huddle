@@ -165,8 +165,10 @@ internal sealed partial class ProjectTeam
         foreach (var id in agents)
         {
             if (computers?.Place(project, id)?.Problem is { } problem) throw new InvalidOperationException(problem);
-            var host = known.GetValueOrDefault(id)?.Family switch { ModelFamily.CodexGpt => "codex", ModelFamily.Claude => "claude", ModelFamily.Gemini => "gemini", _ => throw new InvalidOperationException("Add " + id + " to the workspace again.") };
-            Connect(project, id, host);
+            var tool = HostOf(id, known.GetValueOrDefault(id)?.Family) ?? throw new InvalidOperationException("Add " + id + " to the workspace again.");
+            if (tool == "antigravity" && computers?.IsRemote(id) == true) tool = "gemini";
+            Connect(project, id, tool);
+            var host = CommandOf(tool)!;
             if (destinations.CurrentProjectDefaults(project, [id]).Count > 0) continue;
             var folder = context?.Store.Folders(project).GetValueOrDefault(id) ?? destinations.GetProjectWorkingFolder(project) ?? destinations.SetProjectWorkingFolder(project, Root)!;
             await native.SetProjectWorkDestinationAsync(project, id, host, "new", null, folder, StepId(requestId, "work:" + id), allowEdits && CanEdit(host), ct);

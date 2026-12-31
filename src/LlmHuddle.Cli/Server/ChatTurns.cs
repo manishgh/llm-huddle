@@ -88,7 +88,8 @@ internal sealed partial class NativeDestinationService
         var saved = destinations.CurrentProjectDefaults(project, [agent]).FirstOrDefault();
         var family = registrations.FirstOrDefault(r => r.AgentId == agent)?.Family;
         var known = adapters.FirstOrDefault(a => a.Info.Host == saved?.Host && a is not AntigravityDestinationHost) ??
-            adapters.Where(a => a.Family == family && a is not AntigravityDestinationHost).OrderByDescending(a => a.Info.Available).FirstOrDefault();
+            adapters.Where(a => a.Family == family && a is not AntigravityDestinationHost)
+                .OrderByDescending(a => a.Info.Host == ProjectTeam.CommandOf(ProjectTeam.HostOf(agent, family))).ThenByDescending(a => a.Info.Available).FirstOrDefault();
         var adapter = known is null ? null : Adapter(project, agent, known.Info.Host);
         // A linked chat keeps working in its own folder.
         if (adapter is not null && saved?.ForkFrom is not null) return saved with { Status = "ready", Detail = "Ready.", AllowWorkspaceEdits = false };
@@ -100,7 +101,7 @@ internal sealed partial class NativeDestinationService
     {
         var adapter = Adapter(project, d.AgentId, d.Host);
         if (adapter is { IsRemote: true, Info.Available: false }) return adapter.Info.Detail;
-        if (adapter is null or AntigravityDestinationHost || !adapter.Info.Available) return "Its command-line tool is not installed on this computer.";
+        if (adapter is null or AntigravityDestinationHost || !adapter.Info.Available) return d.Host is "agy" or "antigravity" ? AntigravityHostProjectAdapter.NeedsAgy : "Its command-line tool is not installed on this computer.";
         if (!registrations.Any(r => r.AgentId == d.AgentId && r.Family == adapter.Family && SameFolder(r.WorkspaceRoot, config.ResolvedWorkspaceRoot ?? Environment.CurrentDirectory)))
             return "Add this agent to the workspace again.";
         if (d.WorkspacePath.Length == 0) return "Choose the project folder first.";

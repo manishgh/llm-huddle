@@ -117,6 +117,23 @@ internal sealed class FolderHostProjectAdapter(string host,string label,string c
 }
 internal sealed class AntigravityHostProjectAdapter(IManagedSessionManager sessions, bool? installedOverride=null, AgentRegistry? agents=null, RemoteComputers? computers=null):IHostProjectAdapter
 {
+    internal const string NeedsAgy = "Antigravity's command-line tool (agy) is not installed on this computer. Huddle needs it to create a project and chat there and to get answers. " +
+        "Install it from antigravity.google/docs/cli/install, run agy once to sign in, then restart Huddle.";
+
+    /// <summary>The Antigravity project for a new chat. A project that is being created right now gets a moment to appear.</summary>
+    internal static async Task<string?> ProjectForChatAsync(HostProjectStore projects, string project, string workspace, CancellationToken ct)
+    {
+        for (var tries = 0; ; tries++)
+        {
+            var binding = projects.List(project).FirstOrDefault(b => b.Host == "antigravity");
+            if (binding is null || !NativeDestinationService.SameFolder(binding.WorkspacePath, workspace)) return null;
+            if (binding.NativeProjectId is { } known) return known;
+            if (AntigravityDesktopIndex.ProjectOf(workspace) is { } found) return found;
+            if (binding is not { Kind: "native", Status: "requested" or "opened" } || DateTimeOffset.UtcNow - binding.CreatedAtUtc > TimeSpan.FromMinutes(1) || tries >= 15) return null;
+            await Task.Delay(TimeSpan.FromSeconds(1), ct);
+        }
+    }
+
     public HostProjectCapability Capability
     {
         get
@@ -125,7 +142,7 @@ internal sealed class AntigravityHostProjectAdapter(IManagedSessionManager sessi
             var desktop = installedOverride ?? LocalHostDiscovery.HasDesktop("antigravity");
             var available = desktop || agyCli;
             return new("antigravity","Antigravity",available,agyCli,true,
-                available ? "Connect Antigravity to this project folder." : "Connect Antigravity via MCP or install Antigravity.",
+                desktop && !agyCli ? NeedsAgy : available ? "Connect Antigravity to this project folder." : "Connect Antigravity via MCP or install Antigravity.",
                 "Create project and chat",Vendor:"Google",DesktopInstalled:desktop,CliInstalled:agyCli,
                 SurfaceSummary:LocalHostDiscovery.SurfaceLabel(desktop,agyCli));
         }

@@ -26,8 +26,19 @@ internal sealed partial class ProjectTeam(NativeDestinationService native, Nativ
         ["codex"] = ("codex", "Codex", ModelFamily.CodexGpt),
         ["claude"] = ("claude", "Claude", ModelFamily.Claude),
         ["gemini"] = ("gemini", "Gemini", ModelFamily.Gemini),
-        ["antigravity"] = ("gemini", "Gemini", ModelFamily.Gemini)
+        ["antigravity"] = ("antigravity", "Antigravity", ModelFamily.Gemini)
     };
+
+    /// <summary>The tool of an agent on this computer. Gemini CLI and Antigravity use the same models, so only the name tells them apart.</summary>
+    internal static string? HostOf(string agentId, ModelFamily? family) => family switch
+    {
+        ModelFamily.CodexGpt => "codex",
+        ModelFamily.Claude => "claude",
+        ModelFamily.Gemini => agentId == "gemini" || agentId.StartsWith("gemini-", StringComparison.Ordinal) ? "gemini" : "antigravity",
+        _ => null
+    };
+    /// <summary>The name of the command that answers for this tool.</summary>
+    internal static string? CommandOf(string? host) => host == "antigravity" ? "agy" : host;
     private string Root => Path.GetFullPath(config.ResolvedWorkspaceRoot ?? Environment.CurrentDirectory);
 
     internal async Task<ProjectTeamState> SetUpAsync(string project, TeamSetup setup, CancellationToken ct)
@@ -57,17 +68,18 @@ internal sealed partial class ProjectTeam(NativeDestinationService native, Nativ
                 {
                     // Its tool runs on the other computer. Nothing is needed here.
                     if (place.Problem is { } problem) throw new InvalidOperationException(problem);
-                    var host = RemoteHost(choice.Host);
+                    var host = choice.Host;
                     Connect(project, id, host);
                     if (destinations.CurrentProjectDefaults(project, [id]).Count == 0)
                         await native.SetProjectWorkDestinationAsync(project, id, host, "new", null, folder, StepId(setup.RequestId, id), setup.AllowWorkspaceEdits, ct);
                     members.Add(id);
                     continue;
                 }
-                var cli = native.Hosts().FirstOrDefault(h => h.Host == (choice.Host == "antigravity" ? "gemini" : choice.Host));
+                var cli = native.Hosts().FirstOrDefault(h => h.Host == CommandOf(choice.Host));
                 if (cli is not { Available: true })
                 {
-                    failures[id] = new(id, agent.DisplayName, choice.Host, "waiting-for-host", "Its command-line tool is not installed on this computer.");
+                    failures[id] = new(id, agent.DisplayName, choice.Host, "waiting-for-host",
+                        choice.Host == "antigravity" ? AntigravityHostProjectAdapter.NeedsAgy : "Its command-line tool is not installed on this computer.");
                     if (choice.Host != "antigravity") continue;
                 }
                 Connect(project, id, choice.Host);
@@ -97,7 +109,7 @@ internal sealed partial class ProjectTeam(NativeDestinationService native, Nativ
         var names = (await registry.ListAgentsAsync(ct)).ToDictionary(a => a.AgentId, a => a.DisplayName, StringComparer.Ordinal);
         var status = general is null ? [] : await native.ListAsync(project, general.HuddleId, ct);
         return new(destinations.GetProjectWorkingFolder(project), destinations.GetProjectWorkspaceMode(project), general?.HuddleId,
-            status.Select(d => new TeamMember(d.AgentId, names.GetValueOrDefault(d.AgentId) ?? d.AgentId, d.Host, d.Status, d.Detail, d.Place)).ToArray());
+            status.Select(d => new TeamMember(d.AgentId, names.GetValueOrDefault(d.AgentId) ?? d.AgentId, d.Host == "agy" ? "antigravity" : d.Host, d.Status, d.Detail, d.Place)).ToArray());
     }
 
     /// <summary>Lets the owner add an installed CLI as an agent. The CLI does not have to register itself first.</summary>
@@ -123,8 +135,10 @@ internal sealed partial class ProjectTeam(NativeDestinationService native, Nativ
 
     private void Connect(string project, string agentId, string host)
     {
-        if (!connections.List(project).Any(c => c.AgentId == agentId))
-            connections.Set(project, agentId, computers?.IsRemote(agentId) == true ? host : PlanningHost(host), Root, true, onlyIfMissing: true);
+        var planning = computers?.IsRemote(agentId) == true ? host : PlanningHost(host);
+        if (connections.List(project).FirstOrDefault(c => c.AgentId == agentId) is not { } old ||
+            old is { Host: "antigravity", Enabled: true, NativeId: null, LastHeartbeatUtc: null } && planning == "agy")
+            connections.Set(project, agentId, planning, Root, true, onlyIfMissing: true);
     }
 
     private async Task<AgentRegistration> RegisterAsync(TeamAgent choice, CancellationToken ct)
@@ -135,7 +149,7 @@ internal sealed partial class ProjectTeam(NativeDestinationService native, Nativ
         var agents = await registry.ListAgentsAsync(ct);
         var existing = agents.FirstOrDefault(a => a.AgentId == id);
         if (existing is null && choice.AgentId is null)
-            existing = agents.Where(a => a.Family == known.Family && computers?.IsRemote(a.AgentId) != true && NativeDestinationService.SameFolder(a.WorkspaceRoot, Root)).ToArray() is [var only] ? only : null;
+            existing = agents.Where(a => HostOf(a.AgentId, a.Family) == choice.Host && computers?.IsRemote(a.AgentId) != true && NativeDestinationService.SameFolder(a.WorkspaceRoot, Root)).ToArray() is [var only] ? only : null;
         if (existing is not null)
             return existing.Family == known.Family && NativeDestinationService.SameFolder(existing.WorkspaceRoot, Root) ? existing
                 : throw new InvalidOperationException("Another agent already uses this name.");
@@ -145,14 +159,11 @@ internal sealed partial class ProjectTeam(NativeDestinationService native, Nativ
         return await registry.UpsertAgentAsync(new(id, known.Name + number, known.Family, "default", BillingMode.SubscriptionCli, Root, now, now), ct);
     }
 
-    // The Gemini agent is offered under the name of the desktop app here. Elsewhere only its command-line tool counts.
-    private static string RemoteHost(string host) => host == "antigravity" ? "gemini" : host;
-
     /// <summary>Adds an agent that runs on another computer. It gets its own name, because an agent never changes its computer.
     /// The connection, the folder and the tool are checked first.</summary>
     private async Task<AgentRegistration> RegisterRemoteAsync(string project, TeamAgent choice, CancellationToken ct)
     {
-        var host = RemoteHost(choice.Host);
+        var host = choice.Host;
         if (computers is null || !RemoteComputers.Hosts.Contains(host)) throw new ArgumentException("This tool cannot run on another computer.");
         var folder = RemoteComputers.Folder(choice.Folder);
         var computer = destinations.Computers().FirstOrDefault(c => c.Name == choice.Computer) ?? throw new ArgumentException("Add this computer first.");
@@ -180,9 +191,8 @@ internal sealed partial class ProjectTeam(NativeDestinationService native, Nativ
         return await registry.UpsertAgentAsync(agent, ct);
     }
 
-    // Google ships its CLI as "gemini" or, with Antigravity, as "agy".
-    private static string PlanningHost(string host) =>
-        host == "gemini" && InstalledCliNativeAdapter.ResolveInstalled("gemini") is null && InstalledCliNativeAdapter.ResolveInstalled("agy") is not null ? "agy" : host;
+    // Without its command, Antigravity can still take part through a sidecar.
+    private static string PlanningHost(string host) => host == "antigravity" && InstalledCliNativeAdapter.ResolveInstalled("agy") is not null ? "agy" : host;
 
     internal static string StepId(string requestId, string step) =>
         new Guid(SHA256.HashData(Encoding.UTF8.GetBytes("team:" + requestId + ":" + step))[..16]).ToString("D");

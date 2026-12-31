@@ -66,8 +66,8 @@ public static class ServiceRegistration
         services.AddSingleton<HostProjectService>();
         services.AddSingleton<INativePlanningCaller, CodexPlanningCaller>();
         services.AddSingleton<INativePlanningCaller, ClaudePlanningCaller>();
-        services.AddSingleton<INativePlanningCaller>(_ => new GeminiCliPlanningCaller("gemini"));
-        services.AddSingleton<INativePlanningCaller>(_ => new GeminiCliPlanningCaller("agy"));
+        services.AddSingleton<INativePlanningCaller>(_ => new GeminiCliPlanningCaller());
+        services.AddSingleton<INativePlanningCaller>(_ => new AntigravityPlanningCaller());
         static string ToolHome(string variable, string folder) =>
             Environment.GetEnvironmentVariable(variable) ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), folder);
         services.AddSingleton(new ExistingSessionCatalog(ToolHome("CODEX_HOME", ".codex"), ToolHome("CLAUDE_CONFIG_DIR", ".claude"), ToolHome("GEMINI_CONFIG_DIR", ".gemini"),
@@ -85,9 +85,12 @@ public static class ServiceRegistration
             projectChats: new ClaudeProjectChats(provider.GetRequiredService<HostProjectStore>(), provider.GetRequiredService<PlanningHuddleStore>(),
                 Path.Combine(ToolHome("CLAUDE_CONFIG_DIR", ".claude"), "projects"))));
         services.AddSingleton<INativeHostAdapter>(provider => new InstalledCliNativeAdapter("gemini",
-            InstalledCliNativeAdapter.ResolveInstalled("gemini") ?? InstalledCliNativeAdapter.ResolveInstalled("agy"),
+            InstalledCliNativeAdapter.ResolveInstalled("gemini"),
             Path.Combine(ToolHome("GEMINI_CONFIG_DIR", ".gemini"), "sessions"), credentials: credentials,
             sessionFile: provider.GetRequiredService<ExistingSessionCatalog>().GeminiFile, activity: provider.GetRequiredService<AgentActivityLog>()));
+        services.AddSingleton<INativeHostAdapter>(provider => new InstalledCliNativeAdapter("agy", InstalledCliNativeAdapter.ResolveInstalled("agy"),
+            Path.Combine(ToolHome("GEMINI_CONFIG_DIR", ".gemini"), "antigravity-cli"), credentials: credentials, activity: provider.GetRequiredService<AgentActivityLog>(),
+            nativeProject: (scope, d, ct) => AntigravityHostProjectAdapter.ProjectForChatAsync(provider.GetRequiredService<HostProjectStore>(), scope.ProjectId, d.WorkspacePath, ct)));
         services.AddSingleton<INativeHostAdapter>(_ => new AntigravityDestinationHost(root));
         services.AddSingleton<IAntigravityDesktopLauncher, AntigravityDesktopLauncher>();
         services.AddSingleton<NativeDestinationService>();

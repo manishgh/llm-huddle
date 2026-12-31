@@ -17,6 +17,8 @@ internal sealed record PlanningParticipant(string AgentId, string DisplayName, b
     /// <summary>The computer this agent runs on when it is not this one, and the projects in which it has a folder there.</summary>
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] public string? Computer { get; init; }
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] public IReadOnlyList<string>? Projects { get; init; }
+    /// <summary>What the owner has to do before this tool can answer.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] public string? Missing { get; init; }
 }
 
 internal sealed class PlanningParticipantCatalog(WorkspaceConfig config, AgentRegistry bus, IManagedSessionManager sessions,
@@ -65,38 +67,41 @@ internal sealed class PlanningParticipantCatalog(WorkspaceConfig config, AgentRe
         var defaults = new (string Id, string Name, ModelFamily Family)[]
         {
             ("codex", "Codex", ModelFamily.CodexGpt),
-            ("gemini", "Gemini", ModelFamily.Gemini),
-            ("claude", "Claude", ModelFamily.Claude)
+            ("claude", "Claude", ModelFamily.Claude),
+            ("antigravity", "Antigravity", ModelFamily.Gemini),
+            ("gemini", "Gemini CLI", ModelFamily.Gemini)
         };
         var claudeCliAvailable = InstalledCliNativeAdapter.ResolveInstalled("claude") is not null;
         var agyCliAvailable = PtyManagedSessionManager.ResolveExecutable("agy") is not null;
+        var agyMissing = !agyCliAvailable && LocalHostDiscovery.HasDesktop("antigravity");
 
         void Add(string id, string name, string? provider, bool registered, string? nativeHost = null, bool canConnectPlanning = false)
         {
             if (string.IsNullOrWhiteSpace(id) || id.StartsWith("api-", StringComparison.OrdinalIgnoreCase) ||
                 items.Any(x => x.AgentId.Equals(id, StringComparison.OrdinalIgnoreCase))) return;
             var launcher = providers.FirstOrDefault(p => p.ProviderId.Equals(provider, StringComparison.OrdinalIgnoreCase));
-            var canLaunch = launcher?.Available == true || (string.Equals(provider, "gemini", StringComparison.OrdinalIgnoreCase) && agyCliAvailable);
-            items.Add(new(id, name, registered, presence.IsListening(id), launcher?.ProviderId, canLaunch, false, 0, nativeHost, canConnectPlanning));
+            var canLaunch = launcher?.Available == true || (nativeHost == "antigravity" && agyCliAvailable);
+            items.Add(new(id, name, registered, presence.IsListening(id), launcher?.ProviderId, canLaunch, false, 0, nativeHost, canConnectPlanning)
+                { Missing = nativeHost == "antigravity" && agyMissing ? AntigravityHostProjectAdapter.NeedsAgy : null });
         }
 
         var places = destinations?.RemoteAgents() ?? new Dictionary<string, string>();
         var computers = destinations?.Computers().Select(c => c.Name).ToHashSet(StringComparer.Ordinal) ?? [];
         foreach (var (id, name, family) in defaults)
         {
-            var nativeHost = id == "gemini" ? "antigravity" : id;
-            var matches = registrations.Where(r => r.Family == family && !places.ContainsKey(r.AgentId)).ToArray();
+            var nativeHost = id;
+            var matches = registrations.Where(r => ProjectTeam.HostOf(r.AgentId, r.Family) == id && !places.ContainsKey(r.AgentId)).ToArray();
             if (matches.Length == 0) Add(id, name, id, false, nativeHost);
             foreach (var r in matches)
             {
-                var supportsPlanning = (nativeHost is "codex" or "antigravity" || (nativeHost == "claude" && claudeCliAvailable)) &&
+                var supportsPlanning = (nativeHost is "codex" or "antigravity" or "gemini" || (nativeHost == "claude" && claudeCliAvailable)) &&
                     NativeDestinationService.SameFolder(r.WorkspaceRoot, root);
                 Add(r.AgentId, r.DisplayName == id ? name : r.DisplayName, id, true, nativeHost, supportsPlanning);
             }
         }
         foreach (var r in registrations.Where(r => places.ContainsKey(r.AgentId)))
         {
-            var host = defaults.FirstOrDefault(d => d.Family == r.Family).Id;
+            var host = defaults.LastOrDefault(d => d.Family == r.Family).Id;
             items.Add(new(r.AgentId, r.DisplayName, true, presence.IsListening(r.AgentId), host, computers.Contains(places[r.AgentId]), false, 0, host, true)
                 { Computer = places[r.AgentId], Projects = destinations!.RemoteProjects(r.AgentId) });
         }

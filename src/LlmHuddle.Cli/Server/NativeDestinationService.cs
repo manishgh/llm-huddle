@@ -20,6 +20,8 @@ internal sealed record NativeDispatchScope(string ProjectId,string HuddleId,stri
     public string? Rules{get;init;}
     /// <summary>A file with the same text, for a tool that can read it from there. Other processes can read a command line.</summary>
     public string? RulesFile{get;init;}
+    /// <summary>The Antigravity project in which a new chat starts.</summary>
+    public string? NativeProject{get;init;}
     /// <summary>The whole conversation or plan is in the prompt. It goes through standard input: command lines are visible to other processes and limited in length.</summary>
     internal bool ThroughInput=>Chat||ShownIn is not null;
 }
@@ -344,7 +346,7 @@ internal sealed class NativeDestinationRunner(NativeDestinationService service):
 /// <summary>Official persistent CLI turn interfaces. Does not open or impersonate a desktop window.</summary>
 internal sealed class InstalledCliNativeAdapter(string host,string? executable,string sessionRoot,IReadOnlyList<string>? prefixArguments=null,
     Func<string,string,string,bool>? allowsProgress=null,LlmHuddle.Cli.Security.AgentLaunchCredentials? credentials=null,Func<string,string?>? sessionFile=null,AgentActivityLog? activity=null,
-    IProjectChats? projectChats=null):INativeHostAdapter
+    IProjectChats? projectChats=null,Func<NativeDispatchScope,NativeDestination,CancellationToken,Task<string?>>? nativeProject=null):INativeHostAdapter
 {
     private RemotePlace? _place;
     private RemoteComputers? _remote;
@@ -446,7 +448,17 @@ internal sealed class InstalledCliNativeAdapter(string host,string? executable,s
             args.AddRange(["--json",instruction??"-"]);
             return args;
         }
-        if(host is "gemini" or "agy")
+        if(host=="agy")
+        {
+            if(d.NativeId is null&&d.ForkFrom is not null)throw new InvalidOperationException("Antigravity cannot copy a chat.");
+            // The prompt is one JSON line on standard input, see AgyPrompt. Without a terminal, agy refuses every step that would need a permission.
+            var args=new List<string>{"--input-format","stream-json","--output-format","stream-json","--mode",d.AllowWorkspaceEdits?"accept-edits":"plan"};
+            if(IsConcreteModelId(modelId))args.AddRange(["--model",modelId!]);
+            if(d.NativeId is not null)args.Add("--conversation="+d.NativeId);
+            else if(scope?.NativeProject is {} inProject)args.Add("--project="+inProject);
+            return args;
+        }
+        if(host=="gemini")
         {
             var args=new List<string>();
             if(IsConcreteModelId(modelId))args.AddRange(["--model",modelId!]);
@@ -470,6 +482,7 @@ internal sealed class InstalledCliNativeAdapter(string host,string? executable,s
         if(instruction is not null)claudeArgs.Add(instruction);
         return claudeArgs;
     }
+    internal static string AgyPrompt(string text)=>JsonSerializer.Serialize(new{@event="user",message=new{content=text}})+"\n";
     public bool HidesRules=>!IsRemote&&(host is "codex" or "claude");
     public async Task<bool> TellAsync(string folder,string nativeId,string text,CancellationToken ct)
     {
@@ -504,10 +517,11 @@ internal sealed class InstalledCliNativeAdapter(string host,string? executable,s
         using var timeout=CancellationTokenSource.CreateLinkedTokenSource(ct);timeout.CancelAfter(TimeSpan.FromMinutes(15));
         if(_place is null)
         {
+            if(nativeProject is not null&&d.NativeId is null)scope=scope with {NativeProject=await nativeProject(scope,d,timeout.Token)};
             var (process,arguments)=Local(scope,d,instruction);
             var used=d.NativeId??d.ForkFrom;
             var before=host!="codex"?null:used is null?new TurnUsage(0,0,0,0):CodexSessionUsage.Total(sessionRoot,used);
-            var result=await RunAsync(process,arguments,scope,d,scope.ThroughInput?instruction:"",null,timeout.Token);
+            var result=await RunAsync(process,arguments,scope,d,host=="agy"?AgyPrompt(instruction):scope.ThroughInput?instruction:"",null,timeout.Token);
             // The owner reads this chat in the Codex app. Only chats of threads are copied; a chat the owner chose for work stays the one that is used.
             if(result.InUse&&scope.ThroughInput&&projectChats is not null&&await projectChats.CopyAsync(scope,d,timeout.Token) is {} copy)
             {

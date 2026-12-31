@@ -3,7 +3,7 @@ const nativeHostName=host=>({codex:'Codex',claude:'Claude',antigravity:'Antigrav
 const nativeHostTitle=(host,label)=>(label&&label!==host)?label:({codex:'ChatGPT / Codex',claude:'Claude / Claude CLI',antigravity:'Antigravity',gemini:'Gemini CLI',agy:'Antigravity CLI',cursor:'Cursor',ollama:'Ollama'})[host]||label||host;
 // The tools whose agents Huddle can start itself. Others connect through MCP.
 const TEAM_HOSTS=['codex','claude','gemini','antigravity'];
-const teamAgent=item=>({host:planningNativeHostId(item)==='agy'?'gemini':planningNativeHostId(item),...(item.registered?{agentId:item.agentId}:{})});
+const teamAgent=item=>({host:planningNativeHostId(item)==='agy'?'antigravity':planningNativeHostId(item),...(item.registered?{agentId:item.agentId}:{})});
 const teamStatusLabel=status=>({ready:'Ready',completed:'Ready',cancelled:'Ready',dispatching:'Answering…',failed:'Failed','waiting-for-host':'Not available',uncertain:'No answer confirmed'})[status]||humanWords(status);
 const teamProblem=agent=>['failed','waiting-for-host'].includes(agent.status);
 const nativeProjectSetupNeedsReview=binding=>['requested','failed','uncertain'].includes(binding?.status);
@@ -319,6 +319,7 @@ async function newNativeProjectPage(version) {
     };
     retry.onclick=()=>setup(choice);
     append(row,headRow,modeWrap,threadLabel,state,retry);
+    if(host==='antigravity'&&capability.desktopInstalled&&!capability.cliInstalled)row.append(node('p',capability.detail,'help'));
     hostGrid.append(row);
   }
   const origBind=bind;

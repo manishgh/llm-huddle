@@ -1,6 +1,6 @@
 'use strict';
 // Two more ways to start: pair chats that already exist, and connect two related repositories. Both use the same request as a new project.
-const START_AGENTS=[['codex','Codex'],['claude','Claude'],['gemini','Gemini']];
+const START_AGENTS=[['codex','Codex'],['claude','Claude'],['antigravity','Antigravity'],['gemini','Gemini CLI']];
 const startAgentName=host=>START_AGENTS.find(a=>a[0]===host)?.[1]||host;
 /** What every way to start asks: roles, approval and edits. */
 function startOptions(){
@@ -84,7 +84,7 @@ async function pairChatsPage(version){
 async function relatedProjectsPage(version){
   append(view,heading('Start','Connect two related repositories. One agent works in each, and they talk in one thread.'),startWays('#related-projects'));
   const hosts=await api('/native-project-hosts');if(version!==routeVersion)return;
-  const usable=START_AGENTS.filter(([host])=>hosts.items.some(h=>h.host===host&&h.available)||host==='gemini'&&hosts.items.some(h=>h.host==='antigravity'&&h.available));
+  const usable=START_AGENTS.filter(([host])=>hosts.items.some(h=>h.host===host&&h.available&&(host!=='antigravity'||h.cliInstalled)));
   if(usable.length<2){view.append(node('p','This needs two installed agents, such as Codex and Claude.','help'));return}
   const options=startOptions(),name=hu.input('e.g. Shop'),place=hu.input('Folder for the copy',4096),message=node('textarea'),isAddress=v=>/^(https|ssh):\/\//i.test(v)||/^[\w.-]{2,}@[\w.-]+:\S+$/.test(v);let ownName=false;
   message.rows=4;message.maxLength=8000;message.placeholder='e.g. Add delivery times to the shop API and show them in the app.';place.value=projectsFolder;
@@ -106,7 +106,7 @@ async function relatedProjectsPage(version){
     if(sides.some(s=>!s.source.value.trim()))throw new Error('Enter a folder or a Git address for both repositories.');
     if(!name.value.trim())throw new Error('Enter a project name.');
     return {name:name.value.trim(),workspacePath:place.value.trim()||null,createFolder:false,message:message.value.trim()||null,
-      agents:sides.map(s=>({host:s.agent.value==='gemini'&&!hosts.items.some(h=>h.host==='gemini'&&h.available)?'antigravity':s.agent.value,folder:s.source.value.trim()})),...options.value()};
+      agents:sides.map(s=>({host:s.agent.value,folder:s.source.value.trim()})),...options.value()};
   });
   append(form,hu.box('sides',...sides.map(s=>s.element)),placeField,hu.field('What do you want to do?',message),hu.field('Project name',name),options.element,status,submit);
   view.append(form);

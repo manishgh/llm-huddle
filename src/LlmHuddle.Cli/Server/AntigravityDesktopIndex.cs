@@ -25,7 +25,24 @@ internal static class AntigravityDesktopIndex
     internal static (string Project, string Chat)? FindDefault(HostProjectBinding binding, string? root = null)
     {
         root ??= Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".gemini");
-        var index = Path.Combine(root, "antigravity", "conversation_summaries.db");
+        // The command-line tool keeps its own list of chats. The app adds them to its list later.
+        return FindDefault(binding, root, "antigravity") ?? FindDefault(binding, root, "antigravity-cli");
+    }
+
+    /// <summary>The Antigravity project of this folder, when there is exactly one.</summary>
+    internal static string? ProjectOf(string workspace, string? root = null)
+    {
+        root ??= Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".gemini");
+        var configs = Path.Combine(root, "config", "projects");
+        if (!Directory.Exists(configs)) return null;
+        var found = Directory.EnumerateFiles(configs, "*.json").Where(file => Guid.TryParseExact(Path.GetFileNameWithoutExtension(file), "D", out var id)
+            && ContainsWorkspace(file, id, workspace)).Select(file => Path.GetFileNameWithoutExtension(file)).Take(2).ToArray();
+        return found is [var only] ? only : null;
+    }
+
+    private static (string Project, string Chat)? FindDefault(HostProjectBinding binding, string root, string app)
+    {
+        var index = Path.Combine(root, app, "conversation_summaries.db");
         var configs = Path.Combine(root, "config", "projects");
         if (!File.Exists(index) || !Directory.Exists(configs)) return null;
         (string Project, string Chat)? match = null;

@@ -22,17 +22,9 @@ internal sealed class NativeCliReplyCapture(string host,string? expectedId,bool 
             using var json=JsonDocument.Parse(line);var root=json.RootElement;
             if(root.ValueKind!=JsonValueKind.Object)return;
             if(root.TryGetProperty("parent_tool_use_id",out var parent)&&parent.ValueKind!=JsonValueKind.Null)return;
+            if(host=="agy"){Antigravity(root);return;}
             var idKey=host=="codex"?"thread_id":"session_id";
-            if(root.TryGetProperty(idKey,out var id))
-            {
-                if(id.ValueKind!=JsonValueKind.String||!Guid.TryParse(id.GetString(),out var uuid))_mismatch=true;
-                else
-                {
-                    var canonical=uuid.ToString("D");
-                    if(expectedId is not null&&(!Guid.TryParse(expectedId,out var expected)||expected!=uuid)||_observedId is not null&&_observedId!=canonical)_mismatch=true;
-                    _observedId??=canonical;
-                }
-            }
+            if(root.TryGetProperty(idKey,out var id))Identify(id);
             var type=String(root,"type");
             if(root.TryGetProperty("is_error",out var error)&&error.ValueKind==JsonValueKind.True)_failed=true;
             if(type is "error" or "turn.failed")_failed=true;
@@ -47,7 +39,7 @@ internal sealed class NativeCliReplyCapture(string host,string? expectedId,bool 
                     if(root.TryGetProperty("usage",out var used))_usage=CodexSessionUsage.Read(used);
                 }
             }
-            else if(host is "gemini" or "agy")
+            else if(host=="gemini")
             {
                 if(type=="message"&&String(root,"role")=="assistant")
                 {
@@ -82,6 +74,26 @@ internal sealed class NativeCliReplyCapture(string host,string? expectedId,bool 
             }
         }
         catch(JsonException){ /* Unstructured diagnostic output is never promoted to a reply. */ }
+    }
+    private void Identify(JsonElement id)
+    {
+        if(id.ValueKind!=JsonValueKind.String||!Guid.TryParse(id.GetString(),out var uuid)){_mismatch=true;return;}
+        var canonical=uuid.ToString("D");
+        if(expectedId is not null&&(!Guid.TryParse(expectedId,out var expected)||expected!=uuid)||_observedId is not null&&_observedId!=canonical)_mismatch=true;
+        _observedId??=canonical;
+    }
+    // Every line of agy names its event. The last one, "result", has the whole answer.
+    private void Antigravity(JsonElement root)
+    {
+        var kind=String(root,"event");
+        if(kind=="init"&&root.TryGetProperty("conversation_id",out var started))Identify(started);
+        if(kind!="result"||!root.TryGetProperty("result",out var result)||result.ValueKind!=JsonValueKind.Object)return;
+        // A run that never started a chat has an empty ID here.
+        if(result.TryGetProperty("conversation_id",out var id)&&!(id.ValueKind==JsonValueKind.String&&id.GetString()==""))Identify(id);
+        if(result.TryGetProperty("usage",out var used)&&Tokens(used,"input_tokens") is {} input&&Tokens(used,"output_tokens") is {} output)
+            _usage=new(input,Tokens(used,"cache_read_tokens")??0,0,output);
+        if(String(result,"status")=="SUCCESS"&&!_failed){SetReply(String(result,"response"));_completed=true;}
+        else _failed=true;
     }
     internal NativeDispatchResult Complete(int exitCode)
     {

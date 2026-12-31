@@ -1,5 +1,5 @@
 'use strict';
-// What every page shares: icons, agent pictures, and the sidebar with projects, agents and plugins.
+// What every page shares: icons, agent pictures, and the sidebar with projects, LLMs and plugins.
 // The Python edition has no overview endpoint and keeps the plain sidebar of index.html.
 const framePaths={
   search:'M18 10a8 8 0 1 1-16 0 8 8 0 0 1 16 0M16 16l6 6',
@@ -38,9 +38,9 @@ function frameIcon(key){
 }
 /** The picture of an agent. <info> is its entry in the list of agents, when there is one. */
 function frameAvatar(id,info,mini=false,title=''){
-  const host=planningNativeHostId(info||{agentId:id}),key=host==='antigravity'||host==='agy'?'gemini':host;
-  const known=['codex','gemini','claude'].includes(key),unit=node('span','','unit '+(mini?'mini ':'')+(known?key:''));
-  unit.append(known?frameIcon(key):(info?.displayName||agentName(id)).slice(0,1));
+  const host=planningNativeHostId(info||{agentId:id}),key=host==='agy'?'antigravity':host;
+  const known=['codex','gemini','claude'].includes(key),unit=node('span','','unit '+(mini?'mini ':'')+(known||key==='antigravity'?key:''));
+  unit.append(known?frameIcon(key):key==='antigravity'?'A':(info?.displayName||agentName(id)).slice(0,1));
   if(title)unit.title=title;
   return unit;
 }
@@ -157,8 +157,8 @@ function frameRender(){
   const team=project?frameData.team[projectId]:null,info=id=>frameData.catalog.find(a=>a.agentId===id);
   const roster=project?(team?.agents||[]).map(a=>({id:a.agentId,info:info(a.agentId)||{agentId:a.agentId,nativeHost:a.host},name:a.displayName||agentName(a.agentId),ready:!teamProblem(a),title:a.detail,
       note:teamStatusLabel(a.status)+(a.place?' · '+info(a.agentId)?.computer:'')})):
-    frameData.catalog.filter(a=>!a.metered&&(a.registered||a.canLaunch)&&TEAM_HOSTS.includes(teamAgent(a).host)).map(a=>({id:a.agentId,info:a,name:a.displayName,ready:a.canLaunch||a.listening,
-      note:a.computer?'On '+a.computer:a.canLaunch?'Installed':'Registered'}));
+    frameData.catalog.filter(a=>!a.metered&&(a.registered||a.canLaunch||a.missing)&&TEAM_HOSTS.includes(teamAgent(a).host)).map(a=>({id:a.agentId,info:a,name:a.displayName,ready:a.canLaunch||a.listening,title:a.missing,
+      note:a.missing?'Needs its agy tool':a.computer?'On '+a.computer:a.canLaunch?'Installed':'Registered'}));
   const page={project,huddleId:part==='huddle'?huddleId:null,at,roster,settings:project?fragment('project',projectId):null,
     plugin:()=>{const target=project||index?.projects[0];frameStartTab=target?'Plugins':null;location.hash=target?projectHome(target.projectId):'#new-project'}};
   const signature=JSON.stringify([area,projectId,part,huddleId,at,roster,index?.projects,index?.plugins,frameData.links,index?.threads.map(t=>[t.huddleId,t.name,threadNote(t)])]);

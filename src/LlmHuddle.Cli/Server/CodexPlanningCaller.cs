@@ -18,6 +18,7 @@ internal abstract class CliPlanningCaller(string host, string name, string? exec
     protected virtual string? HomeVariable => null;
     protected virtual string? Schema => null;
     protected abstract IReadOnlyList<string> Command(string schemaPath, string? modelId);
+    protected virtual string Prompt(string input) => input;
 
     internal INativePlanningCaller At(RemotePlace place, RemoteComputers remote)
     {
@@ -49,7 +50,7 @@ internal abstract class CliPlanningCaller(string host, string name, string? exec
             foreach (var arg in prefix.Concat(Command(schema, modelId))) start.ArgumentList.Add(arg);
             var allowed = new HashSet<string>(["PATH", "SystemRoot", "WINDIR", "COMSPEC", "PATHEXT", "TEMP", "TMP", "TMPDIR", "HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "LANG", "LC_ALL", "LC_CTYPE", "USER", "LOGNAME", HomeVariable ?? "HOME"], StringComparer.OrdinalIgnoreCase);
             foreach (var key in start.Environment.Keys.Where(k => !allowed.Contains(k)).ToArray()) start.Environment.Remove(key);
-            return await RunAsync(start, input, null, execution);
+            return await RunAsync(start, Prompt(input), null, execution);
         }
         finally { neutral.Delete(recursive: true); }
     }
@@ -58,7 +59,7 @@ internal abstract class CliPlanningCaller(string host, string name, string? exec
     {
         var ct = execution.Token;
         using var process = Process.Start(start) ?? throw new IOException($"Native {name} planner unavailable.");
-        var capture = new NativeCliReplyCapture(host == "agy" ? "gemini" : host, null, allowExpectedIdFallback: false);
+        var capture = new NativeCliReplyCapture(host, null, allowExpectedIdFallback: false);
         void Observe(string line) { if (progress?.Observe(line) != true) capture.Observe(line); }
         async Task ReadOutput()
         {
@@ -133,15 +134,22 @@ internal sealed class ClaudePlanningCaller(string? executable, IReadOnlyList<str
     }
 }
 
-/// <summary>Google ships its CLI as "gemini" or, with Antigravity, as "agy".</summary>
-internal sealed class GeminiCliPlanningCaller(string host, string? executable, IReadOnlyList<string> prefix) : CliPlanningCaller(host, "Gemini", executable, prefix)
+/// <summary>Antigravity's command-line tool. It is a different product from Gemini CLI, with its own options and output.</summary>
+internal sealed class AntigravityPlanningCaller(string? executable, IReadOnlyList<string> prefix) : CliPlanningCaller("agy", "Antigravity", executable, prefix)
 {
-    public GeminiCliPlanningCaller(string host = "gemini")
-        : this(host, host == "agy"
-            ? (InstalledCliNativeAdapter.ResolveInstalled("agy") ?? InstalledCliNativeAdapter.ResolveInstalled("gemini"))
-            : (InstalledCliNativeAdapter.ResolveInstalled("gemini") ?? InstalledCliNativeAdapter.ResolveInstalled("agy")), [])
+    public AntigravityPlanningCaller() : this(InstalledCliNativeAdapter.ResolveInstalled("agy"), []) { }
+    protected override string Prompt(string input) => InstalledCliNativeAdapter.AgyPrompt(input);
+    protected override IReadOnlyList<string> Command(string schemaPath, string? modelId)
     {
+        var args = new List<string> { "--input-format", "stream-json", "--output-format", "stream-json", "--mode", "plan" };
+        if (InstalledCliNativeAdapter.IsConcreteModelId(modelId)) args.AddRange(["--model", modelId!]);
+        return args;
     }
+}
+
+internal sealed class GeminiCliPlanningCaller(string? executable, IReadOnlyList<string> prefix) : CliPlanningCaller("gemini", "Gemini", executable, prefix)
+{
+    public GeminiCliPlanningCaller() : this(InstalledCliNativeAdapter.ResolveInstalled("gemini"), []) { }
     protected override IReadOnlyList<string> Command(string schemaPath, string? modelId) => Arguments(modelId);
 
     internal static IReadOnlyList<string> Arguments(string? modelId = null)

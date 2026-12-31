@@ -515,6 +515,8 @@ public sealed class PtyManagedSessionManager : IManagedSessionManager
         var candidates = new List<string> { Path.Combine(profile, ".local", "bin", command + ".exe"), Path.Combine(local, "Microsoft", "WinGet", "Links", command + ".exe") };
         if (command.Equals("codex", StringComparison.OrdinalIgnoreCase))
             candidates.AddRange([Path.Combine(profile, ".codex", "plugins", ".plugin-appserver", "codex.exe"), Path.Combine(profile, ".codex", ".sandbox-bin", "codex.exe")]);
+        // Google's installer puts agy here and does not always add it to PATH.
+        if (command.Equals("agy", StringComparison.OrdinalIgnoreCase)) candidates.Add(Path.Combine(local, "agy", "bin", "agy.exe"));
         if (command.Equals("claude", StringComparison.OrdinalIgnoreCase)) candidates.AddRange(ClaudeAppCopies(Path.Combine(local, "Claude-Data")));
         return candidates.FirstOrDefault(File.Exists) is { } found ? Path.GetFullPath(found) : null;
     }

@@ -114,6 +114,9 @@ internal static class TerminalAgent
             "gemini" or "agy" or "antigravity" => ModelFamily.Gemini, _ => null
         };
         var matches = (await agents.ListAgentsAsync(ct)).Where(a => a.Family == family && remote?.IsRemote(a.AgentId) != true).Select(a => a.AgentId).ToArray();
+        // Gemini CLI and Antigravity share a family. An agent of the tool itself comes first.
+        var tool = providerId == "agy" ? "antigravity" : providerId;
+        if (string.IsNullOrWhiteSpace(requested) && matches.Where(id => ProjectTeam.HostOf(id, family) == tool).ToArray() is { Length: > 0 } own) matches = own;
         if (string.IsNullOrWhiteSpace(requested)) return matches.Length == 1 ? matches[0] : null;
         return matches.FirstOrDefault(id => id.Equals(requested.Trim(), StringComparison.OrdinalIgnoreCase))
             ?? throw new ArgumentException("Choose a registered agent that uses this CLI.");

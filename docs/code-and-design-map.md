@@ -233,6 +233,6 @@ dotnet build llm-huddle.slnx -c Release
 dotnet test llm-huddle.slnx -c Release
 ```
 
-Page tests need Node.js, for example `node tests/interop/live_view_ui_smoke.cjs`. The tests in `tests/contract` need the Release build and the Python edition, for example `python tests/contract/editions.py dotnet python`. No test needs an account or costs money. GitHub runs them on Windows and Linux for every pull request ([`editions.yml`](../.github/workflows/editions.yml)).
+Page tests need Node.js, for example `node tests/interop/live_view_ui_smoke.cjs`. The tests in `tests/contract` need the Release build and the Python edition, for example `python tests/contract/editions.py dotnet python`. No test needs an account or costs money. GitHub runs them on Windows, Linux and macOS for every push ([`editions.yml`](../.github/workflows/editions.yml)).
 
 Both editions have the same features and must be able to open each other's workspace. Change both, and cover it with a test in `tests/contract`.

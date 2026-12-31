@@ -7,7 +7,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from .context import take_goal, take_notes
-from .native import command_of, executable, folder, host_of, public
+from .native import can_start, command_of, folder, host_of, public
 from .planning import AUTOMATIC_TURN_LIMIT, chat_turn_held, next_chat_turn
 from .storage import compact, fingerprint, now
 from .turn_delivery import HIDES_RULES, asked_by_owner, chat_prompt, chat_rules, deliver
@@ -69,7 +69,7 @@ class ChatTurns:
         host, place = d["Host"], d.get("RunFolder") or d["WorkspacePath"]
         if d["AgentId"] in self.store.remote_agents():
             return "This agent runs on another computer. Use the .NET edition for it."
-        if host == "antigravity" or not executable(host):
+        if host == "antigravity" or not can_start(host):
             return (
                 ANTIGRAVITY_MISSING
                 if host in ("agy", "antigravity")

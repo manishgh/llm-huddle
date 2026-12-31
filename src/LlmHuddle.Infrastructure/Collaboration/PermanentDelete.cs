@@ -26,6 +26,8 @@ public sealed partial class PlanningHuddleStore
         new("native-destinations.db", "host_project_requests", null, "binding IN " + Bindings),
         new("native-destinations.db", "host_project_bindings", null, "project=$p"),
         new("native-hosts/antigravity.db", "antigravity_destination_hosts", OfThread, "project=$p"),
+        new("antigravity-calls.db", "antigravity_calls", "project=$p AND status NOT IN ('queued','sending','sent')", "project=$p"),
+        new("antigravity-calls.db", "antigravity_helpers", null, "project=$p"),
         new("project-planning.db", "project_planning_turns", OfThread, "connection IN " + Connections),
         new("project-planning.db", "project_planning_native_chats", null, "connection IN " + Connections),
         new("project-planning.db", "project_planning_creation_prompts", null, "connection IN " + Connections),

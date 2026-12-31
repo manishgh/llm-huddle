@@ -14,7 +14,7 @@ import time
 from uuid import uuid4
 
 from .activity import TurnSteps
-from .native import executable, environment, public
+from .native import can_start, environment, executable, public
 from .planning import NEGOTIATING, addressed_to, build_repo_map
 from .storage import Conflict, compact, now
 from .turns import Capture, concrete_model
@@ -111,7 +111,8 @@ REPLY_SCHEMA = _object(
 
 
 class Connections:
-    def __init__(self, store, plans, context=None, log=None):
+    def __init__(self, store, plans, context=None, log=None, app=None):
+        self.app = app
         self.store, self.plans, self.context, self.log = store, plans, context, log
 
     def list(self, project=None):
@@ -300,6 +301,11 @@ class Connections:
             save(db, current)
             return turn
 
+    def folder(self, project):
+        with self.store.transaction("native-destinations") as db:
+            row = db.execute("SELECT workspace_path FROM project_working_folders WHERE project=?", (project,)).fetchone()
+        return row and row[0]
+
     def valid(self, c, h):
         with self.store.transaction("project-planning") as db:
             if not self.current(db, c):
@@ -322,7 +328,11 @@ class Connections:
         steps = self.log and TurnSteps(self.log, c["projectId"], h.get("parentId") or h["huddleId"], agent, host, "Planning")
         try:
             model = next((a.get("modelId") for a in self.store.agents() if a["agentId"] == agent), None)
-            result = self.call(host, model, prompt, lambda: self.valid(c, h))
+            folder = self.app and host == "agy" and self.app.installed and self.folder(c["projectId"])
+            if folder:
+                result = self.app.plan(c["projectId"], prompt, folder, lambda: not self.valid(c, h))
+            else:
+                result = self.call(host, model, prompt, lambda: self.valid(c, h))
             usage = result.usage
             if not result.success or not result.reply or result.truncated:
                 return True
@@ -449,7 +459,7 @@ class Connections:
             c["enabled"]
             and host in ("codex", "claude", "gemini", "agy")
             and c["agentId"] not in self.store.remote_agents()
-            and bool(executable(host))
+            and can_start(host)
             and any(
                 a["agentId"] == c["agentId"]
                 and a["family"] == CLI_HOST_FAMILY[host]

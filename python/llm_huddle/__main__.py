@@ -24,6 +24,7 @@ def main():
         "work-bridge",
         "wake-chat",
         "antigravity-chat-hook",
+        "antigravity-helper",
     ):
         cmd = sub.add_parser(name)
         cmd.add_argument("--workspace", type=Path, default=Path.cwd())
@@ -43,6 +44,8 @@ def main():
             cmd.add_argument("--wake-on-approval", action="store_true")
         if name in ("connect", "listen", "planning-bridge", "work-bridge", "wake-chat"):
             cmd.add_argument("--agent", help="the agent that speaks, for example codex")
+        if name == "antigravity-helper":
+            cmd.add_argument("--project")
         if name == "connect":
             cmd.add_argument("--url", default="http://127.0.0.1:5180/mcp")
             group = cmd.add_mutually_exclusive_group()
@@ -71,6 +74,11 @@ def main():
         from .owner_cli import shell
 
         shell(args.command, args.url)
+        return
+    if args.command == "antigravity-helper":
+        from .antigravity_app import run_helper
+
+        run_helper(root, args.project)
         return
     if args.command == "antigravity-chat-hook":
         from .hook import run

@@ -112,6 +112,20 @@ def detect_host_surfaces(host, cmd):
     return desktop, cli, summary
 
 
+def antigravity_home():
+    return Path(os.environ.get("GEMINI_CONFIG_DIR") or Path.home() / ".gemini")
+
+
+def antigravity_installed():
+    """The app is there and was opened at least once."""
+    return antigravity_home().is_dir() and detect_host_surfaces("antigravity", "agy")[0]
+
+
+def can_start(host):
+    """Whether Huddle can give this tool a task: through its command, or through the app for Antigravity."""
+    return bool(executable(host)) or host == "agy" and antigravity_installed()
+
+
 def environment():
     keys = "PATH SYSTEMROOT WINDIR COMSPEC PATHEXT TEMP TMP TMPDIR HOME USERPROFILE APPDATA LOCALAPPDATA XDG_CONFIG_HOME XDG_DATA_HOME XDG_CACHE_HOME LANG LC_ALL LC_CTYPE USER LOGNAME CODEX_HOME CLAUDE_CONFIG_DIR GEMINI_CLI_HOME GEMINI_CONFIG_DIR".split()
     return {k: v for k, v in os.environ.items() if k.upper() in keys}
@@ -293,6 +307,7 @@ class NativeProjects:
     def __init__(self, store, sessions):
         self.store = store
         self.sessions = sessions
+        self.app = None
         with store.transaction("native-destinations") as db:
             db.execute("""CREATE TABLE IF NOT EXISTS host_project_bindings(id TEXT PRIMARY KEY,project TEXT NOT NULL,host TEXT NOT NULL,
                 fingerprint TEXT NOT NULL,claim TEXT NOT NULL,value TEXT NOT NULL,UNIQUE(project,host))""")
@@ -313,7 +328,7 @@ class NativeProjects:
         ]
         for host, label, cmd, vendor in core:
             desktop, cli, summary = detect_host_surfaces(host, cmd)
-            cli_exe = bool(executable(cmd))
+            cli_exe = can_start(cmd)
             items.append(
                 dict(
                     host=host,
@@ -522,7 +537,7 @@ class NativeProjects:
                 host in ("claude", "gemini", "agy")
                 or mode == "move"
                 and host != "codex"
-                or not executable("agy" if host == "antigravity" else host)
+                or not can_start(command_of(host))
             ):
                 raise Conflict("Native project creation requires an available host adapter.")
             if not path.is_dir() and not (create and path.parent.is_dir()):
@@ -552,6 +567,13 @@ class NativeProjects:
                 b.update(Status="folder-bound", Detail="Project folder linked.")
             elif mode == "desktop":
                 b.update(Status="awaiting-chat", Detail="Open the project in Codex Desktop and send the prefilled first message.")
+            elif host == "antigravity" and self.app and self.app.installed:
+                self.app.add_project(project_id, str(path))
+                if selected:
+                    b.update(Status="confirmed", DefaultThreadId=selected, Detail="Antigravity chat linked.")
+                else:
+                    detail = "Antigravity adds the project by itself. Its chat appears with your first message."
+                    b.update(Status="opened", Detail=detail)
             elif host == "antigravity":
                 parent = None if selected else existing_project(path, project["name"])
                 session = self.sessions.native(

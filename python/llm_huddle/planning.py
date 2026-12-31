@@ -271,6 +271,33 @@ def mentions_of(e):
     return (data.get("mentions") if isinstance(data, dict) else None) or []
 
 
+def handoff(db, h, agent, terms):
+    """The message that a receipt of this agent answers."""
+    stages = ("received", "acknowledged", "answered")
+    if terms["status"] not in stages:
+        raise ValueError("Unknown receipt status.")
+    if terms["status"] == "answered":
+        bounded(terms.get("answer"), 8000)
+    elif terms.get("answer") is not None:
+        raise ValueError("Only an answered receipt accepts a message.")
+    rows = db.execute(
+        "SELECT payload_json FROM planning_huddle_events WHERE huddle_id=? ORDER BY sequence", (h["huddleId"],)
+    ).fetchall()
+    events = [json.loads(r[0]) for r in rows]
+    target = next((e for e in events if e["eventId"] == terms["eventId"] and e["revision"] == h["revision"]), None)
+    kinds = "work.review work.progress planning.discussion owner.message work.checkpoint_resolved work.native_reply".split()
+    data = json.loads((target or {}).get("dataJson") or "{}")
+    addressed = agent in (data.get("mentions") or []) or data.get("targetAgentId") == agent
+    if not target or target["kind"] not in kinds or wrote(target, agent) or not addressed:
+        raise ValueError("Choose a message addressed to you in this revision.")
+    for e in events:
+        if wrote(e, agent) and e["sequence"] > target["sequence"]:
+            said = json.loads(e.get("dataJson") or "{}")
+            if said.get("replyToEventId") == target["eventId"] and stages.index(said["receipt"]) >= stages.index(terms["status"]):
+                raise Conflict("This handoff already reached that stage or later.")
+    return target
+
+
 def from_plan(e):
     """True for an event in a chat thread that belongs to one of its plans."""
     return "planId" in (e.get("dataJson") or "") and "planId" in json.loads(e["dataJson"])
@@ -1100,13 +1127,25 @@ class Plans:
                     "agent.discuss_approved",
                     "agent.review",
                     "agent.checkpoint",
+                    "agent.step",
                 )
+                or operation == "agent.handoff"
+                and live_open
             ):
                 raise Conflict("This revision is closed for planning.")
             data = message = None
             if (
                 operation
-                in ("agent.propose_role", "agent.draft_plan", "agent.suggest_role", "agent.review", "agent.checkpoint")
+                in (
+                    "agent.propose_role",
+                    "agent.draft_plan",
+                    "agent.suggest_role",
+                    "agent.review",
+                    "agent.checkpoint",
+                    "agent.step",
+                )
+                or operation == "agent.handoff"
+                and terms["status"] == "answered"
                 or operation.startswith("agent.discuss")
             ):
                 if not p["remainingContributions"] and not is_chat(h):
@@ -1187,6 +1226,20 @@ class Plans:
                 data = dict(targetAgentId=target, verdict=verdict, mentions=mentions)
                 if terms.get("artifactRef") is not None and str(terms["artifactRef"]).strip():
                     data["artifactRef"] = bounded(terms["artifactRef"], 512).strip()
+            elif operation == "agent.step":
+                if not h["workAuthorized"]:
+                    raise Conflict("This revision is not approved.")
+                if terms["status"] not in ("running", "blocked", "done"):
+                    raise ValueError("Choose running, blocked or done.")
+                p["discussionCount"] += 1
+                kind, message, data = "work.progress", bounded(terms["summary"], 2000), dict(stepStatus=terms["status"])
+            elif operation == "agent.handoff":
+                target, message = handoff(db, h, identity, terms), terms.get("answer")
+                if terms["status"] == "answered":
+                    p["discussionCount"] += 1
+                # Receipts never trigger another turn.
+                kind = "handoff.receipt"
+                data = dict(replyToEventId=target["eventId"], receipt=terms["status"], recipient=target["actorId"])
             elif operation == "agent.checkpoint":
                 if not h["workAuthorized"]:
                     raise Conflict("This revision requires approval.")

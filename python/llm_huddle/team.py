@@ -13,7 +13,7 @@ from . import worktrees
 from .access import defaults, get_policy, materialize
 from .chat_turns import ANTIGRAVITY_MISSING
 from .linking import choose, existing_sessions
-from .native import command_of, executable, folder, host_of, public
+from .native import can_start, command_of, folder, host_of, public
 from .planning import is_chat
 from .storage import Conflict, compact, now
 
@@ -130,7 +130,7 @@ class Team:
 
     def connect(self, project, agent, host):
         # Without its command, Antigravity can still take part through a helper of the app.
-        planning = "agy" if host == "antigravity" and executable("agy") else host
+        planning = "agy" if host == "antigravity" and can_start("agy") else host
         self.connections.set(project, agent, True, True, planning)
 
     def ensure_members(self, project, agents, request):
@@ -168,12 +168,12 @@ class Team:
                 if choice.get("folder"):
                     self.context.set_folder(project, id, folder(own))
                 tool = command_of(host)
-                if not executable(tool):
+                if not can_start(tool):
                     fail("waiting-for-host", ANTIGRAVITY_MISSING if host == "antigravity" else NOT_INSTALLED)
                     if host != "antigravity":
                         continue
                 self.connect(project, id, host)
-                if executable(tool) and not self.destinations(project, [id]):
+                if can_start(tool) and not self.destinations(project, [id]):
                     self.set_destination(project, id, tool, own, step(request, id), body.get("allowWorkspaceEdits") is True)
                 members.append(id)
             except ValueError as problem:
@@ -211,7 +211,7 @@ class Team:
             return False
         saved = self.destinations(project, [agent])
         host = saved[0]["Host"] if saved else command_of(host_of(agent, registered["family"]))
-        return bool(host and host != "antigravity" and executable(host))
+        return bool(host and host != "antigravity" and can_start(host))
 
     def prepare(self, project, agents, request):
         """Gives each agent a way to be asked for its part, and a place to work. What the owner chose before is kept."""

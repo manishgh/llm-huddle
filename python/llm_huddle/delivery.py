@@ -19,7 +19,7 @@ from . import worktrees
 from .chat_turns import ChatTurns
 from .context import NOTE_RULE, ProjectContext, take_notes
 from .linking import WaitingPrompts
-from .native import executable, folder, public
+from .native import can_start, folder, public
 from .planning import AUTOMATIC_TURN_LIMIT, append, is_chat, parse_mentions
 from .storage import Conflict, compact, fingerprint, now
 from .turn_delivery import HIDES_RULES, ProjectChats, deliver, permissions, plan_instructions
@@ -171,6 +171,7 @@ class Deliveries:
         with store.transaction("native-destinations") as db:
             ensure_followup_table(db)
         self.chats = ChatTurns(self)
+        self.app = self.memory = None  # Set by the server.
 
     def registered(self, agent, host):
         return host in FAMILY and any(
@@ -345,7 +346,7 @@ class Deliveries:
             valid = (
                 supports(self.store, project, "" if future else hid, agent, mode, native, path)
                 if host == "antigravity"
-                else executable(host) and (not native or host == "agy" or known_chats(host, path, native))
+                else can_start(host) and (not native or host == "agy" or known_chats(host, path, native))
             )
             if not valid or not path.is_dir() or not self.registered(agent, host):
                 raise Conflict("Confirm the host, participant registration, folder and selected chat.")
@@ -383,10 +384,14 @@ class Deliveries:
         return bool(row and row[0])
 
     def recall(self, project, hid, messages):
-        return ""
+        """What other threads of the project said about the owner's last message."""
+        asked = next((e["message"] for e in reversed(messages) if e["kind"] == "owner.message"), None)
+        return self.memory.recall(project, hid, asked) if self.memory and asked else ""
 
     def execute(self, turn, h, d, first_turn, running=None):
         """Runs one turn to its end. Raises TimeoutError when it took too long or Huddle stops."""
+        if turn.host == "agy" and self.app and self.app.installed:
+            return self.app.answer(turn, lambda: self.closing)
         run = running or Running(turn, self.log)
         copied = False
         while True:
@@ -476,7 +481,7 @@ class Deliveries:
                 and not native
             ):
                 return
-            exe = executable(host)
+            exe = can_start(host)
             path = folder(d.get("RunFolder") or d["WorkspacePath"])
             if (
                 (
@@ -698,7 +703,7 @@ class Deliveries:
             replies = sum(e["kind"] == "work.native_reply" and e["sequence"] > owner_spoke for e in own)
             if target_seq > owner_spoke and replies > AUTOMATIC_TURN_LIMIT:
                 return
-            exe = executable(host)
+            exe = can_start(host)
             path = folder(d.get("RunFolder") or d["WorkspacePath"])
             if not exe or not path.is_dir() or not self.registered(agent, host):
                 return

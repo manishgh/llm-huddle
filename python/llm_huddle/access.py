@@ -172,7 +172,7 @@ class Access:
 
     def update_destination(self, project, agent, b, remove=False):
         from .delivery import known_chats
-        from .native import executable
+        from .native import can_start
 
         request = b["requestId"]
         UUID(request)
@@ -218,7 +218,7 @@ class Access:
             valid = not value or (
                 supports(self.store, project, "", agent, mode, native, path)
                 if host == "antigravity"
-                else executable(host) and (not native or host == "agy" or known_chats(host, path, native))
+                else can_start(host) and (not native or host == "agy" or known_chats(host, path, native))
             )
             if value and (not self.deliveries.registered(agent, host) or not valid or not path.is_dir()):
                 raise Conflict("Verify the host, participant, work folder and selected chat.")
@@ -233,7 +233,7 @@ class Access:
 
     def change_folder(self, project, b):
         from .delivery import known_chats
-        from .native import executable
+        from .native import can_start
         from .antigravity import supports
 
         path = folder(b["workspacePath"]) if b.get("workspacePath") else None
@@ -272,7 +272,7 @@ class Access:
                 valid = (
                     supports(self.store, project, "", agent, mode, native, path)
                     if host == "antigravity"
-                    else executable(host) and (not native or known_chats(host, path, native))
+                    else can_start(host) and (not native or host == "agy" or known_chats(host, path, native))
                 )
                 if not valid or not self.deliveries.registered(agent, host):
                     raise Conflict("Verify the host and chat in the selected folder.")

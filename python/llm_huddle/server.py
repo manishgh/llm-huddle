@@ -12,7 +12,7 @@ from starlette.responses import FileResponse, JSONResponse, Response, StreamingR
 from starlette.routing import Route, Mount
 from starlette.staticfiles import StaticFiles
 
-from .mcp_server import WakeReceipts, build_mcp, principal
+from .mcp_server import WakeReceipts, build_mcp, principal, tool_set
 from .models import ModelPlanning
 from .native_planning import Connections
 from .chats import Chats, chat_headers, chat_tools
@@ -21,8 +21,12 @@ from .collaboration_tools import collaboration_tools
 from .delivery import Deliveries, known_chats
 from .access import defaults, get_policy, materialize, policy_json
 from .antigravity import host_info, presence
+from .antigravity_app import AntigravityApp
+from .chat_turns import ANTIGRAVITY_MISSING
+from .erase import delete_forever
 from .linking import SessionLinks, existing_sessions
-from .native import NativeProjects, executable, folder, public
+from .memory import ProjectMemory
+from .native import NativeProjects, can_start, command_of, detect_host_surfaces, folder, host_of, public
 from .planning import Plans, ensure_planning_calls, work_thread
 from .security import agent_name
 from .sessions import Sessions, view
@@ -96,11 +100,15 @@ def create_app(workspace, port, bind="127.0.0.1", scheme="http"):
     native = NativeProjects(store, sessions)
     deliveries = Deliveries(store, plans, native)
     context, activity = deliveries.context, deliveries.log
-    connections = Connections(store, plans, context, activity)
+    antigravity = AntigravityApp(store, f"{scheme}://{authority}:{port}", activity)
+    memory = ProjectMemory(plans, store.state / "memory")
+    native.app = deliveries.app = antigravity
+    deliveries.memory = memory
+    connections = Connections(store, plans, context, activity, antigravity)
     team = Team(store, plans, deliveries, connections, native)
     links = SessionLinks(team)
     listeners = Counter()
-    mcp = build_mcp(store, plans, wakes, listeners, hosts, scheme)
+    mcp = build_mcp(store, plans, wakes, listeners, hosts, scheme, antigravity.calls)
     chats = Chats(store)
     chat_tools(mcp, chats, principal)
     collaboration = Collaboration(store)
@@ -126,7 +134,8 @@ def create_app(workspace, port, bind="127.0.0.1", scheme="http"):
                 nativeHost=host,
                 listening=any(k[0] == agent for k in listeners),
                 managedProviderId=provider if launcher else None,
-                canLaunch=bool(launcher and which(launcher["command"])),
+                canLaunch=bool(launcher and which(launcher["command"])) or host == "antigravity" and can_start("agy"),
+                missing=ANTIGRAVITY_MISSING if host == "antigravity" and unopened else None,
                 metered=False,
                 maxCallReserveUsd=0,
                 canConnectPlanning=bool(
@@ -136,27 +145,18 @@ def create_app(workspace, port, bind="127.0.0.1", scheme="http"):
                 ),
             )
 
-        for provider, family, host in (
-            ("codex", "CodexGpt", "codex"),
-            ("claude", "Claude", "claude"),
-            ("gemini", "Gemini", "antigravity"),
-        ):
-            matches = [p for p in registered if p["family"] == family]
+        unopened = not can_start("agy") and detect_host_surfaces("antigravity", "agy")[0]
+        labels = dict(codex="Codex", claude="Claude", antigravity="Antigravity", gemini="Gemini CLI")
+        for host, label in labels.items():
+            matches = [p for p in registered if host_of(p["agentId"], p["family"]) == host]
             if not matches:
-                add(provider, provider.title(), provider, host=host)
+                add(host, label, host, host=host)
             for p in matches:
-                agent_host = (
-                    "gemini"
-                    if family == "Gemini" and p["agentId"] == "gemini" and which("gemini")
-                    else "agy"
-                    if family == "Gemini" and p["agentId"] == "agy" and which("agy")
-                    else host
-                )
-                add(p["agentId"], p["displayName"], provider, p, agent_host)
+                add(p["agentId"], label if p["displayName"] == host else p["displayName"], host, p, host)
         for p in registered:
             add(p["agentId"], p["displayName"], p["agentId"], p)
         for provider, config in sessions.providers.items():
-            if provider not in ("codex", "claude", "gemini"):
+            if provider not in (*labels, "agy"):
                 add(provider, config["displayName"], provider)
         return items
 
@@ -204,6 +204,10 @@ def create_app(workspace, port, bind="127.0.0.1", scheme="http"):
             return await asyncio.shield(asyncio.create_task(team.start_project(await json_body(req))))
         if get and path == ["trash"]:
             return plans.trash()
+        if post and path[:2] == ["trash", "delete"] and len(path) in (3, 4):
+            done = delete_forever(store, path[2], path[3] if len(path) == 4 else "")
+            await asyncio.to_thread(memory.forget, path[2])
+            return done
         if post and path[0] == "trash" and len(path) in (3, 4) and path[1] in ("move", "restore"):
             return plans.trash(path[1], path[2], path[3] if len(path) == 4 else "")
         if path[0] == "sessions":
@@ -300,9 +304,9 @@ def create_app(workspace, port, bind="127.0.0.1", scheme="http"):
                     dict(
                         host=h,
                         label="Antigravity CLI" if h == "agy" else h.title(),
-                        available=bool(executable(h)),
-                        canCreate=bool(executable(h)),
-                        canResume=bool(executable(h)),
+                        available=can_start(h),
+                        canCreate=can_start(h),
+                        canResume=can_start(h),
                         canRequestWorkspaceEdits=True,
                     )
                     for h in ("codex", "claude", "gemini", "agy")
@@ -467,7 +471,7 @@ def create_app(workspace, port, bind="127.0.0.1", scheme="http"):
                 c["nativeId"] != binding["defaultThreadId"] for c in options
             ):
                 options.append(dict(nativeId=binding["defaultThreadId"], label="Project chat"))
-            available = bool(location and executable("agy" if host == "antigravity" else host))
+            available = bool(location and can_start(command_of(host)))
             pending = host == "antigravity" and binding.get("kind") == "native" and not binding.get("defaultThreadId")
             pending_detail = "Finish the default chat in Antigravity, then refresh this project."
             if get:
@@ -1010,7 +1014,7 @@ def create_app(workspace, port, bind="127.0.0.1", scheme="http"):
         host = req.headers.get("host", "").lower()
         origin = req.headers.get("origin")
         problem = None
-        identity = None
+        identity, tools = None, ""
         if (
             host not in hosts
             or origin is not None
@@ -1020,7 +1024,9 @@ def create_app(workspace, port, bind="127.0.0.1", scheme="http"):
             problem = error("Local requests only.", 403)
         elif req.url.path.rstrip("/") in ("/mcp", "/api/chat-endpoints/enroll"):
             # A website in the owner's browser reaches this address too. Only programs of this computer may speak as an agent.
-            identity = agent_name(req.headers.get("x-huddle-agent") or req.query_params.get("agent"))
+            named = req.headers.get("x-huddle-agent") or req.query_params.get("agent") or ""
+            identity = agent_name(named)
+            tools = named.strip().lower().partition(".")[2] or req.query_params.get("tools", "").lower()
             if req.headers.get("sec-fetch-site") not in (None, "same-origin") or not from_this_computer(req):
                 problem = error("Local requests only.", 403)
             elif not identity:
@@ -1032,6 +1038,7 @@ def create_app(workspace, port, bind="127.0.0.1", scheme="http"):
         if problem:
             return await problem(scope, receive, send)
         token = principal.set(identity)
+        listed_tools = tool_set.set(tools)
         endpoint = chat_headers.set(
             (req.headers.get("x-huddle-chat-id"), req.headers.get("x-huddle-chat-proof"))
         )
@@ -1053,5 +1060,6 @@ def create_app(workspace, port, bind="127.0.0.1", scheme="http"):
         finally:
             chat_headers.reset(endpoint)
             principal.reset(token)
+            tool_set.reset(listed_tools)
 
     return secured

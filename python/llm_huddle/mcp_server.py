@@ -5,6 +5,7 @@ import hashlib
 import json
 import re
 import time
+from typing_extensions import TypedDict
 from uuid import uuid4
 
 from mcp.server.fastmcp import FastMCP
@@ -13,7 +14,14 @@ from .planning import lookup
 from .storage import Conflict, bounded, compact as compact_json, now
 
 principal = ContextVar("huddle_agent")
+tool_set = ContextVar("huddle_tools", default="all")
 REMINDER = "Propose your own role and accept the current revision. Work needs owner approval."
+
+
+class PlannedRole(TypedDict):
+    agentId: str
+    role: str
+    contribution: str
 
 
 class WakeReceipts:
@@ -105,7 +113,31 @@ class WakeReceipts:
             return self.unpack(compact_json(receipt))
 
 
-def build_mcp(store, plans, wakes, listeners, hosts, scheme):
+WORK_TOOLS = (
+    "huddle_plan_inbox huddle_plan_read huddle_plan_discuss huddle_plan_step huddle_plan_receipt huddle_plan_review"
+    " huddle_plan_checkpoint huddle_blackboard_get huddle_blackboard_put"
+).split()
+
+
+def listed(name, tools, identity):
+    """Which tools a connection sees. This limits what is listed, not what is allowed."""
+    if name in ("huddle_task", "huddle_answer") and identity != "antigravity":
+        return False
+    if tools == "chat":
+        return name in ("huddle_plan_read", "huddle_blackboard_get")
+    if tools == "work":
+        return name in WORK_TOOLS
+    if tools == "threads":
+        return name == "huddle_register" or name.startswith(("huddle_plan_", "huddle_blackboard_")) and name != "huddle_plan_delivery"
+    return True
+
+
+class HuddleTools(FastMCP):
+    async def list_tools(self):
+        return [t for t in await super().list_tools() if listed(t.name, tool_set.get(), principal.get())]
+
+
+def build_mcp(store, plans, wakes, listeners, hosts, scheme, calls):
     from mcp.server.transport_security import TransportSecuritySettings
 
     settings = TransportSecuritySettings(
@@ -113,7 +145,7 @@ def build_mcp(store, plans, wakes, listeners, hosts, scheme):
         allowed_hosts=sorted(hosts),
         allowed_origins=[scheme + "://" + name for name in hosts],
     )
-    server = FastMCP(
+    server = HuddleTools(
         "llm-huddle",
         stateless_http=True,
         json_response=True,
@@ -205,6 +237,46 @@ def build_mcp(store, plans, wakes, listeners, hosts, scheme):
             role=role,
             contribution=contribution,
         )
+
+    @server.tool()
+    def huddle_plan_draft(huddleId: str, expectedRevision: int, roles: list[PlannedRole], requestId: str, compact: bool = True) -> str:
+        """Leader only: propose the whole plan at once, with your own role and one for each participant without a role. It creates
+        one new revision and accepts it for you. The others must still accept it or correct it with huddle_plan_role."""
+        planned = [dict(r) for r in roles]
+        return change("draft_plan", huddleId, requestId, is_compact=compact, expectedRevision=expectedRevision, roles=planned)
+
+    @server.tool()
+    def huddle_plan_step(huddleId: str, approvedRevision: int, status: str, summary: str, requestId: str) -> str:
+        """Report your own approved assignment as running, blocked or done. Include evidence or the blocker in summary."""
+        return change("step", huddleId, requestId, True, approvedRevision=approvedRevision, status=status, summary=summary)
+
+    @server.tool()
+    def huddle_plan_receipt(
+        huddleId: str, expectedRevision: int, eventId: str, status: str, requestId: str, answer: str | None = None
+    ) -> str:
+        """For an event addressed to you, report received, acknowledged or answered. Include answer for answered."""
+        terms = dict(expectedRevision=expectedRevision, eventId=eventId, status=status, answer=answer)
+        return change("handoff", huddleId, requestId, True, **terms)
+
+    def antigravity():
+        if agent() != "antigravity":
+            raise PermissionError("This connection belongs to another agent.")
+
+    @server.tool()
+    def huddle_task(callId: str) -> str:
+        """Read the full text of a Huddle message that was too long to send."""
+        antigravity()
+        return calls.task(callId) or "Huddle no longer waits for this. Stop here."
+
+    @server.tool()
+    def huddle_answer(callId: str, answer: str) -> str:
+        """Hand in your complete final answer to a Huddle message."""
+        antigravity()
+        if not answer.strip():
+            return "Write the answer first."
+        if len(answer) > 100_000:
+            return "Shorten the answer to 100000 characters."
+        return "Delivered." if calls.answer(callId, answer) else "Huddle no longer waits for this answer. Do not send it again."
 
     @server.tool()
     def huddle_plan_accept(

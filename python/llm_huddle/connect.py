@@ -91,7 +91,7 @@ def connect(url, agent, meta_key, env_key, dedicated, hook=False):
         timeout=65,
         trust_env=False,
         follow_redirects=False,
-        headers={"X-Huddle-Agent": agent, "Accept": "application/json, text/event-stream"},
+        headers={"X-Huddle-Agent": os.environ.get("LLM_HUDDLE_AGENT") or agent, "Accept": "application/json, text/event-stream"},
     ) as client:
         for line in sys.stdin:
             msg = {}

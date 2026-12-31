@@ -158,6 +158,7 @@ def main():
             )
         if not 1 <= args.port <= 65535:
             parser.error("Choose a port between 1 and 65535.")
+        from .remote import agent_port
         from .server import create_app
         import uvicorn
 
@@ -171,7 +172,7 @@ def main():
                     raise
                 parser.exit(1, "A Huddle server is already running in this workspace.\n")
             uvicorn.run(
-                create_app(root, args.port, bind, scheme),
+                create_app(root, args.port, bind, scheme, agent_port(state)),
                 host=str(ip),
                 port=args.port,
                 ssl_certfile=args.tls_cert,

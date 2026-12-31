@@ -11,6 +11,8 @@ import threading
 from uuid import UUID, uuid4
 
 from .native import environment, executable
+from .remote import Progress, popen
+from .storage import Conflict
 
 REPLY_LIMIT = 8000
 TURN_SECONDS = 900
@@ -67,6 +69,8 @@ class Turn:
     rules_file: str | None = None
     shown_in: str | None = None
     approve_progress: bool = False
+    place: object = None  # Where it runs when that is another computer.
+    worktree: tuple | None = None  # Its path and branch there.
 
 
 @dataclass
@@ -78,6 +82,7 @@ class Result:
     truncated: bool = False
     usage: dict | None = None
     problem: str | None = None
+    session_lost: bool = False
 
 
 def session_file(host, native):
@@ -329,8 +334,9 @@ def tools_of(t):
 class Running:
     """A started process. `stop` may be called from another thread."""
 
-    def __init__(self, turn, log=None):
+    def __init__(self, turn, log=None, remote=None):
         self.turn, self.stopped, self.rules_file = turn, False, None
+        self.remote, self.progress, self.first = remote, None, b""
         if turn.host == "claude" and turn.rules and not turn.rules_file:
             # Other processes can read a command line, so the rules go into a private file. mkstemp makes it 0600.
             handle, self.rules_file = tempfile.mkstemp(prefix="llm-huddle-", suffix=".txt")
@@ -338,6 +344,8 @@ class Running:
                 stream.write(turn.rules)
             self.turn = turn = replace(turn, rules_file=self.rules_file)
         try:
+            if turn.place:
+                return self.connect(log)
             argv, self.created = command(turn)
             source = turn.native or turn.fork
             self.before = (codex_total(source) if source else usage(0, 0, 0, 0)) if turn.host == "codex" else None
@@ -353,12 +361,24 @@ class Running:
         except BaseException:
             self.clean()
             raise
-        if log is not None:
-            from .activity import TurnSteps
+        self.steps = self.show(log)
 
-            self.steps = TurnSteps(log, turn.project, turn.shown_in or turn.huddle, turn.agent, turn.host)
-        else:
-            self.steps = None
+    def connect(self, log):
+        """The same turn on the agent's own computer. Nothing falls back to this one."""
+        turn, place = self.turn, self.turn.place
+        if place.problem:
+            raise Conflict(place.problem)
+        options, self.created = arguments(turn)
+        argv, self.first = self.remote.start_turn(place, turn, options)
+        self.progress, self.before = Progress(place.name, turn.host, place.folder), None
+        self.process = popen(argv)
+        self.steps = self.show(log)
+
+    def show(self, log):
+        from .activity import TurnSteps
+
+        t = self.turn
+        return TurnSteps(log, t.project, t.shown_in or t.huddle, t.agent, t.host) if log is not None else None
 
     def clean(self):
         if self.rules_file:
@@ -375,7 +395,7 @@ class Running:
         if self.turn.host == "agy":
             text = json.dumps(dict(event="user", message=dict(content=self.turn.prompt))) + "\n"
         try:
-            self.process.stdin.write(text.encode("utf-8", errors="replace"))
+            self.process.stdin.write(self.first + text.encode("utf-8", errors="replace"))
             self.process.stdin.close()
         except OSError:
             pass  # The process ended early; its exit code decides.
@@ -406,6 +426,8 @@ class Running:
                         while line and not line.endswith(b"\n"):
                             line = output.readline(262145)
                         continue
+                    if self.progress and self.progress.observe(line):
+                        continue
                     try:
                         event = json.loads(line)
                     except ValueError:
@@ -419,7 +441,12 @@ class Running:
             if self.stopped:
                 raise TimeoutError
             result = capture.complete(code)
-            if t.host == "codex" and result.usage:
+            if self.progress:
+                if problem := self.progress.problem:
+                    result = Result(False, t.native, problem, problem=problem, session_lost=self.progress.state == "no-session")
+                elif t.host == "codex":
+                    result.usage = self.remote.turn_usage(t.native, result.native, result.usage)
+            elif t.host == "codex" and result.usage:
                 used, before = result.usage, self.before
                 result.usage = before and {k: max(0, used[k] - before[k]) for k in used}
             if self.in_use and not result.success:

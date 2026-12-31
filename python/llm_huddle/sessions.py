@@ -10,7 +10,8 @@ import re
 import shutil
 from uuid import UUID, uuid4
 
-from .native import environment, folder
+from .native import environment, folder, host_of
+from .remote import owner_environment
 from .storage import Conflict, OWNER, bounded, compact, fingerprint, now
 
 LIVE = {"Starting", "Running", "Stopping"}
@@ -123,13 +124,16 @@ class Sessions:
         remote = self.store.remote_agents()
         matches = [a["agentId"] for a in self.store.agents() if a["family"] == family and a["agentId"] not in remote]
         if not requested:
-            return matches[0] if len(matches) == 1 else None
+            # Gemini CLI and Antigravity share a family. An agent of the tool itself comes first.
+            tool = "antigravity" if host == "agy" else host
+            own = [id for id in matches if host_of(id, family) == tool] or matches
+            return own[0] if len(own) == 1 else None
         agent = str(requested).strip().lower()
         if agent not in matches:
             raise ValueError("Choose a registered agent that uses this CLI.")
         return agent
 
-    def native(self, host, mode, workspace, native_id, name, request, agent=None):
+    def native(self, host, mode, workspace, native_id, name, request, agent=None, project=None):
         prefix = {
             "codex": "Codex",
             "claude": "Claude",
@@ -162,9 +166,10 @@ class Sessions:
                 raise ValueError("Invalid native project ID.")
             args = ["--project=" + native_id, "--prompt-interactive",
                     default_prompt if setup else "This is a new Huddle project chat. Reply Ready and wait for an approved assignment."]
-        return self.start(host, name, request, native=(purpose, str(folder(workspace)), native_id, args), agent=agent)
+        return self.start(host, name, request, native=(purpose, str(folder(workspace)), native_id, args), agent=agent, project=project)
 
-    def start(self, host, name, request, cols=100, rows=30, native=None, agent=None):
+    def start(self, host, name, request, cols=100, rows=30, native=None, agent=None, project=None, workspace=None, connection=None):
+        """`connection` is the prepared command of an agent on another computer."""
         bounded(name, 100)
         dimensions(cols, rows)
         terms = dict(providerId=host, name=name, columns=cols, rows=rows)
@@ -173,8 +178,17 @@ class Sessions:
         if native:
             purpose, path, intent, extra = native
             terms["nativeTerms"] = dict(purpose=PURPOSES.index(purpose), workspace=path, nativeId=intent)
-        agent = self.agent_for(host, agent)
+        elif connection:
+            terms["nativeTerms"] = dict(Command=connection["command"][0], Arguments=connection["command"][1:])
+        elif workspace:
+            path = str(folder(workspace))
+            terms["nativeTerms"] = dict(workspace=path)
         provider = self.providers.get(host)
+        if connection:
+            program, *arguments = connection["command"]
+            provider = dict(command=program, displayName=connection["displayName"], arguments=arguments)
+        else:
+            agent = self.agent_for(host, agent)
         if native and host in ("antigravity", "agy"):
             provider = dict(command="agy", displayName="Antigravity", arguments=[])
         with self.store.transaction("managed-sessions") as db:
@@ -219,6 +233,8 @@ class Sessions:
             )
             if agent:
                 info["agentId"] = agent
+            if project:
+                info["projectId"] = bounded(project, 128)
             self.save(db, info, "session.launch_requested")
             self.command(db, "start", terms, request, sid)
         self.history[sid] = info
@@ -227,9 +243,9 @@ class Sessions:
                 from winpty import PtyProcess as Terminal
             else:
                 from ptyprocess import PtyProcessUnicode as Terminal
-            allowed = environment()
+            allowed = owner_environment() if connection else environment()
             allowed.update(TERM="xterm-256color", COLORTERM="truecolor")
-            if agent:
+            if agent and not connection:
                 allowed["LLM_HUDDLE_AGENT"] = agent
             proc = Terminal.spawn(
                 [exe, *provider.get("arguments", []), *extra],
@@ -335,7 +351,8 @@ class Sessions:
                 self.command(db, op, terms, b["requestId"], sid)
             if proc:
                 info["state"] = "Stopping"
-                await asyncio.to_thread(proc.terminate, True)
+                with suppress(OSError):  # It may have ended a moment ago.
+                    await asyncio.to_thread(proc.terminate, True)
                 await asyncio.wait_for(asyncio.shield(task), 10)
         with self.store.transaction("managed-sessions") as db:
             self.save(db, info, "session." + op)

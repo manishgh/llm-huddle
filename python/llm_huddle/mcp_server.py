@@ -142,7 +142,8 @@ def build_mcp(store, plans, wakes, listeners, hosts, scheme, calls):
 
     settings = TransportSecuritySettings(
         enable_dns_rebinding_protection=True,
-        allowed_hosts=sorted(hosts),
+        # The server checks the address first. An agent on another computer uses a port of that computer.
+        allowed_hosts=[*sorted(hosts), "127.0.0.1:*"],
         allowed_origins=[scheme + "://" + name for name in hosts],
     )
     server = HuddleTools(

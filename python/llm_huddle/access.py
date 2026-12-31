@@ -171,8 +171,6 @@ class Access:
             return dict(items=[public(r) for r in items], progressPermissions=perms)
 
     def update_destination(self, project, agent, b, remove=False):
-        from .delivery import known_chats
-        from .native import can_start
 
         request = b["requestId"]
         UUID(request)
@@ -199,6 +197,8 @@ class Access:
                 DispatchedRevision=None,
                 AllowWorkspaceEdits=b.get("allowWorkspaceEdits") is True,
             )
+            if native and agent in self.store.remote_agents():
+                raise ValueError("An agent on another computer starts with a new chat.")
             if b.get("forkFrom"):
                 value["ForkFrom"] = str(UUID(b["forkFrom"]))
             digest = fingerprint(
@@ -218,7 +218,7 @@ class Access:
             valid = not value or (
                 supports(self.store, project, "", agent, mode, native, path)
                 if host == "antigravity"
-                else can_start(host) and (not native or host == "agy" or known_chats(host, path, native))
+                else self.deliveries.available(db, project, agent, host, path, native)
             )
             if value and (not self.deliveries.registered(agent, host) or not valid or not path.is_dir()):
                 raise Conflict("Verify the host, participant, work folder and selected chat.")
@@ -232,8 +232,6 @@ class Access:
         return public(value) if value else dict(revoked=True)
 
     def change_folder(self, project, b):
-        from .delivery import known_chats
-        from .native import can_start
         from .antigravity import supports
 
         path = folder(b["workspacePath"]) if b.get("workspacePath") else None
@@ -272,7 +270,7 @@ class Access:
                 valid = (
                     supports(self.store, project, "", agent, mode, native, path)
                     if host == "antigravity"
-                    else can_start(host) and (not native or host == "agy" or known_chats(host, path, native))
+                    else self.deliveries.available(db, project, agent, host, path, native)
                 )
                 if not valid or not self.deliveries.registered(agent, host):
                     raise Conflict("Verify the host and chat in the selected folder.")

@@ -328,7 +328,7 @@ class WaitingPrompts:
                     if agent not in members or done:
                         return False
                     d = stored.get(agent) or chats.propose(project, hid, agent, agents)
-                    return bool(d) and not chats.blocker(d, agents)
+                    return bool(d) and not chats.blocker(project, d, agents)
 
                 if any(pending(a) for a in prompt["Agents"]):
                     continue

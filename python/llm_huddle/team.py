@@ -15,6 +15,7 @@ from .chat_turns import ANTIGRAVITY_MISSING
 from .linking import choose, existing_sessions
 from .native import can_start, command_of, folder, host_of, public
 from .planning import is_chat
+from .remote import HOSTS as REMOTE_HOSTS, folder_there
 from .storage import Conflict, compact, now
 
 KNOWN = dict(
@@ -38,8 +39,6 @@ def chosen_agents(body):
     agents = body.get("agents")
     if not isinstance(agents, list) or not 1 <= len(agents) <= 8:
         raise ValueError("Choose between one and eight agents.")
-    if any(a.get("computer") for a in agents):
-        raise Conflict("Agents on other computers need the .NET edition.")
     return agents
 
 
@@ -61,6 +60,7 @@ class Team:
     def __init__(self, store, plans, deliveries, connections, native):
         self.store, self.plans, self.deliveries = store, plans, deliveries
         self.connections, self.native, self.context = connections, native, deliveries.context
+        self.remote = deliveries.remote
         deliveries.chats.team = self
 
     def destinations(self, project, agents=None):
@@ -98,7 +98,12 @@ class Team:
         (name, family), id, agents = KNOWN[host], agent or host, self.store.agents()
         existing = next((a for a in agents if a["agentId"] == id), None)
         if not existing and not agent:
-            same = [a for a in agents if host_of(a["agentId"], a["family"]) == host and self.local(a)]
+            away = self.store.remote_agents()
+            same = [
+                a
+                for a in agents
+                if host_of(a["agentId"], a["family"]) == host and self.local(a) and a["agentId"] not in away
+            ]
             existing = same[0] if len(same) == 1 else None
         if existing:
             if existing["family"] != family or not self.local(existing):
@@ -109,10 +114,48 @@ class Team:
             raise ValueError("This agent is not registered.")
         return self.store.register(id, family, "default", "SubscriptionCli", name + (f" {int(number[1])}" if number else ""))
 
-    def register_installed(self, agents):
+    def register_there(self, project, choice):
+        """Adds an agent that runs on another computer. It gets its own name, because an agent never changes its computer.
+        The connection, the folder and the tool are checked first."""
+        host, place = choice["host"], folder_there(choice.get("folder"))
+        if host not in REMOTE_HOSTS:
+            raise ValueError("This tool cannot run on another computer.")
+        computer = next((c for c in self.remote.computers() if c["Name"] == choice["computer"]), None)
+        if not computer:
+            raise ValueError("Add this computer first.")
+        (label, family), name = KNOWN[host], computer["Name"]
+        check = self.remote.check(computer, place)
+        if not check["connected"]:
+            raise Conflict(check["detail"])
+        if host not in check["found"]:
+            raise Conflict(f'{label} is not installed on "{name}".')
+        self.remote.learn(computer, check)
+        agents, there = self.store.agents(), self.remote.agents_on(name)
+        same = {}
+        for a in agents:
+            if a["agentId"] in there and a["family"] == family:
+                same.setdefault(self.remote.place(project, a["agentId"]).folder, a)
+        agent = same.get(place) or same.get(None)
+        id, shown, n = f"{host}-{name}", label, 2
+        if agent:
+            id, shown = agent["agentId"], agent["displayName"]
+        else:
+            taken = {a["agentId"] for a in agents} | self.store.remote_agents()
+            while id in taken:
+                id, shown, n = f"{host}-{name}-{n}", f"{label} {n}", n + 1
+            shown = f"{shown} ({name})"
+        # The place comes first: an agent that is known without its place would start on this computer.
+        self.remote.put(project, id, name, place)
+        return agent or self.store.register(id, family, "default", "SubscriptionCli", shown)
+
+    def register_installed(self, project, agents):
         """Lets the owner add an installed tool as an agent. The tool does not have to register itself first."""
         if not isinstance(agents, list) or any(not isinstance(a, str) for a in agents):
             raise ValueError("Choose between one and eight installed agents.")
+        for agent in agents:
+            place = self.remote.place(project, agent)
+            if place and place.problem:
+                raise ValueError(place.problem)
         known = {a["agentId"] for a in self.store.agents()}
         for agent in dict.fromkeys(agents):
             if agent not in known:
@@ -153,27 +196,31 @@ class Team:
         self.workspace_mode(project, "worktree" if body.get("useWorktrees") and not warning else "auto")
         failures, members = {}, []
         for choice in agents:
-            host = choice["host"]
-            id = name = choice.get("agentId") or host
+            host, computer = choice["host"], choice.get("computer")
+            id = name = (choice.get("agentId") or host) + (f"-{computer}" if computer else "")
 
             def fail(status, detail):
                 failures[id] = dict(agentId=id, displayName=name, host=host, status=status, detail=detail, place=None)
 
             try:
-                agent = self.register(host, choice.get("agentId"))
+                agent = self.register_there(project, choice) if computer else self.register(host, choice.get("agentId"))
                 id, name = agent["agentId"], agent["displayName"]
                 if id in members:
                     continue
-                own = choice.get("folder") or shared
-                if choice.get("folder"):
+                own = shared if computer else choice.get("folder") or shared
+                if not computer and choice.get("folder"):
                     self.context.set_folder(project, id, folder(own))
+                place = self.remote.place(project, id)
+                if place and place.problem:
+                    raise Conflict(place.problem)
                 tool = command_of(host)
-                if not can_start(tool):
+                ready = bool(place) or can_start(tool)
+                if not ready:
                     fail("waiting-for-host", ANTIGRAVITY_MISSING if host == "antigravity" else NOT_INSTALLED)
                     if host != "antigravity":
                         continue
                 self.connect(project, id, host)
-                if can_start(tool) and not self.destinations(project, [id]):
+                if ready and not self.destinations(project, [id]):
                     self.set_destination(project, id, tool, own, step(request, id), body.get("allowWorkspaceEdits") is True)
                 members.append(id)
             except ValueError as problem:
@@ -195,7 +242,8 @@ class Team:
             agents=[
                 dict(
                     agentId=d["agentId"], displayName=names.get(d["agentId"], d["agentId"]),
-                    host="antigravity" if d["host"] == "agy" else d["host"], status=d["status"], detail=d["detail"], place=None,
+                    host="antigravity" if d["host"] == "agy" else d["host"], status=d["status"], detail=d["detail"],
+                    place=d.get("place"),
                 )
                 for d in items
             ],
@@ -207,8 +255,10 @@ class Team:
     def can_work(self, project, agent):
         """Whether this agent's tool can be started here."""
         registered = next((a for a in self.store.agents() if a["agentId"] == agent), None)
-        if not registered or agent.startswith("api-") or agent in self.store.remote_agents():
+        if not registered or agent.startswith("api-"):
             return False
+        if place := self.remote.place(project, agent):
+            return not place.problem
         saved = self.destinations(project, [agent])
         host = saved[0]["Host"] if saved else command_of(host_of(agent, registered["family"]))
         return bool(host and host != "antigravity" and can_start(host))
@@ -221,6 +271,9 @@ class Team:
             host = host_of(agent, known.get(agent))
             if not host:
                 raise Conflict(f"Add {agent} to the workspace again.")
+            there = self.remote.place(project, agent)
+            if there and there.problem:
+                raise Conflict(there.problem)
             self.connect(project, agent, host)
             if not self.destinations(project, [agent]):
                 place = folders.get(agent) or self.working_folder(project) or self.set_working_folder(project, self.store.workspace)
@@ -301,7 +354,7 @@ class Team:
             folder=self.working_folder(project),
             agentIds=[d["AgentId"] for d in work],
             since=policy["EffectiveFromUtc"] if policy else None,
-            needsGit=needs_git(work),
+            needsGit=needs_git([d for d in work if d["AgentId"] not in self.store.remote_agents()]),
         )
 
     def set_work_mode(self, project, body):
@@ -358,7 +411,7 @@ class Team:
             with self.store.transaction("native-destinations") as db:
                 inherited = defaults(db, project, p["createdAtUtc"], people)
             work += [public(d) for d in inherited if all(w["agentId"] != d["AgentId"] for w in work)]
-            raw = [dict(Host=w["host"], WorkspacePath=w["workspacePath"]) for w in work]
+            raw = [dict(Host=w["host"], WorkspacePath=w["workspacePath"]) for w in work if not w.get("place")]
             result.append(
                 dict(
                     huddle=p,
@@ -370,7 +423,7 @@ class Team:
                     work=[
                         dict(
                             agentId=w["agentId"], status=w["status"], detail=w["detail"], workspacePath=w["workspacePath"],
-                            allowWorkspaceEdits=w["allowWorkspaceEdits"], place=None,
+                            allowWorkspaceEdits=w["allowWorkspaceEdits"], place=w.get("place"),
                             started=w.get("dispatchedRevision") == p["revision"],
                             everStarted=w.get("dispatchedRevision") is not None,
                         )
@@ -395,8 +448,8 @@ class Team:
         if len(message) > 8000:
             raise ValueError("Shorten the request to 8000 characters.")
         place, edits, hosts = body.get("workspacePath"), body.get("allowEdits", True) is True, [a["host"] for a in agents]
-        separate = any(a.get("folder") for a in agents)
-        if separate and (not all((a.get("folder") or "").strip() for a in agents) or len(set(hosts)) != len(hosts)):
+        separate = any(a.get("folder") and not a.get("computer") for a in agents)
+        if separate and (any(a.get("computer") or not (a.get("folder") or "").strip() for a in agents) or len(set(hosts)) != len(hosts)):
             raise ValueError("Choose a different agent and a folder or Git address for each project.")
         threads = body.get("threads") or []
         if len(threads) > 20:
@@ -457,8 +510,10 @@ class Team:
             except ValueError as problem:  # The agents can work in the folder without a project of their own tool.
                 problems.append(f"{can[host]['label']}: {problem}")
 
-        await asyncio.gather(*(bind(a) for a in {a["host"]: a for a in agents if a["host"] in can}.values()))
-        state = self.set_up(
+        here = {a["host"]: a for a in agents if a["host"] in can and not a.get("computer")}
+        await asyncio.gather(*(bind(a) for a in here.values()))
+        state = await asyncio.to_thread(
+            self.set_up,
             id,
             dict(
                 agents=agents, requestId=step(request, "start:team"), useWorktrees=body.get("useWorktrees") is True,

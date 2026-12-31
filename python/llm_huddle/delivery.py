@@ -22,7 +22,8 @@ from .linking import WaitingPrompts
 from .native import can_start, folder, public
 from .planning import AUTOMATIC_TURN_LIMIT, append, is_chat, parse_mentions
 from .storage import Conflict, compact, fingerprint, now
-from .turn_delivery import HIDES_RULES, ProjectChats, deliver, permissions, plan_instructions
+from .remote import HOSTS as REMOTE_HOSTS, Remote
+from .turn_delivery import HIDES_RULES, ProjectChats, deliver, own_worktree, permissions, plan_instructions
 from .turns import IN_USE, Running, Turn, shorten
 
 FAMILY = {
@@ -41,6 +42,9 @@ FOLLOWUP_TRIGGER_KINDS = (
 )
 
 
+NEW_CHAT_THERE = "An agent on another computer starts with a new chat."
+
+
 def stop(started):
     if isinstance(started, Running):
         started.stop()
@@ -56,9 +60,9 @@ def worktree_of(h, d):
     return path if h.get("workspaceMode") == "worktree" and worktrees.exists(path) else None
 
 
-def common_instructions(h, d, worktree):
+def common_instructions(h, d, worktree, remote=False):
     """Name the thread and never copy its text: command lines are visible to other processes."""
-    return permissions(h, d, worktree) + (
+    return permissions(h, d, worktree, remote) + (
         " Huddle records your final answer in the thread, so do not repeat it with huddle_plan_discuss; use that tool"
         f" with approvedRevision={h['revision']} only for progress. Use huddle_plan_step to report running, blocked or"
         " done with evidence. To ask another agent to act, write @their-id in your final answer; otherwise do not"
@@ -155,8 +159,9 @@ def known_chats(host, workspace, required=None):
 
 
 class Deliveries:
-    def __init__(self, store, plans, native=None):
+    def __init__(self, store, plans, native=None, remote=None):
         self.store = store
+        self.remote = remote or Remote(store)
         self.plans = plans
         self.running = {}
         self.active, self.lock, self.closing = set(), threading.Lock(), False
@@ -180,6 +185,13 @@ class Deliveries:
             and Path(a["workspaceRoot"]).resolve() == self.store.workspace
             for a in self.store.agents()
         )
+
+    def available(self, db, project, agent, host, path, native):
+        """Whether this agent's tool can start, here or on the agent's own computer."""
+        place = self.remote.place(project, agent, db)
+        if place:
+            return host in REMOTE_HOSTS and not place.problem
+        return can_start(host) and (not native or host == "agy" or bool(known_chats(host, path, native)))
 
     def list(self, project, hid, history=False):
         if not history:
@@ -228,6 +240,7 @@ class Deliveries:
                 )
             ]
             for d in items:
+                self.placed(db, project, d)
                 status = self.desktop_status.get((project, hid, d["agentId"]))
                 if (
                     status
@@ -237,6 +250,13 @@ class Deliveries:
                 ):
                     d.update(recoveryRevision=status[0], status=status[1], detail=status[2])
             return items
+
+    def placed(self, db, project, d):
+        if place := self.remote.place(project, d["agentId"], db):
+            d["place"] = place.label
+            if place.problem and d["status"] not in ("dispatching", "completed"):
+                d.update(status="waiting-for-host", detail=place.problem)
+        return d
 
     def recover_desktop(self, project, hid, agent, rev):
         key = (project, hid, agent)
@@ -313,6 +333,8 @@ class Deliveries:
         future = body.get("useForFutureHuddles", False)
         if type(future) != bool or mode == "new" and body.get("nativeId"):
             raise ValueError("Choose a destination for this huddle.")
+        if native and agent in self.store.remote_agents():
+            raise ValueError(NEW_CHAT_THERE)
         request = body["requestId"]
         UUID(request)
         hid = h["huddleId"]
@@ -346,7 +368,7 @@ class Deliveries:
             valid = (
                 supports(self.store, project, "" if future else hid, agent, mode, native, path)
                 if host == "antigravity"
-                else can_start(host) and (not native or host == "agy" or known_chats(host, path, native))
+                else self.available(db, project, agent, host, path, native)
             )
             if not valid or not path.is_dir() or not self.registered(agent, host):
                 raise Conflict("Confirm the host, participant registration, folder and selected chat.")
@@ -392,7 +414,7 @@ class Deliveries:
         """Runs one turn to its end. Raises TimeoutError when it took too long or Huddle stops."""
         if turn.host == "agy" and self.app and self.app.installed:
             return self.app.answer(turn, lambda: self.closing)
-        run = running or Running(turn, self.log)
+        run = running or Running(turn, self.log, self.remote)
         copied = False
         while True:
             with self.lock:
@@ -405,7 +427,7 @@ class Deliveries:
                 with self.lock:
                     self.active.discard(run)
             # The owner reads this chat in the Codex app. Only chats of threads are copied, never one the owner chose for work.
-            in_use = result.problem == IN_USE and turn.through_input and turn.native and not copied
+            in_use = result.problem == IN_USE and not turn.place and turn.through_input and turn.native and not copied
             copy = self.projects.copy(h, d, turn.native, first_turn) if in_use else None
             if not copy:
                 break
@@ -415,21 +437,34 @@ class Deliveries:
             result = replace(result, success=False, native=turn.native, reply=None)
         return result
 
-    def plan_turn(self, conversation, d, path, after, worktree, model):
+    def plan_turn(self, conversation, d, path, after, worktree, model, place=None):
         """A turn for a plan in a chat thread. The tool reads the task from its input."""
         h, agent, host = conversation["huddle"], d["AgentId"], d["Host"]
-        rules, prompt = plan_instructions(conversation, d, after, worktree)
-        starting = None if d.get("NativeId") else self.projects.prepare(h, dict(d, RunFolder=str(path)), False)
-        if host in HIDES_RULES:
+        rules, prompt = plan_instructions(conversation, d, after, worktree, bool(place))
+        starting = None if d.get("NativeId") or place else self.projects.prepare(h, dict(d, RunFolder=str(path)), False)
+        if host in HIDES_RULES and not place:
             rules += " " + NOTE_RULE
             option, prompt = deliver(self.context, self.projects, h, d, rules, rules, prompt, starting)
         else:
-            option, prompt = deliver(self.context, self.projects, h, d, None, "", rules + "\n\n" + prompt, starting)
+            option, prompt = deliver(
+                self.context, self.projects, h, d, None, "", rules + "\n\n" + prompt, starting, remote=bool(place)
+            )
         return Turn(
             h["projectId"], h["huddleId"], agent, host, str(path), prompt, starting or d.get("NativeId"),
             None if starting else d.get("ForkFrom"), d.get("AllowWorkspaceEdits") is True, model, rules=option,
-            shown_in=h["parentId"],
+            shown_in=h.get("parentId"), place=place, worktree=self.worktree_there(h, d, place),
         )
+
+    @staticmethod
+    def worktree_there(h, d, place):
+        if not place or not own_worktree(h, d):
+            return None
+        path = worktrees.path_for("", h["huddleId"], d["AgentId"])
+        return path.as_posix(), worktrees.branch_for(h["huddleId"], d["AgentId"])
+
+    def without_tools(self, h, place, host):
+        """Such a turn gets the plan itself. Others only learn where to read it."""
+        return h.get("parentId") or place and not self.remote.has_tools(place, host)
 
     def model(self, agent):
         return next((a.get("modelId") for a in self.store.agents() if a["agentId"] == agent), None)
@@ -459,7 +494,7 @@ class Deliveries:
 
     def launch(self, project, hid, agent, revision, sidecar=None):
         key = (project, hid, agent)
-        if agent in self.store.remote_agents() or not self.prepare_worktree(*key):
+        if agent not in self.store.remote_agents() and not self.prepare_worktree(*key):
             return
         with self.store.transaction("native-destinations") as db:
             row = db.execute(
@@ -481,16 +516,10 @@ class Deliveries:
                 and not native
             ):
                 return
-            exe = can_start(host)
             path = folder(d.get("RunFolder") or d["WorkspacePath"])
             if (
-                (
-                    not sidecar
-                    and (
-                        not exe
-                        or (native and host != "agy" and not known_chats(host, path, native))
-                    )
-                )
+                not sidecar
+                and not self.available(db, project, agent, host, path, native)
                 or not path.is_dir()
                 or not self.registered(agent, host)
                 or sidecar
@@ -550,14 +579,14 @@ class Deliveries:
         proc = turn = None
         try:
             conversation = self.plans.conversation(hid, project)
-            h, model = conversation["huddle"], self.model(agent)
-            worktree = worktree_of(h, d)
+            h, model, place = conversation["huddle"], self.model(agent), self.remote.place(project, agent)
+            worktree = None if place else worktree_of(h, d)
             # A new chat starts inside its worktree. An existing chat can resume only from its own folder.
             if worktree and not native and not sidecar:
                 path = worktrees.run_folder(d["WorkspacePath"], worktree)
                 d["RunFolder"] = str(path)
-            if h.get("parentId") and not sidecar:
-                turn = self.plan_turn(conversation, d, path, 0, worktree, model)
+            if not sidecar and self.without_tools(h, place, host):
+                turn = self.plan_turn(conversation, d, path, 0, worktree, model, place)
             with (
                 self.store.transaction("native-destinations") as routing,
                 self.store.transaction("planning") as plan,
@@ -592,7 +621,7 @@ class Deliveries:
                     f'huddleId="{hid}", afterSequence={max(0, event["sequence"] - 1)}, compact=true. Verify that revision '
                     f"{revision} is still approved, act only as {agent}, and do your own contribution. If the plan was "
                     "stopped or changed, do not start."
-                ) + common_instructions(h, d, worktree)
+                ) + common_instructions(h, d, worktree, bool(place))
                 if sidecar:
                     if not sidecar[1](d, routing):
                         raise Conflict("Sidecar binding changed.")
@@ -618,9 +647,10 @@ class Deliveries:
                     return proc, native, d, receipt, gen
                 turn = turn or Turn(
                     *key, host, str(path), instructions, native, edits=d.get("AllowWorkspaceEdits") is True, model=model,
-                    through_input=False, approve_progress=self.progress_allowed(routing, project, agent, path),
+                    through_input=bool(place), approve_progress=self.progress_allowed(routing, project, agent, path),
+                    place=place, worktree=self.worktree_there(h, d, place),
                 )
-                proc = Running(turn, self.log)
+                proc = Running(turn, self.log, self.remote)
             return proc, h, d, receipt, gen
         except (ValueError, LookupError, OSError):
             stop(proc)
@@ -629,8 +659,6 @@ class Deliveries:
 
     def launch_followup(self, project, hid, agent, revision):
         key = (project, hid, agent)
-        if agent in self.store.remote_agents():
-            return
         conv = self.plans.conversation(hid, project)
         h = conv["huddle"]
         if h.get("state") != "Approved" or h["revision"] != revision or not h.get("workAuthorized"):
@@ -703,9 +731,8 @@ class Deliveries:
             replies = sum(e["kind"] == "work.native_reply" and e["sequence"] > owner_spoke for e in own)
             if target_seq > owner_spoke and replies > AUTOMATIC_TURN_LIMIT:
                 return
-            exe = can_start(host)
-            path = folder(d.get("RunFolder") or d["WorkspacePath"])
-            if not exe or not path.is_dir() or not self.registered(agent, host):
+            path, place = folder(d.get("RunFolder") or d["WorkspacePath"]), self.remote.place(project, agent, db)
+            if (place.problem if place else not can_start(host)) or not path.is_dir() or not self.registered(agent, host):
                 return
             if db.execute(
                 """SELECT 1 FROM native_destinations WHERE json_extract(value,'$.Status')='dispatching'
@@ -765,9 +792,10 @@ class Deliveries:
         proc = turn = None
         try:
             conversation, model = self.plans.conversation(hid, project), self.model(agent)
-            if conversation["huddle"].get("parentId"):
-                h = conversation["huddle"]
-                turn = self.plan_turn(conversation, d, path, baseline, worktree_of(h, d), model)
+            h, place = conversation["huddle"], self.remote.place(project, agent)
+            worktree = None if place else worktree_of(h, d)
+            if self.without_tools(h, place, host):
+                turn = self.plan_turn(conversation, d, path, baseline, worktree, model, place)
             with (
                 self.store.transaction("native-destinations") as routing,
                 self.store.transaction("planning") as plan,
@@ -790,12 +818,13 @@ class Deliveries:
                     f'(through sequence {target_seq}). Call huddle_plan_read with huddleId="{hid}", '
                     f"afterSequence={baseline}, compact=true to read only what is new. Verify that revision {revision} "
                     f"is still approved, act only as {agent}, and answer the message."
-                ) + common_instructions(current_h, d, worktree_of(current_h, d))
+                ) + common_instructions(current_h, d, worktree, bool(place))
                 turn = turn or Turn(
                     *key, host, str(path), instructions, native, edits=d.get("AllowWorkspaceEdits") is True, model=model,
-                    through_input=False, approve_progress=self.progress_allowed(routing, project, agent, path),
+                    through_input=bool(place), approve_progress=self.progress_allowed(routing, project, agent, path),
+                    place=place, worktree=self.worktree_there(h, d, place),
                 )
-                proc = Running(turn, self.log)
+                proc = Running(turn, self.log, self.remote)
             return proc, current_h, d, receipt, gen
         except (ValueError, LookupError, OSError):
             stop(proc)

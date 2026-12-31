@@ -16,6 +16,7 @@ from uuid import uuid4
 from .activity import TurnSteps
 from .native import can_start, environment, executable, public
 from .planning import NEGOTIATING, addressed_to, build_repo_map
+from .remote import Command, Progress, Remote, owner_environment
 from .storage import Conflict, compact, now
 from .turns import Capture, concrete_model
 
@@ -111,8 +112,8 @@ REPLY_SCHEMA = _object(
 
 
 class Connections:
-    def __init__(self, store, plans, context=None, log=None, app=None):
-        self.app = app
+    def __init__(self, store, plans, context=None, log=None, app=None, remote=None):
+        self.app, self.remote = app, remote or Remote(store)
         self.store, self.plans, self.context, self.log = store, plans, context, log
 
     def list(self, project=None):
@@ -332,9 +333,11 @@ class Connections:
             if folder:
                 result = self.app.plan(c["projectId"], prompt, folder, lambda: not self.valid(c, h))
             else:
-                result = self.call(host, model, prompt, lambda: self.valid(c, h))
+                place = self.remote.place(c["projectId"], agent)
+                result = self.call(host, model, prompt, lambda: self.valid(c, h), place, self.remote)
             usage = result.usage
             if not result.success or not result.reply or result.truncated:
+                detail = result.problem or detail
                 return True
             action = _extract_action_json(result.reply)
             terms = dict(agentId=agent, huddleId=h["huddleId"], expectedRevision=h["revision"])
@@ -372,13 +375,14 @@ class Connections:
         return True
 
     @staticmethod
-    def call(host, model, prompt, still_valid):
-        exe = executable(host)
-        if not exe:
+    def call(host, model, prompt, still_valid, place=None, remote=None):
+        exe = None if place else executable(host)
+        if not exe and not place:
             raise OSError("The command-line tool is not installed.")
         with tempfile.TemporaryDirectory(prefix="llm-huddle-planning-", ignore_cleanup_errors=True) as directory:
-            schema = Path(directory) / "reply.schema.json"
-            schema.write_text(compact(REPLY_SCHEMA))
+            schema = Path("" if place else directory) / "reply.schema.json"
+            if not place:
+                schema.write_text(compact(REPLY_SCHEMA))
             flags = ["--model", model] if concrete_model(model) else []
             if host == "codex":
                 args = "exec --json --ephemeral --ignore-user-config --ignore-rules --strict-config --skip-git-repo-check".split()
@@ -395,10 +399,15 @@ class Connections:
                 prompt = json.dumps(dict(event="user", message=dict(content=prompt))) + "\n"
             else:
                 args = ["--approval-mode", "plan", "--output-format", "stream-json", *flags]
+            argv, first, progress = [exe, *args], b"", None
+            if place:
+                files = {schema.name: compact(REPLY_SCHEMA)} if host == "codex" else {}
+                argv, first = remote.start(place.computer, Command(host, args, files=files))
+                progress = Progress(place.name, host, None)
             process = subprocess.Popen(
-                [exe, *args],
+                argv,
                 cwd=directory,
-                env=environment(),
+                env=owner_environment() if place else environment(),
                 stdin=subprocess.PIPE,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.DEVNULL,
@@ -418,7 +427,7 @@ class Connections:
             capture = Capture(host, None, False)
             try:
                 with suppress(OSError):
-                    process.stdin.write(prompt.encode("utf-8"))
+                    process.stdin.write(first + prompt.encode("utf-8"))
                     process.stdin.close()
                 total = 0
                 with process.stdout as output:
@@ -426,9 +435,14 @@ class Connections:
                         total += len(line)
                         if len(line) > 32000 or total > 128000:
                             raise OSError("The planning reply is too long.")
+                        if progress and progress.observe(line):
+                            continue
                         with suppress(ValueError):
                             capture.observe(json.loads(line))
-                return capture.complete(process.wait())
+                result = capture.complete(process.wait())
+                if progress and progress.problem:
+                    result.success, result.problem = False, progress.problem
+                return result
             finally:
                 ended.set()
                 if process.poll() is None:
@@ -458,8 +472,7 @@ class Connections:
         return (
             c["enabled"]
             and host in ("codex", "claude", "gemini", "agy")
-            and c["agentId"] not in self.store.remote_agents()
-            and can_start(host)
+            and (not place.problem if (place := self.remote.place(c["projectId"], c["agentId"])) else can_start(host))
             and any(
                 a["agentId"] == c["agentId"]
                 and a["family"] == CLI_HOST_FAMILY[host]

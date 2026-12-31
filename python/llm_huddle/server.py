@@ -1,6 +1,6 @@
 import asyncio
 from collections import Counter
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, contextmanager
 import hashlib
 import json
 import secrets
@@ -12,6 +12,7 @@ from starlette.requests import Request
 from starlette.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from starlette.routing import Route, Mount
 from starlette.staticfiles import StaticFiles
+import uvicorn
 
 from .mcp_server import WakeReceipts, build_mcp, principal, tool_set
 from .models import ModelPlanning
@@ -30,6 +31,7 @@ from .memory import ProjectMemory
 from .native import NativeProjects, can_start, command_of, detect_host_surfaces, folder, host_of, public
 from .planning import Plans, ensure_planning_calls, work_thread
 from .security import agent_name
+from .remote import Remote
 from .plugins import Links, Plugins, Unavailable
 from .sessions import view
 from .team import Team
@@ -37,6 +39,12 @@ from .terminals import terminals
 from .usage import thread_usage
 from . import worktrees
 from .storage import Conflict, OWNER, Storage, bounded, compact
+
+
+class AgentAddress(uvicorn.Server):
+    @contextmanager
+    def capture_signals(self):
+        yield  # The main server handles them and then stops this one.
 
 
 def error(message, status):
@@ -67,7 +75,8 @@ def page(items, req):
     )
 
 
-def create_app(workspace, port, bind="127.0.0.1", scheme="http"):
+def create_app(workspace, port, bind="127.0.0.1", scheme="http", agent_port=None):
+    """`agent_port` opens a second local address that serves nothing but /mcp, for agents on other computers."""
     from ipaddress import ip_address
 
     loopback = bind == "localhost" or ip_address(bind).is_loopback
@@ -102,13 +111,14 @@ def create_app(workspace, port, bind="127.0.0.1", scheme="http"):
     sessions = terminals(store)
     plugins, accounts = Plugins(), Links()
     native = NativeProjects(store, sessions)
-    deliveries = Deliveries(store, plans, native)
+    remote = Remote(store, agent_port)
+    deliveries = Deliveries(store, plans, native, remote)
     context, activity = deliveries.context, deliveries.log
     antigravity = AntigravityApp(store, f"{scheme}://{authority}:{port}", activity)
     memory = ProjectMemory(plans, store.state / "memory")
     native.app = deliveries.app = antigravity
     deliveries.memory = memory
-    connections = Connections(store, plans, context, activity, antigravity)
+    connections = Connections(store, plans, context, activity, antigravity, remote)
     team = Team(store, plans, deliveries, connections, native)
     links = SessionLinks(team)
     listeners = Counter()
@@ -120,6 +130,18 @@ def create_app(workspace, port, bind="127.0.0.1", scheme="http"):
     assets = Path(__file__).parent / "dashboard"
     if not assets.is_dir():
         assets = Path(__file__).resolve().parents[2] / "src/LlmHuddle.Cli/Server/DashboardAssets"
+
+    def open_terminal(b):
+        """Opens the agent's tool in the project folder, on the computer where the agent runs."""
+        host, agent, project, options = b["providerId"], b.get("agentId"), b.get("projectId"), {}
+        if agent in store.remote_agents():
+            if not project:
+                raise Conflict("Open this agent's terminal from its project.")
+            options["connection"] = remote.terminal(remote.place(project, agent), host, b["requestId"], agent)
+        elif project:
+            options["workspace"] = native.working_folder(project)["workspacePath"]
+        size = b.get("columns", 100), b.get("rows", 30)
+        return sessions.start(host, b["name"], b["requestId"], *size, agent=agent, project=project, **options)
 
     def participants():
         from shutil import which
@@ -199,6 +221,15 @@ def create_app(workspace, port, bind="127.0.0.1", scheme="http"):
                 **plans.studio({p["projectId"] for p in owned}),
                 plugins=plugins.list(),
             )
+        if path[0] == "computers":
+            if get and len(path) == 1:
+                return remote.list()
+            if post and len(path) == 1:
+                return await asyncio.to_thread(remote.add, await json_body(req))
+            if post and path[2:] == ["check"]:
+                return await asyncio.to_thread(remote.recheck, path[1])
+            if req.method == "DELETE" and len(path) == 2:
+                return remote.remove(path[1])
         if path[0] == "links":
             cookie = req.cookies.get(Links.COOKIE)
             session = cookie and hashlib.sha256(cookie.encode()).hexdigest()
@@ -258,19 +289,8 @@ def create_app(workspace, port, bind="127.0.0.1", scheme="http"):
                     )
                 if post:
                     b = await json_body(req)
-                    return JSONResponse(
-                        view(
-                            sessions.start(
-                                b["providerId"],
-                                b["name"],
-                                b["requestId"],
-                                b.get("columns", 100),
-                                b.get("rows", 30),
-                                agent=b.get("agentId"),
-                            )
-                        ),
-                        status_code=201,
-                    )
+                    terminal = await asyncio.to_thread(open_terminal, b)
+                    return JSONResponse(view(terminal), status_code=201)
             if len(path) == 2 and get:
                 return view(sessions.get(path[1]))
             if len(path) == 3 and path[2] == "output" and get:
@@ -544,6 +564,8 @@ def create_app(workspace, port, bind="127.0.0.1", scheme="http"):
                     "host-project-default-" + binding["bindingId"]
                     if b.get("projectDefault")
                     else b["requestId"],
+                    agent=b.get("agentId"),
+                    project=project,
                 )
                 if b.get("projectDefault"):
                     with store.transaction("native-destinations") as db:
@@ -562,7 +584,7 @@ def create_app(workspace, port, bind="127.0.0.1", scheme="http"):
             if get:
                 return team.read(project)
             if post:
-                return team.set_up(project, await json_body(req))
+                return await asyncio.to_thread(team.set_up, project, await json_body(req))
         if path[2:] == ["work-mode"]:
             if get:
                 return team.work_mode(project)
@@ -573,9 +595,9 @@ def create_app(workspace, port, bind="127.0.0.1", scheme="http"):
         if path[2:3] == ["chats"]:
             b = await json_body(req)
             if len(path) == 3 and post:
-                return plans.create_chat(project, b["title"], team.register_installed(b["agentIds"]), b["requestId"])
+                return plans.create_chat(project, b["title"], team.register_installed(project, b["agentIds"]), b["requestId"])
             if path[4:] == ["participants"] and req.method == "PUT":
-                return plans.set_chat_participants(project, path[3], team.register_installed(b["agentIds"]), b["requestId"])
+                return plans.set_chat_participants(project, path[3], team.register_installed(project, b["agentIds"]), b["requestId"])
             if path[4:] == ["plans"] and post:
                 return team.start_plan(project, path[3], b)
             if len(path) == 7 and path[4] == "plans" and path[6] == "approve" and post:
@@ -778,6 +800,7 @@ def create_app(workspace, port, bind="127.0.0.1", scheme="http"):
                 f"Huddle {hid[:8]} · {agent}",
                 f"plan-{hid[:8]}-{agent}-{UUID(b['requestId']).hex}",
                 agent=agent,
+                project=project,
             )
             return dict(
                 sessionId=session["sessionId"],
@@ -992,6 +1015,8 @@ def create_app(workspace, port, bind="127.0.0.1", scheme="http"):
             runner = asyncio.create_task(deliveries.run())
             planner = asyncio.create_task(models.run())
             host_planner = asyncio.create_task(connections.run())
+            tools = AgentAddress(uvicorn.Config(secured, port=agent_port or 0, lifespan="off", proxy_headers=False, access_log=False, log_level="warning"))
+            serving = asyncio.create_task(tools.serve()) if agent_port else None
             try:
                 yield
             finally:
@@ -1000,6 +1025,9 @@ def create_app(workspace, port, bind="127.0.0.1", scheme="http"):
                 host_planner.cancel()
                 await asyncio.gather(runner, planner, host_planner, return_exceptions=True)
                 await sessions.close()
+                if serving:
+                    tools.should_exit = True
+                    await serving
 
     routes = [
         Route("/", index),
@@ -1043,7 +1071,12 @@ def create_app(workspace, port, bind="127.0.0.1", scheme="http"):
         origin = req.headers.get("origin")
         problem = None
         identity, tools = None, ""
-        if (
+        from_agents = agent_port is not None and scope["server"][1] == agent_port
+        if from_agents and req.url.path.rstrip("/") != "/mcp":
+            problem = error("Not found.", 404)
+        elif from_agents and (host.rpartition(":")[0] not in ("127.0.0.1", "localhost") or origin is not None):
+            problem = error("Local requests only.", 403)
+        elif not from_agents and (
             host not in hosts
             or origin is not None
             and origin != scheme + "://" + host

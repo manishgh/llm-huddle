@@ -65,11 +65,11 @@ class ChatTurns:
         fork = self.context.thread_chat(project, hid, agent)
         return dict(d, ForkFrom=fork) if fork else d
 
-    def blocker(self, d, agents):
-        host, place = d["Host"], d.get("RunFolder") or d["WorkspacePath"]
-        if d["AgentId"] in self.store.remote_agents():
-            return "This agent runs on another computer. Use the .NET edition for it."
-        if host == "antigravity" or not can_start(host):
+    def blocker(self, project, d, agents):
+        host, place, there = d["Host"], d.get("RunFolder") or d["WorkspacePath"], self.deliveries.remote.place(project, d["AgentId"])
+        if there and there.problem:
+            return there.problem
+        if host == "antigravity" or not there and not can_start(host):
             return (
                 ANTIGRAVITY_MISSING
                 if host in ("agy", "antigravity")
@@ -79,7 +79,7 @@ class ChatTurns:
             return "Add this agent to the workspace again."
         if not d["WorkspacePath"]:
             return "Choose the project folder first."
-        return None if Path(place).is_absolute() and Path(place).is_dir() else "The project folder is not available."
+        return None if there or Path(place).is_absolute() and Path(place).is_dir() else "The project folder is not available."
 
     def status(self, conversation):
         """One status per participant, including agents that have not answered yet."""
@@ -103,7 +103,7 @@ class ChatTurns:
                 )
             if d["Status"] == "dispatching":
                 return d
-            if problem := self.blocker(d, agents):
+            if problem := self.blocker(project, d, agents):
                 return dict(d, Status="waiting-for-host", Detail=problem)
             if last.get(agent, {}).get("Status") == "failed":
                 return dict(d, Status="failed", Detail=last[agent]["Detail"])
@@ -114,7 +114,11 @@ class ChatTurns:
                 )
             return d
 
-        return [public(one(p["agentId"])) for p in h["participants"]]
+        found = [public(one(p["agentId"])) for p in h["participants"]]
+        for d in found:
+            if there := self.deliveries.remote.place(project, d["agentId"]):
+                d["place"] = there.label
+        return found
 
     def recover(self):
         """Ends chat turns that a previous run of the server left open."""
@@ -169,7 +173,7 @@ class ChatTurns:
                 if others and trigger["actorKind"] == "Agent" and age.total_seconds() < COMBINE_REPLIES:
                     continue
                 d = current or self.propose(project, hid, agent, agents)
-                if d is None or self.blocker(d, agents) or (hid, agent) in self.tasks or len(self.tasks) >= MAX_RUNNING:
+                if d is None or self.blocker(project, d, agents) or (hid, agent) in self.tasks or len(self.tasks) >= MAX_RUNNING:
                     continue
                 work = asyncio.to_thread(self.answer, conversation, d, turn, agents[agent].get("modelId"))
                 self.tasks[hid, agent] = asyncio.create_task(work)
@@ -233,22 +237,32 @@ class ChatTurns:
         try:
             if self.plans.conversation(hid, project)["huddle"]["state"] != "Open":
                 return finish("cancelled", "The thread was closed.")
-            hidden, messages, new = host in HIDES_RULES, turn["messages"], native is None
+            there = self.deliveries.remote.place(project, agent)
+            hidden, messages, new = host in HIDES_RULES and not there, turn["messages"], native is None
             # An earlier chat that the tool's app hides is replaced once. The new one reads the whole thread.
             everything = turn if new else next_chat_turn(conversation, agent, turn["target"] - 1, 0)
-            starting = self.projects.prepare(h, d, True) if everything else None
+            starting = self.projects.prepare(h, d, True) if everything and not there else None
             if starting:
                 new, messages = True, everything["messages"]
-            rules = chat_rules(h, d)
-            option, prompt = deliver(
-                self.context, self.projects, h, d, rules if new else None, rules,
-                chat_prompt(h, d, messages, hidden, new), starting, self.deliveries.recall(project, hid, turn["messages"]),
-            )
-            place = str(folder(d.get("RunFolder") or d["WorkspacePath"]))
-            work = Turn(
-                project, hid, agent, host, place, prompt, starting or native, d.get("ForkFrom"), model=model, chat=True, rules=option
-            )
-            result = self.deliveries.execute(work, h, d, bool(starting))
+            rules, found = chat_rules(h, d), self.deliveries.recall(project, hid, turn["messages"])
+
+            def ask(messages, new, chat):
+                option, prompt = deliver(
+                    self.context, self.projects, h, d, rules if new else None, rules,
+                    chat_prompt(h, d, messages, hidden, new), starting, found, bool(there),
+                )
+                place = str(folder(d.get("RunFolder") or d["WorkspacePath"]))
+                work = Turn(
+                    project, hid, agent, host, place, prompt, chat, d.get("ForkFrom"), model=model, chat=True, rules=option,
+                    place=there,
+                )
+                return self.deliveries.execute(work, h, d, bool(starting))
+
+            result = ask(messages, new, starting or native)
+            if result.session_lost and everything:
+                # A rebuilt pod or workspace forgot the session. A new one reads the whole thread, as when an agent joins.
+                native, d["NativeId"] = None, None
+                result = ask(everything["messages"], True, None)
             if result.success and result.native:
                 reply, notes = take_notes(result.reply)
                 self.context.keep(project, agent, notes)

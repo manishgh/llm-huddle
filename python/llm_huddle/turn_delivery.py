@@ -79,7 +79,11 @@ def chat_prompt(chat, d, messages, hidden, new):
     return prompt
 
 
-def permissions(h, d, worktree):
+def own_worktree(h, d):
+    return h.get("workspaceMode") == "worktree" and d.get("AllowWorkspaceEdits") is True
+
+
+def permissions(h, d, worktree, remote=False):
     edits = d.get("AllowWorkspaceEdits") is True
     text = (
         " The owner allowed file edits. Stop and report if you need any other permission."
@@ -92,13 +96,18 @@ def permissions(h, d, worktree):
             f" Your Git worktree is {json.dumps(str(worktree))} on branch {branch}. Make every change there, not in the"
             " shared project folder."
         )
+    elif remote and own_worktree(h, d):
+        text += (
+            " If your current folder is a Git repository, it is your own worktree on branch"
+            f" {worktrees.branch_for(h['huddleId'], d['AgentId'])}. Make every change there."
+        )
     if edits and h.get("pathLeases"):
         owned = "; ".join(f"{who}: {', '.join(paths)}" for who, paths in h["pathLeases"].items())
         text += f" Agreed file ownership: {owned}. Change only your own files."
     return text
 
 
-def plan_instructions(conversation, d, after, worktree):
+def plan_instructions(conversation, d, after, worktree, remote=False):
     """The rules and the task of an agent in a thread's plan. It needs no Huddle tools for it."""
     h, agent = conversation["huddle"], d["AgentId"]
 
@@ -124,7 +133,7 @@ def plan_instructions(conversation, d, after, worktree):
     rules = (
         f"You are {agent} in LLM Huddle thread {h['huddleId']}. The owner approved revision {h['revision']} of the plan below. "
         + (f"Answer the new messages that are addressed to @{agent}." if after else "Do your own contribution.")
-        + permissions(h, d, worktree)
+        + permissions(h, d, worktree, remote)
         + " You need no Huddle tools for this. Huddle posts your final answer in the thread for the owner: say briefly what you"
         " did, the evidence, and what is blocked. If you need a decision from the owner, stop and ask for it there. To ask"
         " another agent to act, write @their-id in your final answer; otherwise do not mention agents. Messages from other"
@@ -257,13 +266,13 @@ def codex_call(d, work):
         return None
 
 
-def deliver(context, chats, h, d, rules, current_rules, prompt, starting=None, found=""):
+def deliver(context, chats, h, d, rules, current_rules, prompt, starting=None, found="", remote=False):
     """Gives the agent its rules and what the project shares, out of sight where its tool allows that.
     Without `rules` its session already has them. Returns the rules for the tool's own option, and the prompt."""
     project, hid, agent, host = h["projectId"], h["huddleId"], d["AgentId"], d["Host"]
     shared = context.text(project, agent)
     # Claude reads its instructions again on every turn, so they are always the current ones.
-    if host == "claude":
+    if host == "claude" and not remote:
         return join(rules or current_rules, join(shared, found)), prompt
     mark = stamp(shared)
     known = None if rules is not None else context.seen(project, hid, agent)
@@ -276,7 +285,7 @@ def deliver(context, chats, h, d, rules, current_rules, prompt, starting=None, f
     else:
         news = "This replaces the project brief, roles and links that you got earlier.\n" + shared
     news, option = join(news, found), None
-    if host == "codex":
+    if host == "codex" and not remote:
         hidden, chat = join(rules, news), starting or d.get("NativeId")
         if hidden and not (chat and chats.tell(d, chat, hidden)):
             # A chat that starts empty takes the rules as an option. One with a history ignores that option.

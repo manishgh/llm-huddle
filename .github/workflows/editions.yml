@@ -60,6 +60,8 @@ jobs:
       - run: python tests/contract/unified_huddle_editions.py python dotnet
       - run: python tests/contract/chat_editions.py dotnet python
       - run: python tests/contract/chat_editions.py python dotnet
+      - run: python tests/contract/remote_editions.py dotnet python
+      - run: python tests/contract/remote_editions.py python dotnet
       - run: python tests/contract/antigravity_app_editions.py dotnet python
         if: matrix.os == 'windows-latest'
       - run: python tests/contract/antigravity_app_editions.py python dotnet
